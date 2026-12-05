@@ -87,23 +87,31 @@ def age_history(path, seconds: int) -> None:
     connection.close()
 
 
+def refresh_a_day_ago(client, path) -> None:
+    """Two refreshes, 24 and 22 hours ago: they surround "24 hours before" the next one,
+    whatever second it happens in."""
+    client.post("/api/videos/refresh")
+    age_history(path, 2 * HOUR)
+    client.post("/api/videos/refresh")
+    age_history(path, 22 * HOUR)
+
+
 def test_every_refresh_adds_a_snapshot(tmp_path, fake_youtube):
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
-        client.post("/api/videos/refresh")
-        age_history(tmp_path / "viewflare.db", DAY)
+        refresh_a_day_ago(client, tmp_path / "viewflare.db")
         fake_youtube.uploads[LORE][0]["statistics"]["viewCount"] = "1120"
         body = client.post("/api/videos/refresh").json()
 
     connection = connect(tmp_path / "viewflare.db")
-    assert snapshots(connection, "one") == [1000, 1120]
+    assert snapshots(connection, "one") == [1000, 1000, 1120]
     likes = connection.execute("SELECT count(likes) FROM video_snapshots").fetchone()[0]
     connection.close()
-    assert likes == 2
+    assert likes == 3
     one = next(v for v in body["videos"] if v["platform_id"] == "one")
-    assert one["views_24h"] == pytest.approx(120, abs=1)
+    assert one["views_24h"] == 120
     assert one["rising"] is True  # 120 in a day against about 34 a day before
-    assert [point[1] for point in one["trend"]] == [1000, 1120]
+    assert [point[1] for point in one["trend"]] == [1000, 1000, 1120]
 
 
 def test_first_refresh_has_nothing_to_compare_yet(tmp_path, fake_youtube):
@@ -119,8 +127,7 @@ def test_first_refresh_has_nothing_to_compare_yet(tmp_path, fake_youtube):
 def test_sort_by_the_last_24_hours_puts_unknown_last(tmp_path, fake_youtube):
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
-        client.post("/api/videos/refresh")
-        age_history(tmp_path / "viewflare.db", DAY)
+        refresh_a_day_ago(client, tmp_path / "viewflare.db")
         fake_youtube.uploads[LORE][1]["statistics"]["viewCount"] = "900"
         add_channel(tmp_path, "Raid", RAID)
         client.post("/api/videos/refresh")
