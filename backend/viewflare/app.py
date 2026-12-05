@@ -11,7 +11,7 @@ from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from viewflare import __version__, youtube
+from viewflare import __version__, videos, youtube
 from viewflare.config import Settings, load_settings
 from viewflare.db import connect, init_db
 from viewflare.links import LinkError, parse_instagram, parse_tiktok, parse_youtube
@@ -141,6 +141,54 @@ def _link_account(
             "VALUES (?, ?, ?, ?, ?)",
             (channel_id, platform, platform_id, handle, url),
         )
+
+
+def _list_videos(conn: sqlite3.Connection) -> dict:
+    """Active channels that have a YouTube account, each with its videos newest first."""
+    channels: dict[int, dict] = {}
+    for row in conn.execute(
+        "SELECT channels.id AS channel_id, channels.name, channels.avatar_url, accounts.id, "
+        "accounts.handle, accounts.url, accounts.videos_synced_at, accounts.videos_error "
+        "FROM accounts JOIN channels ON channels.id = accounts.channel_id "
+        "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
+        "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+        "ORDER BY channels.created_at, channels.id, accounts.id"
+    ):
+        account = dict(row)
+        channel_id = account.pop("channel_id")
+        channel = channels.setdefault(
+            channel_id,
+            {
+                "id": channel_id,
+                "name": account.pop("name"),
+                "avatar_url": account.pop("avatar_url"),
+                "accounts": [],
+                "videos": [],
+            },
+        )
+        account.pop("name", None)
+        account.pop("avatar_url", None)
+        channel["accounts"].append(account)
+
+    by_account = {
+        account["id"]: channel for channel in channels.values() for account in channel["accounts"]
+    }
+    if by_account:
+        marks = ",".join("?" * len(by_account))
+        for row in conn.execute(
+            "SELECT id, account_id, platform_id, title, published_at, thumbnail_url, views, likes, "
+            f"comments FROM videos WHERE account_id IN ({marks}) "
+            "ORDER BY published_at DESC, id DESC",
+            list(by_account),
+        ):
+            video = dict(row)
+            video["url"] = f"https://www.youtube.com/watch?v={video['platform_id']}"
+            by_account[video["account_id"]]["videos"].append(video)
+
+    return {
+        "quota": {"used": videos.quota_used(conn), "limit": videos.DAILY_QUOTA},
+        "channels": list(channels.values()),
+    }
 
 
 # Built by `npm run build` in frontend/; absent in a source checkout until then.
@@ -287,6 +335,11 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                     "then restart ViewFlare.",
                     status=400,
                 )
+            conn = connect(settings.db_path)
+            try:
+                videos.record_usage(conn, 1)
+            finally:
+                conn.close()
             try:
                 yt = youtube.fetch_channel(yt_ref, settings.youtube_api_key)
             except youtube.YouTubeError as exc:
@@ -354,6 +407,35 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 "One of these accounts was just added to another channel.",
                 status=409,
             ) from exc
+        finally:
+            conn.close()
+
+    @api.get("/videos")
+    def list_videos() -> dict:
+        """Videos of every active YouTube account, grouped by channel, newest first.
+
+        Reads the database only: it never spends API quota.
+        """
+        conn = connect(settings.db_path)
+        try:
+            return _list_videos(conn)
+        finally:
+            conn.close()
+
+    @api.post("/videos/refresh")
+    def refresh_videos() -> dict:
+        """Fetch every video's public stats from YouTube now, then list them."""
+        if not settings.youtube_api_key:
+            raise _bad_request(
+                None,
+                "Add a YouTube Data API key as YOUTUBE_API_KEY in the .env file, "
+                "then restart ViewFlare.",
+                status=400,
+            )
+        conn = connect(settings.db_path)
+        try:
+            videos.refresh_youtube_videos(conn, settings.youtube_api_key)
+            return _list_videos(conn)
         finally:
             conn.close()
 

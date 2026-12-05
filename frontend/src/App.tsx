@@ -8,6 +8,7 @@ import { useRoute } from '@/lib/routes'
 import { ComingSoonPage } from '@/pages/coming-soon'
 import { OverviewPage } from '@/pages/overview'
 import { SettingsPage } from '@/pages/settings'
+import { VideosPage } from '@/pages/videos'
 
 export default function App() {
   const route = useRoute()
@@ -48,6 +49,8 @@ export default function App() {
           <main id="main" tabIndex={-1} className="flex flex-1 flex-col p-4 outline-none sm:p-6 lg:p-10">
             {route.id === 'overview' ? (
               <OverviewPage />
+            ) : route.id === 'videos' ? (
+              <VideosPage />
             ) : route.id === 'settings' ? (
               <SettingsPage />
             ) : (

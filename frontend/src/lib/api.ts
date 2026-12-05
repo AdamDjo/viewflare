@@ -41,6 +41,46 @@ export type NewChannel = {
   instagram_url: string
 }
 
+/** A video with its public stats. A count is null when the platform hides it. */
+export type Video = {
+  id: number
+  account_id: number
+  platform_id: string
+  title: string
+  published_at: string
+  thumbnail_url: string | null
+  url: string
+  views: number | null
+  /** Null when the creator hides likes. */
+  likes: number | null
+  /** Null when comments are turned off. */
+  comments: number | null
+}
+
+/** A YouTube account and the outcome of its last video refresh. */
+export type VideoAccount = {
+  id: number
+  handle: string | null
+  url: string | null
+  videos_synced_at: string | null
+  videos_error: string | null
+}
+
+export type ChannelVideos = {
+  id: number
+  name: string
+  avatar_url: string | null
+  accounts: VideoAccount[]
+  /** Newest first. */
+  videos: Video[]
+}
+
+export type VideoList = {
+  /** YouTube API quota units spent today (Pacific time) out of the daily limit. */
+  quota: { used: number; limit: number }
+  channels: ChannelVideos[]
+}
+
 /** An error the API ties to one form field, or to the whole request when `field` is null. */
 export class ApiError extends Error {
   field: string | null
@@ -87,4 +127,8 @@ export const api = {
   createChannel: (channel: NewChannel) => sendJson<Channel>('POST', '/channels', channel),
   updateChannel: (id: number, update: ChannelUpdate) => sendJson<Channel>('PATCH', `/channels/${id}`, update),
   updateAccount: (id: number, update: AccountUpdate) => sendJson<Account>('PATCH', `/accounts/${id}`, update),
+  /** Stored videos; reading them spends no API quota. */
+  videos: (signal?: AbortSignal) => getJson<VideoList>('/videos', signal),
+  /** Fetch every video's stats from YouTube now. */
+  refreshVideos: () => sendJson<VideoList>('POST', '/videos/refresh', {}),
 }
