@@ -18,6 +18,27 @@ ViewFlare is **read-only**: it never posts, replies or changes anything on your 
 
 You run your own copy with your own API keys. Your data stays on your machine.
 
+## Run it locally (development)
+
+Needs Python 3.12 or newer.
+
+```sh
+python -m venv .venv
+.venv/Scripts/activate      # Windows; on macOS/Linux: source .venv/bin/activate
+pip install -e ".[dev]"
+cp .env.example .env        # optional: every setting has a default
+python -m viewflare
+```
+
+The API answers on http://127.0.0.1:8000/api (interactive docs at `/api/docs`). The web interface is coming next. The SQLite database is created on first run in `data/viewflare.db`.
+
+Lint and tests:
+
+```sh
+ruff check . && ruff format --check .
+pytest
+```
+
 ## License
 
 [GNU AGPL-3.0](LICENSE). You can use, modify and share ViewFlare freely. If you run a modified version as a service for others, you must publish your source code.
