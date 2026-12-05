@@ -32,6 +32,8 @@ python -m viewflare
 
 The API answers on http://127.0.0.1:8000/api (interactive docs at `/api/docs`). The web interface is coming next. The SQLite database is created on first run in `data/viewflare.db`.
 
+ViewFlare has no login yet: keep `VIEWFLARE_HOST` on `127.0.0.1` unless a password-protected proxy sits in front of it.
+
 Lint and tests:
 
 ```sh

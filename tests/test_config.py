@@ -37,3 +37,26 @@ def test_env_example_lists_every_setting():
     example = Path(__file__).parent.parent / ".env.example"
     lines = [line for line in example.read_text().splitlines() if line and not line.startswith("#")]
     assert lines == ["VIEWFLARE_HOST=", "VIEWFLARE_PORT=", "VIEWFLARE_DB_PATH="]
+
+
+def test_dotenv_is_read_from_current_directory(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("VIEWFLARE_PORT=9100\n")
+    monkeypatch.chdir(tmp_path)
+    # setenv first so monkeypatch removes the value load_dotenv writes into os.environ.
+    monkeypatch.setenv("VIEWFLARE_PORT", "")
+    monkeypatch.delenv("VIEWFLARE_PORT")
+    assert load_settings().port == 9100
+
+
+def test_environment_wins_over_dotenv(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("VIEWFLARE_PORT=9100\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("VIEWFLARE_PORT", "9200")
+    assert load_settings().port == 9200
+
+
+@pytest.mark.parametrize(
+    ("host", "local"), [("127.0.0.1", True), ("localhost", True), ("0.0.0.0", False)]
+)
+def test_is_local_only(host, local):
+    assert load_settings({"VIEWFLARE_HOST": host}).is_local_only is local

@@ -62,9 +62,16 @@ def migrate(conn: sqlite3.Connection) -> int:
         )
     for version in range(current + 1, SCHEMA_VERSION + 1):
         # executescript commits first, so the version bump runs in the same script.
-        conn.executescript(
-            f"BEGIN;\n{MIGRATIONS[version - 1]}\nPRAGMA user_version = {version};\nCOMMIT;"
-        )
+        try:
+            conn.executescript(
+                f"BEGIN IMMEDIATE;\n{MIGRATIONS[version - 1]}\n"
+                f"PRAGMA user_version = {version};\nCOMMIT;"
+            )
+        except sqlite3.Error:
+            conn.rollback()
+            # Another process may have applied this migration first: not an error.
+            if schema_version(conn) < version:
+                raise
     return schema_version(conn)
 
 

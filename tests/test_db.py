@@ -62,3 +62,20 @@ def test_deleting_a_channel_keeps_its_accounts(tmp_path):
     assert row is not None
     assert row["channel_id"] is None
     conn.close()
+
+
+def test_failed_migration_leaves_no_partial_schema(tmp_path, monkeypatch):
+    from viewflare import db
+
+    broken = ["CREATE TABLE first (id INTEGER); CREATE TABLE broken (;"]
+    monkeypatch.setattr(db, "MIGRATIONS", broken)
+    monkeypatch.setattr(db, "SCHEMA_VERSION", len(broken))
+    conn = connect(tmp_path / "viewflare.db")
+
+    with pytest.raises(sqlite3.Error):
+        db.migrate(conn)
+
+    assert not conn.in_transaction
+    assert schema_version(conn) == 0
+    assert "first" not in table_names(conn)
+    conn.close()

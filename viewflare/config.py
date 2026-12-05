@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
 DEFAULT_DB_PATH = "data/viewflare.db"
+LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,11 @@ class Settings:
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
     db_path: Path = Path(DEFAULT_DB_PATH)
+
+    @property
+    def is_local_only(self) -> bool:
+        """True when the app only listens on this computer."""
+        return self.host in LOOPBACK_HOSTS
 
 
 def _get(env: dict[str, str], name: str, default: str) -> str:
@@ -34,7 +40,7 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
     """
     if env is None:
         if dotenv:
-            load_dotenv(override=False)
+            load_dotenv(Path.cwd() / ".env", override=False)
         env = dict(os.environ)
 
     port_text = _get(env, "VIEWFLARE_PORT", str(DEFAULT_PORT))
