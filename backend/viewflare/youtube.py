@@ -21,6 +21,10 @@ _LOOKUP_PARAM = {YOUTUBE_ID: "id", YOUTUBE_HANDLE: "forHandle"}
 class YouTubeError(RuntimeError):
     """The YouTube API could not be reached, or refused the request."""
 
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status  # the HTTP status YouTube answered with, if any
+
 
 @dataclass(frozen=True)
 class YouTubeChannel:
@@ -47,7 +51,7 @@ def get_json(url: str, api_key: str) -> dict:
             reason = json.load(exc)["error"]["message"]
         except Exception:
             reason = exc.reason
-        raise YouTubeError(f"YouTube API error {exc.code}: {reason}") from None
+        raise YouTubeError(f"YouTube API error {exc.code}: {reason}", exc.code) from None
     except (URLError, OSError, http.client.HTTPException) as exc:
         raise YouTubeError(f"Can't reach the YouTube API ({type(exc).__name__}).") from None
     except ValueError:
@@ -131,7 +135,8 @@ def fetch_videos(
         raise YouTubeError("This YouTube channel no longer exists.")
     uploads = items[0].get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads")
     if not uploads:
-        return []
+        # Never read as "no videos": that would empty the stored list on an odd reply.
+        raise YouTubeError("YouTube did not say where this channel's videos are.")
 
     videos: list[YouTubeVideo] = []
     page_token = None
@@ -140,7 +145,13 @@ def fetch_videos(
         if page_token:
             params["pageToken"] = page_token
         spend(1)
-        page = get_json(f"{PLAYLIST_ITEMS_URL}?{urlencode(params)}", api_key)
+        try:
+            page = get_json(f"{PLAYLIST_ITEMS_URL}?{urlencode(params)}", api_key)
+        except YouTubeError as exc:
+            # A channel that never uploaded has no uploads playlist yet.
+            if exc.status == 404 and not videos and not page_token:
+                return []
+            raise
         ids = [
             item["contentDetails"]["videoId"]
             for item in page.get("items") or []
@@ -152,6 +163,8 @@ def fetch_videos(
             for item in get_json(f"{VIDEOS_URL}?{urlencode(params)}", api_key).get("items") or []:
                 snippet = item.get("snippet", {})
                 stats = item.get("statistics", {})
+                if not snippet.get("publishedAt"):
+                    continue  # not released (yet): nothing to list
                 videos.append(
                     YouTubeVideo(
                         video_id=item["id"],

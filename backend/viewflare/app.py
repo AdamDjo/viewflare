@@ -434,7 +434,10 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             )
         conn = connect(settings.db_path)
         try:
-            videos.refresh_youtube_videos(conn, settings.youtube_api_key)
+            try:
+                videos.refresh_youtube_videos(conn, settings.youtube_api_key)
+            except videos.RefreshRunning as exc:
+                raise _bad_request(None, str(exc), status=409) from exc
             return _list_videos(conn)
         finally:
             conn.close()

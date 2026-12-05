@@ -16,12 +16,17 @@ DAILY_QUOTA = 10_000
 REFRESH_BUDGET = 9_000
 QUOTA_TIMEZONE = ZoneInfo("America/Los_Angeles")
 
-# One refresh at a time, so two clicks never spend the quota twice.
+# One refresh at a time: a second one asked for meanwhile is refused, not queued, so two
+# clicks never spend the quota twice.
 _refresh_lock = threading.Lock()
 
 
 class QuotaExceeded(youtube.YouTubeError):
     """Today's quota budget is spent: no more calls until the quota resets."""
+
+
+class RefreshRunning(RuntimeError):
+    """Another refresh is already fetching videos."""
 
 
 def quota_day(now: datetime | None = None) -> str:
@@ -91,6 +96,7 @@ def refresh_youtube_videos(
 
     An account that fails keeps its last videos and records the error; the others go on.
     Once `budget` units are spent today, the remaining accounts wait for the next day.
+    Raises RefreshRunning when another refresh has not finished yet.
     """
 
     def spend(units: int) -> None:
@@ -101,7 +107,9 @@ def refresh_youtube_videos(
             )
         record_usage(conn, units)
 
-    with _refresh_lock:
+    if not _refresh_lock.acquire(blocking=False):
+        raise RefreshRunning("Videos are already refreshing. Wait for it to finish.")
+    try:
         accounts = conn.execute(
             "SELECT accounts.id, accounts.platform_id FROM accounts "
             "JOIN channels ON channels.id = accounts.channel_id "
@@ -112,11 +120,18 @@ def refresh_youtube_videos(
         for account in accounts:
             try:
                 videos = youtube.fetch_videos(account["platform_id"], api_key, spend)
-            except youtube.YouTubeError as exc:
+            except (youtube.YouTubeError, KeyError, TypeError, ValueError) as exc:
+                message = (
+                    str(exc)
+                    if isinstance(exc, youtube.YouTubeError)
+                    else "YouTube sent a reply ViewFlare does not understand."
+                )
                 with conn:
                     conn.execute(
                         "UPDATE accounts SET videos_error = ? WHERE id = ?",
-                        (str(exc), account["id"]),
+                        (message, account["id"]),
                     )
                 continue
             _store(conn, account["id"], videos)
+    finally:
+        _refresh_lock.release()

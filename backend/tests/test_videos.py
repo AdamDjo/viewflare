@@ -281,3 +281,59 @@ def test_quota_day_follows_pacific_time():
     # 07:00 UTC on 5 December is still 4 December in California.
     assert videos.quota_day(datetime(2026, 12, 5, 7, 0, tzinfo=UTC)) == "2026-12-04"
     assert videos.quota_day(datetime(2026, 12, 5, 9, 0, tzinfo=UTC)) == "2026-12-05"
+
+
+def test_a_second_refresh_is_refused_while_one_runs(tmp_path, fake_youtube):
+    with make_client(tmp_path) as client:
+        add_channel(tmp_path, "Lore", LORE)
+        assert videos._refresh_lock.acquire(blocking=False)
+        try:
+            response = client.post("/api/videos/refresh")
+        finally:
+            videos._refresh_lock.release()
+
+    assert response.status_code == 409
+    assert "already refreshing" in response.json()["detail"]["message"]
+    assert fake_youtube.calls == []
+
+
+def test_a_channel_that_never_uploaded_has_no_videos(tmp_path, fake_youtube, monkeypatch):
+    def no_playlist(url: str, api_key: str) -> dict:
+        if "playlistItems" in url:
+            raise youtube.YouTubeError("YouTube API error 404: playlistNotFound", 404)
+        return fake_youtube(url, api_key)
+
+    monkeypatch.setattr(youtube, "get_json", no_playlist)
+    with make_client(tmp_path) as client:
+        add_channel(tmp_path, "Lore", LORE)
+        lore = client.post("/api/videos/refresh").json()["channels"][0]
+
+    assert lore["videos"] == []
+    assert lore["accounts"][0]["videos_error"] is None
+
+
+def test_an_odd_reply_keeps_the_stored_videos(tmp_path, fake_youtube, monkeypatch):
+    with make_client(tmp_path) as client:
+        add_channel(tmp_path, "Lore", LORE)
+        client.post("/api/videos/refresh")
+        monkeypatch.setattr(youtube, "get_json", lambda url, api_key: {"items": [{"id": LORE}]})
+        lore = client.post("/api/videos/refresh").json()["channels"][0]
+
+    assert len(lore["videos"]) == 3
+    assert lore["accounts"][0]["videos_error"] is not None
+
+
+def test_a_malformed_reply_is_recorded_not_a_crash(tmp_path, monkeypatch):
+    monkeypatch.setattr(youtube, "get_json", lambda url, api_key: {"items": [{}]})
+    with make_client(tmp_path) as client:
+        add_channel(tmp_path, "Lore", LORE)
+        response = client.post("/api/videos/refresh")
+
+    assert response.status_code == 200
+    error = response.json()["channels"][0]["accounts"][0]["videos_error"]
+    assert error == "YouTube did not say where this channel's videos are."
+
+
+def test_videos_without_a_release_date_are_left_out(fake_youtube):
+    fake_youtube.uploads[LORE].append(video_item("soon", ""))
+    assert "soon" not in [v.video_id for v in youtube.fetch_videos(LORE, "test-key")]
