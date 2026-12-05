@@ -91,40 +91,62 @@ export function VideosPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <ChannelStatuses channels={list.channels} />
-        <div className="flex shrink-0 flex-col gap-2 sm:items-end">
-          <Button onClick={refreshVideos} disabled={refreshing}>
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <AutoRefreshStatus status={list.auto_refresh} />
+          <Button className="shrink-0 self-start sm:self-auto" onClick={refreshVideos} disabled={refreshing}>
             {refreshing ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
             {refreshing ? 'Refreshing…' : 'Refresh videos'}
           </Button>
-          <p className="text-sm text-muted-foreground tabular-nums">
-            YouTube quota today: {numbers.format(list.quota.used)} of {numbers.format(list.quota.limit)}
-          </p>
         </div>
+        {failure && <ErrorNote>{failure}</ErrorNote>}
+        <RefreshDetails list={list} />
       </div>
-      <AutoRefreshStatus status={list.auto_refresh} />
-      {failure && <ErrorNote>{failure}</ErrorNote>}
 
       <Filters channels={list.channels} query={query} onChange={update} />
       <VideoTable list={list} query={query} onSort={(sort, order) => update({ sort, order })} />
       <Pager list={list} onPage={(page) => setQuery((current) => ({ ...current, page }))} />
-      {list.total > 0 && <HistoryNotes />}
+      {list.total > 0 && (
+        <Disclosure summary="How Last 24h, Trend, Rising and Score work">
+          <HistoryNotes />
+        </Disclosure>
+      )}
     </div>
   )
 }
 
-function ChannelStatuses({ channels }: { channels: VideoChannel[] }) {
+/** Each account's last refresh and the quota, folded away; an account needing attention stays in view. */
+function RefreshDetails({ list }: { list: VideoList }) {
+  const accounts = list.channels.flatMap((channel) =>
+    channel.accounts.map((account) => ({ name: channel.name, account })),
+  )
+  const needsAttention = ({ account }: { account: VideoAccount }) =>
+    account.videos_error !== null || account.videos_synced_at === null
+  const lines = (shown: typeof accounts) =>
+    shown.map(({ name, account }) => <SyncStatus key={account.id} name={name} account={account} />)
   return (
-    <ul className="flex flex-col gap-1 text-sm">
-      {channels.flatMap((channel) =>
-        channel.accounts.map((account) => (
-          <li key={account.id}>
-            <SyncStatus name={channel.name} account={account} />
-          </li>
-        )),
-      )}
-    </ul>
+    <>
+      {lines(accounts.filter(needsAttention))}
+      <Disclosure summary="Channels and quota">
+        {lines(accounts.filter((entry) => !needsAttention(entry)))}
+        <p className="tabular-nums">
+          YouTube quota today: {numbers.format(list.quota.used)} of {numbers.format(list.quota.limit)}
+        </p>
+      </Disclosure>
+    </>
+  )
+}
+
+/** A line that opens on request, for what is not needed at every visit. */
+function Disclosure({ summary, children }: { summary: string; children: ReactNode }) {
+  return (
+    <details className="group text-sm text-muted-foreground">
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm font-medium hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="size-4 transition-transform group-open:rotate-90" aria-hidden="true" />
+        {summary}
+      </summary>
+      <div className="flex flex-col gap-1 pt-2 pl-5">{children}</div>
+    </details>
   )
 }
 
@@ -140,7 +162,7 @@ function SyncStatus({ name, account }: { name: string; account: VideoAccount }) 
   }
   const count = account.video_count
   return (
-    <p className="text-muted-foreground tabular-nums">
+    <p className="text-sm text-muted-foreground tabular-nums">
       {label}:{' '}
       {account.videos_synced_at
         ? `${numbers.format(count)} ${count === 1 ? 'video' : 'videos'}, updated ${since(account.videos_synced_at)}`
@@ -193,7 +215,7 @@ function HistoryNotes() {
     ['Score', "views against the typical (median) video of the same channel and type, Short or long, at the same age. Needs 3 of them tracked at that age, which can take days or weeks."],
   ]
   return (
-    <dl className="flex flex-col gap-1 border-t border-border pt-3 text-sm text-muted-foreground">
+    <dl className="flex max-w-[80ch] flex-col gap-1">
       {notes.map(([term, text]) => (
         <div key={term}>
           <dt className="inline font-semibold text-foreground">{term}</dt>
