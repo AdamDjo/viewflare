@@ -456,3 +456,25 @@ def test_the_page_says_why_automatic_refresh_is_off(tmp_path, fake_youtube, api_
     assert (status["enabled"], status["next_run_at"], status["last_run"]) == (False, None, None)
     assert reason in status["off_reason"]
     assert fake_youtube.calls == []
+
+
+def test_a_huge_library_refreshes_less_often(database, monkeypatch):
+    assert scheduler.interval(database) == timedelta(hours=1)
+    monkeypatch.setattr(videos, "refresh_cost", lambda conn: videos.REFRESH_BUDGET // 12)
+
+    assert scheduler.interval(database) == timedelta(hours=2)
+
+
+def test_refresh_cost_matches_the_quota_spent(database):
+    scheduler.run_once(database, "test-key")
+
+    assert videos.refresh_cost(database) == videos.quota_used(database) == 3
+
+
+def test_pages_can_read_while_a_refresh_writes(tmp_path, database):
+    reader = connect(tmp_path / "viewflare.db")
+    with database:
+        database.execute("BEGIN EXCLUSIVE")
+        database.execute("UPDATE channels SET name = 'Busy'")
+        assert reader.execute("SELECT name FROM channels").fetchone()[0] == "Lore"
+    reader.close()

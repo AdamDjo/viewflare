@@ -71,7 +71,8 @@ def thin_snapshots(conn: sqlite3.Connection, account_id: int, now: int) -> None:
         "AND EXISTS (SELECT 1 FROM video_snapshots AS later "
         "WHERE later.video_id = video_snapshots.video_id "
         "AND later.taken_at > video_snapshots.taken_at "
-        "AND later.taken_at / :day = video_snapshots.taken_at / :day)",
+        # A range on taken_at, so the index stops at the end of the day.
+        "AND later.taken_at < (video_snapshots.taken_at / :day + 1) * :day)",
         {"account": account_id, "now": now, "detail": FULL_DETAIL, "day": DAY},
     )
 
@@ -120,7 +121,10 @@ def _views_at_age(ages: list[int], views: list[int], age: int) -> int | None:
 
 
 def update_metrics(conn: sqlite3.Connection, account_id: int, now: int) -> None:
-    """Recompute each listed video's 24-hour gain, rising flag and score from its history."""
+    """Recompute each listed video's 24-hour gain, rising flag and score from its history.
+
+    Everything is computed before writing, so the database is locked only briefly.
+    """
     listed = {
         row["id"]: (epoch(row["published_at"]), row["duration_seconds"])
         for row in conn.execute(
@@ -170,10 +174,11 @@ def update_metrics(conn: sqlite3.Connection, account_id: int, now: int) -> None:
             if peers >= SCORE_MIN_PEERS and (typical := median(others)) > 0:
                 score = round(views / typical, 2)
         results.append((gained, is_rising(age, views, gained), score, peers, video_id))
-    conn.executemany(
-        "UPDATE videos SET views_24h = ?, rising = ?, score = ?, score_peers = ? WHERE id = ?",
-        results,
-    )
+    with conn:
+        conn.executemany(
+            "UPDATE videos SET views_24h = ?, rising = ?, score = ?, score_peers = ? WHERE id = ?",
+            results,
+        )
 
 
 def trends(conn: sqlite3.Connection, video_ids: list[int], now: int) -> dict[int, list[list[int]]]:

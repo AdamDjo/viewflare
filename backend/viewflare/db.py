@@ -178,6 +178,9 @@ def init_db(db_path: Path) -> None:
     """Create the database on first run and bring its schema up to date."""
     conn = connect(db_path)
     try:
+        # Write-ahead logging, remembered by the database file: pages keep reading while a
+        # refresh writes.
+        conn.execute("PRAGMA journal_mode = WAL")
         migrate(conn)
     finally:
         conn.close()

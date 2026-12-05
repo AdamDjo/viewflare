@@ -40,15 +40,21 @@ def last_run(conn: sqlite3.Connection) -> dict | None:
     return dict(row) | {"ok": None if row["ok"] is None else bool(row["ok"])}
 
 
+def interval(conn: sqlite3.Connection) -> timedelta:
+    """An hour; longer for libraries so large that hourly runs would outspend the daily quota."""
+    return max(INTERVAL, timedelta(days=1) * videos.refresh_cost(conn) / videos.REFRESH_BUDGET)
+
+
 def next_run_at(conn: sqlite3.Connection, now: datetime | None = None) -> datetime:
-    """When the next automatic refresh is due: an hour after the last one started."""
+    """When the next automatic refresh is due, counted from the start of the last one."""
     now = now or datetime.now(UTC)
     run = last_run(conn)
     if run is None:
         return now
-    due = datetime.fromisoformat(run["started_at"]) + INTERVAL
+    wait = interval(conn)
+    due = datetime.fromisoformat(run["started_at"]) + wait
     # A last run dated in the future means the clock was moved back: do not wait for it.
-    return now if due > now + INTERVAL else max(due, now)
+    return now if due > now + wait else max(due, now)
 
 
 def mark_interrupted(conn: sqlite3.Connection) -> None:
@@ -127,7 +133,7 @@ class AutoRefresh:
         self._thread.join(timeout=5)
 
     def tick(self) -> None:
-        """Refresh if the last automatic run started an hour ago or more."""
+        """Refresh if the next automatic run is due."""
         conn = connect(self.db_path)
         try:
             now = datetime.now(UTC)

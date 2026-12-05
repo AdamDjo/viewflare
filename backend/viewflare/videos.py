@@ -65,7 +65,7 @@ def record_usage(conn: sqlite3.Connection, units: int, platform: str = "youtube"
 
 def _store(conn: sqlite3.Connection, account_id: int, videos: list[youtube.YouTubeVideo]) -> None:
     """Replace an account's videos with the ones just fetched and add them to their history,
-    in one transaction."""
+    in one transaction; then recompute the figures drawn from that history."""
     now = datetime.now(UTC).replace(microsecond=0)
     synced_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     with conn:
@@ -107,11 +107,24 @@ def _store(conn: sqlite3.Connection, account_id: int, videos: list[youtube.YouTu
         taken_at = int(now.timestamp())
         history.record_snapshots(conn, account_id, taken_at)
         history.thin_snapshots(conn, account_id, taken_at)
-        history.update_metrics(conn, account_id, taken_at)
         conn.execute(
             "UPDATE accounts SET videos_synced_at = ?, videos_error = NULL WHERE id = ?",
             (synced_at, account_id),
         )
+    history.update_metrics(conn, account_id, taken_at)
+
+
+def refresh_cost(conn: sqlite3.Connection) -> int:
+    """About how many quota units one refresh of every active YouTube account takes."""
+    rows = conn.execute(
+        "SELECT (SELECT count(*) FROM videos WHERE videos.account_id = accounts.id "
+        "AND videos.removed_at IS NULL) AS videos FROM accounts "
+        "JOIN channels ON channels.id = accounts.channel_id "
+        "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
+        "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL"
+    ).fetchall()
+    # The uploads playlist, then a page and its stats for every 50 videos.
+    return sum(1 + 2 * max(1, -(-row["videos"] // youtube.PAGE_SIZE)) for row in rows)
 
 
 def refresh_youtube_videos(
