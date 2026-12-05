@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -18,7 +17,14 @@ from viewflare.db import connect, init_db
 from viewflare.links import LinkError, parse_instagram, parse_tiktok, parse_youtube
 
 PLATFORM_LABELS = {"youtube": "YouTube", "tiktok": "TikTok", "instagram": "Instagram"}
-_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _is_email(text: str) -> bool:
+    """A light check: one @, a dotted domain, no spaces. No regex, so no slow backtracking."""
+    if len(text) > 254 or any(char.isspace() for char in text) or text.count("@") != 1:
+        return False
+    local, domain = text.split("@")
+    return bool(local) and "." in domain.strip(".") and not domain.startswith(".")
 
 
 class NewChannel(BaseModel):
@@ -170,7 +176,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             raise _bad_request(
                 "youtube_url", "Paste at least one YouTube, TikTok or Instagram link."
             )
-        if new.email_alias and not _EMAIL.match(new.email_alias):
+        if new.email_alias and not _is_email(new.email_alias):
             raise _bad_request("email_alias", "This is not an email address.")
 
         yt = None

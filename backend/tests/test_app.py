@@ -285,3 +285,30 @@ def test_account_of_an_archived_channel_says_so(tmp_path):
         )
     assert again.status_code == 409
     assert "archived channel Old" in again.json()["detail"]["message"]
+
+
+@pytest.mark.parametrize(
+    "email",
+    ["nope", "a@b", "a@@b.com", "a b@c.com", "@b.com", "a@.com", "a@b.", "!@!." + "!." * 5000],
+)
+def test_create_channel_rejects_each_bad_email(tmp_path, email):
+    with make_client(tmp_path) as client:
+        response = client.post(
+            "/api/channels",
+            json={"name": "X", "tiktok_url": "tiktok.com/@x", "email_alias": email},
+        )
+    assert response.status_code == 422
+    assert response.json()["detail"]["field"] == "email_alias"
+
+
+def test_create_channel_accepts_a_plain_email(tmp_path):
+    with make_client(tmp_path) as client:
+        response = client.post(
+            "/api/channels",
+            json={
+                "name": "X",
+                "tiktok_url": "tiktok.com/@x",
+                "email_alias": "lore@mail.example.com",
+            },
+        )
+    assert response.status_code == 201
