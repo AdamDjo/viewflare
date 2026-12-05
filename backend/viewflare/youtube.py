@@ -1,9 +1,11 @@
-"""YouTube Data API v3: public channel details (read-only, one quota unit per call)."""
+"""YouTube Data API v3: public channel and video details (read-only, one quota unit per call)."""
 
 from __future__ import annotations
 
 import http.client
 import json
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -19,6 +21,10 @@ _LOOKUP_PARAM = {YOUTUBE_ID: "id", YOUTUBE_HANDLE: "forHandle"}
 
 class YouTubeError(RuntimeError):
     """The YouTube API could not be reached, or refused the request."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status  # the HTTP status YouTube answered with, if any
 
 
 @dataclass(frozen=True)
@@ -46,7 +52,7 @@ def get_json(url: str, api_key: str) -> dict:
             reason = json.load(exc)["error"]["message"]
         except Exception:
             reason = exc.reason
-        raise YouTubeError(f"YouTube API error {exc.code}: {reason}") from None
+        raise YouTubeError(f"YouTube API error {exc.code}: {reason}", exc.code) from None
     except (URLError, OSError, http.client.HTTPException) as exc:
         raise YouTubeError(f"Can't reach the YouTube API ({type(exc).__name__}).") from None
     except ValueError:
@@ -80,3 +86,119 @@ def fetch_channel(ref: YouTubeRef, api_key: str) -> YouTubeChannel | None:
         avatar_url=avatar,
         banner_url=banner,
     )
+
+
+# Videos: one quota unit per call, 50 videos per call. A channel with N videos costs
+# 1 + 2 * ceil(N / 50) units: its uploads playlist, its pages, and their stats.
+# search.list is never used: it costs 100 units per call.
+PLAYLIST_ITEMS_URL = "https://www.googleapis.com/youtube/v3/playlistItems"
+VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
+PAGE_SIZE = 50
+
+
+@dataclass(frozen=True)
+class YouTubeVideo:
+    video_id: str
+    title: str
+    published_at: str
+    thumbnail_url: str | None
+    duration_seconds: int | None
+    # None when the creator hides the count (likes) or turned comments off.
+    views: int | None
+    likes: int | None
+    comments: int | None
+
+
+def _count(stats: dict, name: str) -> int | None:
+    value = stats.get(name)
+    return int(value) if value is not None else None
+
+
+_DURATION = re.compile(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?")
+
+
+def parse_duration(text: str | None) -> int | None:
+    """Seconds in an ISO 8601 duration such as PT1H2M3S. None when missing or unreadable."""
+    match = _DURATION.fullmatch(text or "")
+    if not text or match is None:
+        return None
+    days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+
+
+def _thumbnail(snippet: dict) -> str | None:
+    thumbnails = snippet.get("thumbnails", {})
+    return next(
+        (thumbnails[size]["url"] for size in ("medium", "high", "default") if size in thumbnails),
+        None,
+    )
+
+
+def fetch_videos(
+    channel_id: str, api_key: str, spend: Callable[[int], None] = lambda units: None
+) -> list[YouTubeVideo]:
+    """Every public video of a channel with its public stats, newest first.
+
+    `spend(units)` runs before each call, so the caller can count quota or stop the fetch
+    by raising. Private and deleted videos are left out.
+    """
+    spend(1)
+    params = {"part": "contentDetails", "id": channel_id}
+    items = get_json(f"{API_URL}?{urlencode(params)}", api_key).get("items") or []
+    if not items:
+        raise YouTubeError("This YouTube channel no longer exists.")
+    uploads = items[0].get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads")
+    if not uploads:
+        # Never read as "no videos": that would empty the stored list on an odd reply.
+        raise YouTubeError("YouTube did not say where this channel's videos are.")
+
+    videos: list[YouTubeVideo] = []
+    page_token = None
+    while True:
+        params = {"part": "contentDetails", "playlistId": uploads, "maxResults": PAGE_SIZE}
+        if page_token:
+            params["pageToken"] = page_token
+        spend(1)
+        try:
+            page = get_json(f"{PLAYLIST_ITEMS_URL}?{urlencode(params)}", api_key)
+        except YouTubeError as exc:
+            # A channel that never uploaded has no uploads playlist yet.
+            if exc.status == 404 and not videos and not page_token:
+                return []
+            raise
+        ids = [
+            item["contentDetails"]["videoId"]
+            for item in page.get("items") or []
+            if item.get("contentDetails", {}).get("videoId")
+        ]
+        if ids:
+            spend(1)
+            params = {
+                "part": "snippet,statistics,contentDetails",
+                "id": ",".join(ids),
+                "maxResults": PAGE_SIZE,
+            }
+            for item in get_json(f"{VIDEOS_URL}?{urlencode(params)}", api_key).get("items") or []:
+                snippet = item.get("snippet", {})
+                stats = item.get("statistics", {})
+                if not snippet.get("publishedAt"):
+                    continue  # not released (yet): nothing to list
+                videos.append(
+                    YouTubeVideo(
+                        video_id=item["id"],
+                        title=snippet.get("title", ""),
+                        published_at=snippet.get("publishedAt", ""),
+                        thumbnail_url=_thumbnail(snippet),
+                        duration_seconds=parse_duration(
+                            item.get("contentDetails", {}).get("duration")
+                        ),
+                        views=_count(stats, "viewCount"),
+                        likes=_count(stats, "likeCount"),
+                        comments=_count(stats, "commentCount"),
+                    )
+                )
+        page_token = page.get("nextPageToken")
+        if not page_token:
+            break
+    videos.sort(key=lambda video: video.published_at, reverse=True)
+    return videos

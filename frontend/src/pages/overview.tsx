@@ -116,7 +116,7 @@ function BillSkeleton() {
   )
 }
 
-function ApiError({ onRetry }: { onRetry: () => void }) {
+export function ApiError({ onRetry }: { onRetry: () => void }) {
   return (
     <section
       role="alert"
