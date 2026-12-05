@@ -63,6 +63,11 @@ MIGRATIONS: list[str] = [
     CREATE UNIQUE INDEX accounts_pending_handle ON accounts (platform, handle)
         WHERE platform_id IS NULL;
     """,
+    # 3: archive an account on its own. An archived account keeps its channel and its
+    # history; it is only hidden from the dashboard until it is restored.
+    """
+    ALTER TABLE accounts ADD COLUMN archived_at TEXT;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

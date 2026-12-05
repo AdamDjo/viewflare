@@ -82,6 +82,7 @@ def test_channels_lists_active_channels_only(tmp_path):
             "description": None,
             "avatar_url": None,
             "banner_url": None,
+            "archived_at": None,
             "accounts": [],
         }
     ]
@@ -109,22 +110,28 @@ def test_create_channel_fetches_youtube_details(tmp_path, youtube_calls):
     assert channel["email_alias"] == "lore@example.test"
     assert channel["accounts"] == [
         {
+            "id": 3,
             "platform": "instagram",
             "platform_id": None,
             "handle": "@lore_clips",
             "url": "https://www.instagram.com/lore_clips/",
+            "archived_at": None,
         },
         {
+            "id": 2,
             "platform": "tiktok",
             "platform_id": None,
             "handle": "@lore.clips",
             "url": "https://www.tiktok.com/@lore.clips",
+            "archived_at": None,
         },
         {
+            "id": 1,
             "platform": "youtube",
             "platform_id": CHANNEL_ID,
             "handle": "@lorehunter",
             "url": "https://www.youtube.com/@lorehunter",
+            "archived_at": None,
         },
     ]
     assert listed == [channel]

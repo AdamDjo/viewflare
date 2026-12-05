@@ -1,11 +1,33 @@
 import { useCallback, useId, useRef, useState, type FormEvent } from 'react'
-import { LoaderCircle, Plus, RotateCw, TriangleAlert } from 'lucide-react'
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowRightLeft,
+  Check,
+  Ellipsis,
+  ExternalLink,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  RotateCw,
+  TriangleAlert,
+} from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, ApiError, type Account, type Channel, type NewChannel, type Platform } from '@/lib/api'
 import { useRequest } from '@/lib/use-request'
+import { cn } from '@/lib/utils'
 
 const PLATFORM_LABELS: Record<Platform, string> = {
   youtube: 'YouTube',
@@ -16,32 +38,93 @@ const PLATFORM_LABELS: Record<Platform, string> = {
 const EMPTY_FORM: NewChannel = { youtube_url: '', tiktok_url: '', instagram_url: '', email_alias: '', name: '' }
 
 export function SettingsPage() {
-  const load = useCallback((signal: AbortSignal) => api.channels(signal), [])
-  const { state, reload } = useRequest(load)
+  const load = useCallback((signal: AbortSignal) => api.channels(signal, true), [])
+  const { state, reload, refresh } = useRequest(load)
+  const [notice, setNotice] = useState<string>('')
+  const [failure, setFailure] = useState<string | null>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+
+  /** Run one change, then reload the list quietly and say what happened. */
+  const act = useCallback(
+    async (change: () => Promise<unknown>, done: string) => {
+      setFailure(null)
+      setNotice('')
+      try {
+        await change()
+        setNotice(done)
+        refresh()
+        // The menu or form that started the change may be gone: keep focus on the list.
+        headingRef.current?.focus()
+        return true
+      } catch (caught) {
+        setFailure(caught instanceof Error ? caught.message : String(caught))
+        return false
+      }
+    },
+    [refresh],
+  )
+
+  const channels = state.status === 'success' ? state.data : []
+  const active = channels.filter((channel) => channel.archived_at === null)
+  const archived = channels.filter((channel) => channel.archived_at !== null)
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-10">
       <AddChannelForm onAdded={reload} />
       <section aria-labelledby="channels-title" className="flex flex-col gap-4">
-        <h2 id="channels-title" className="text-lg font-semibold">
-          Your channels
-        </h2>
+        <div className="flex flex-col gap-1">
+          <h2 id="channels-title" ref={headingRef} tabIndex={-1} className="text-lg font-semibold outline-none">
+            Your channels
+          </h2>
+          <p className="max-w-[60ch] text-pretty text-muted-foreground">
+            Rename a channel, move an account to another channel, or archive what you no longer
+            follow. An account keeps its whole history through every change.
+          </p>
+        </div>
+        <p role="status" className="min-h-5 text-sm text-muted-foreground">
+          {notice}
+        </p>
+        {failure && (
+          <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            {failure}
+          </p>
+        )}
         {state.status === 'loading' && <ChannelsSkeleton />}
         {state.status === 'error' && <LoadError onRetry={reload} />}
-        {state.status === 'success' && state.data.length === 0 && (
+        {state.status === 'success' && active.length === 0 && (
           <p className="text-muted-foreground">No channel yet. The first one you add appears here.</p>
         )}
-        {state.status === 'success' && state.data.length > 0 && (
+        {active.length > 0 && (
           <ul className="flex flex-col">
-            {state.data.map((channel) => (
-              <ChannelRow key={channel.id} channel={channel} />
+            {active.map((channel) => (
+              <ChannelRow key={channel.id} channel={channel} others={active.filter((c) => c.id !== channel.id)} act={act} />
             ))}
           </ul>
         )}
       </section>
+      {archived.length > 0 && (
+        <section aria-labelledby="archived-title" className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1">
+            <h2 id="archived-title" className="text-lg font-semibold">
+              Archived channels
+            </h2>
+            <p className="max-w-[60ch] text-pretty text-muted-foreground">
+              Hidden from the dashboard. Their accounts and history are kept; restore one to bring it back.
+            </p>
+          </div>
+          <ul className="flex flex-col">
+            {archived.map((channel) => (
+              <ArchivedChannelRow key={channel.id} channel={channel} act={act} />
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   )
 }
+
+type Act = (change: () => Promise<unknown>, done: string) => Promise<boolean>
 
 function AddChannelForm({ onAdded }: { onAdded: () => void }) {
   const [form, setForm] = useState<NewChannel>(EMPTY_FORM)
@@ -206,30 +289,61 @@ function Field({ name, label, value, onChange, placeholder, hint, error, type = 
   )
 }
 
-function ChannelRow({ channel }: { channel: Channel }) {
+function ChannelAvatar({ channel }: { channel: Channel }) {
+  return channel.avatar_url ? (
+    <img
+      src={channel.avatar_url}
+      alt=""
+      referrerPolicy="no-referrer"
+      className="size-12 shrink-0 rounded-md bg-muted object-cover"
+    />
+  ) : (
+    <div aria-hidden="true" className="flex size-12 shrink-0 items-center justify-center rounded-md bg-muted font-semibold text-muted-foreground">
+      {channel.name.slice(0, 1).toUpperCase()}
+    </div>
+  )
+}
+
+function ChannelRow({ channel, others, act }: { channel: Channel; others: Channel[]; act: Act }) {
+  const [renaming, setRenaming] = useState(false)
+
   return (
     <li className="flex gap-4 border-t border-border py-4 last:border-b">
-      {channel.avatar_url ? (
-        <img
-          src={channel.avatar_url}
-          alt=""
-          referrerPolicy="no-referrer"
-          className="size-12 shrink-0 rounded-md bg-muted object-cover"
-        />
-      ) : (
-        <div aria-hidden="true" className="flex size-12 shrink-0 items-center justify-center rounded-md bg-muted font-semibold text-muted-foreground">
-          {channel.name.slice(0, 1).toUpperCase()}
-        </div>
-      )}
+      <ChannelAvatar channel={channel} />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <h3 className="truncate text-lg leading-tight font-semibold">{channel.name}</h3>
+        {renaming ? (
+          <RenameForm channel={channel} onDone={() => setRenaming(false)} act={act} />
+        ) : (
+          <div className="flex items-start gap-2">
+            <h3 className="min-w-0 flex-1 truncate text-lg leading-tight font-semibold">{channel.name}</h3>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" className="-my-1 size-8" aria-label={`Actions for ${channel.name}`}>
+                  <Ellipsis aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => setRenaming(true)}>
+                  <Pencil aria-hidden="true" />
+                  Rename
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => act(() => api.updateChannel(channel.id, { archived: true }), `${channel.name} archived.`)}
+                >
+                  <Archive aria-hidden="true" />
+                  Archive channel
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
         {channel.email_alias && <p className="text-sm text-muted-foreground">{channel.email_alias}</p>}
         {channel.description && (
           <p className="line-clamp-2 max-w-[60ch] text-sm text-muted-foreground">{channel.description}</p>
         )}
         <ul className="mt-1 flex flex-col gap-1">
           {channel.accounts.map((account) => (
-            <AccountLine key={`${account.platform}-${account.platform_id ?? account.handle}`} account={account} />
+            <AccountLine key={account.id} account={account} others={others} act={act} />
           ))}
         </ul>
       </div>
@@ -237,19 +351,149 @@ function ChannelRow({ channel }: { channel: Channel }) {
   )
 }
 
-function AccountLine({ account }: { account: Account }) {
-  const label = account.handle ?? account.platform_id ?? account.url
+function RenameForm({ channel, onDone, act }: { channel: Channel; onDone: () => void; act: Act }) {
+  const [name, setName] = useState(channel.name)
+  const [saving, setSaving] = useState(false)
+  const id = useId()
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    const trimmed = name.trim()
+    if (trimmed === channel.name) return onDone()
+    setSaving(true)
+    const saved = await act(() => api.updateChannel(channel.id, { name: trimmed }), `${channel.name} renamed to ${trimmed}.`)
+    setSaving(false)
+    if (saved) onDone()
+  }
+
   return (
-    <li className="flex flex-wrap items-baseline gap-x-2 text-sm">
-      <span className="w-20 shrink-0 font-medium">{PLATFORM_LABELS[account.platform]}</span>
+    <form
+      onSubmit={submit}
+      onKeyDown={(event) => event.key === 'Escape' && onDone()}
+      className="flex flex-col gap-2 sm:flex-row sm:items-center"
+    >
+      <label htmlFor={id} className="sr-only">
+        New name for {channel.name}
+      </label>
+      <Input
+        id={id}
+        autoFocus
+        autoComplete="off"
+        maxLength={100}
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+        className="h-9 sm:max-w-xs"
+      />
+      <div className="flex gap-2">
+        <Button type="submit" disabled={saving || !name.trim()}>
+          {saving ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Check aria-hidden="true" />}
+          Save
+        </Button>
+        <Button type="button" variant="outline" onClick={onDone}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+function AccountLine({ account, others, act }: { account: Account; others: Channel[]; act: Act }) {
+  const label = account.handle ?? account.platform_id ?? account.url ?? ''
+  const platform = PLATFORM_LABELS[account.platform]
+  const isArchived = account.archived_at !== null
+
+  return (
+    <li className="flex flex-wrap items-center gap-x-2 text-sm">
       {account.url ? (
-        <a href={account.url} target="_blank" rel="noreferrer" className="underline-offset-4 hover:underline">
+        <a
+          href={account.url}
+          target="_blank"
+          rel="noreferrer"
+          className={cn(
+            'group/link -mx-1 inline-flex items-center gap-2 rounded-sm px-1 underline-offset-4 hover:underline',
+            isArchived && 'text-muted-foreground',
+          )}
+        >
+          <span className="w-20 shrink-0 font-medium">{platform}</span>
           {label}
+          <ExternalLink
+            className="size-3.5 text-muted-foreground group-hover/link:text-foreground"
+            aria-hidden="true"
+          />
+          <span className="sr-only">(opens {platform} in a new tab)</span>
         </a>
       ) : (
-        <span>{label}</span>
+        <span className={cn('inline-flex items-center gap-2', isArchived && 'text-muted-foreground')}>
+          <span className="w-20 shrink-0 font-medium">{platform}</span>
+          {label}
+        </span>
       )}
-      {account.platform_id === null && <span className="text-muted-foreground">· Not connected yet</span>}
+      {account.platform_id === null && !isArchived && <span className="text-muted-foreground">· Not connected yet</span>}
+      {isArchived && <span className="text-muted-foreground">· Archived</span>}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon" className="size-7" aria-label={`Actions for ${platform} ${label}`}>
+            <Ellipsis aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger disabled={others.length === 0}>
+              <ArrowRightLeft aria-hidden="true" />
+              Move to
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              {others.map((target) => (
+                <DropdownMenuItem
+                  key={target.id}
+                  onSelect={() =>
+                    act(() => api.updateAccount(account.id, { channel_id: target.id }), `${platform} ${label} moved to ${target.name}.`)
+                  }
+                >
+                  {target.name}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          {isArchived ? (
+            <DropdownMenuItem
+              onSelect={() => act(() => api.updateAccount(account.id, { archived: false }), `${platform} ${label} restored.`)}
+            >
+              <ArchiveRestore aria-hidden="true" />
+              Restore account
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem
+              onSelect={() => act(() => api.updateAccount(account.id, { archived: true }), `${platform} ${label} archived.`)}
+            >
+              <Archive aria-hidden="true" />
+              Archive account
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </li>
+  )
+}
+
+function ArchivedChannelRow({ channel, act }: { channel: Channel; act: Act }) {
+  const count = channel.accounts.length
+  return (
+    <li className="flex items-center gap-4 border-t border-border py-4 last:border-b">
+      <ChannelAvatar channel={channel} />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <h3 className="truncate leading-tight font-semibold text-muted-foreground">{channel.name}</h3>
+        <p className="text-sm text-muted-foreground">
+          {count} {count === 1 ? 'account' : 'accounts'} kept
+        </p>
+      </div>
+      <Button
+        variant="outline"
+        onClick={() => act(() => api.updateChannel(channel.id, { archived: false }), `${channel.name} restored.`)}
+      >
+        <ArchiveRestore aria-hidden="true" />
+        Restore
+      </Button>
     </li>
   )
 }

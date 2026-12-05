@@ -45,29 +45,51 @@ class NewChannel(BaseModel):
         return value
 
 
-def _bad_request(field: str, message: str, status: int = 422) -> HTTPException:
+class ChannelUpdate(BaseModel):
+    """Rename a channel, or archive (True) and restore (False) it. Omitted fields stay."""
+
+    name: str | None = None
+    archived: bool | None = None
+
+
+class AccountUpdate(BaseModel):
+    """Move an account to another channel, or archive and restore it. Omitted fields stay."""
+
+    channel_id: int | None = None
+    archived: bool | None = None
+
+
+def _bad_request(field: str | None, message: str, status: int = 422) -> HTTPException:
     """An error the form can show next to the field it concerns."""
     return HTTPException(status_code=status, detail={"field": field, "message": message})
 
 
-def _list_channels(conn: sqlite3.Connection, channel_id: int | None = None) -> list[dict]:
-    """Active channels with their accounts, oldest first; or the one channel asked for."""
-    where = "id = ?" if channel_id is not None else "archived_at IS NULL"
-    params = (channel_id,) if channel_id is not None else ()
+def _list_channels(
+    conn: sqlite3.Connection, channel_id: int | None = None, *, include_archived: bool = False
+) -> list[dict]:
+    """Channels with their accounts, oldest first; or the one channel asked for.
+
+    Archived channels and accounts are left out unless `include_archived` is set.
+    """
+    if channel_id is not None:
+        where, params = "id = ?", (channel_id,)
+    else:
+        where, params = ("1" if include_archived else "archived_at IS NULL"), ()
     channels = [
         dict(row) | {"accounts": []}
         for row in conn.execute(
-            "SELECT id, name, email_alias, description, avatar_url, banner_url FROM channels "
-            f"WHERE {where} ORDER BY created_at, id",
+            "SELECT id, name, email_alias, description, avatar_url, banner_url, archived_at "
+            f"FROM channels WHERE {where} ORDER BY created_at, id",
             params,
         )
     ]
     by_id = {channel["id"]: channel for channel in channels}
     if by_id:
         marks = ",".join("?" * len(by_id))
+        archived = "" if include_archived else "AND archived_at IS NULL"
         for row in conn.execute(
-            "SELECT channel_id, platform, platform_id, handle, url FROM accounts "
-            f"WHERE channel_id IN ({marks}) ORDER BY platform",
+            "SELECT id, channel_id, platform, platform_id, handle, url, archived_at FROM accounts "
+            f"WHERE channel_id IN ({marks}) {archived} ORDER BY platform",
             list(by_id),
         ):
             account = dict(row)
@@ -87,6 +109,7 @@ def _link_account(
     """Attach an account to a channel, found by platform ID (or by handle while pending).
 
     An account already known but attached to no channel is reused, so its history stays.
+    Adding it again also restores it if it was archived.
     """
     if platform_id is not None:
         key = "platform_id = ?", platform_id
@@ -108,7 +131,8 @@ def _link_account(
         )
     if existing is not None:
         conn.execute(
-            "UPDATE accounts SET channel_id = ?, handle = ?, url = ? WHERE id = ?",
+            "UPDATE accounts SET channel_id = ?, handle = ?, url = ?, archived_at = NULL "
+            "WHERE id = ?",
             (channel_id, handle, url, existing["id"]),
         )
     else:
@@ -148,11 +172,86 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         return {"status": "ok", "version": __version__}
 
     @api.get("/channels")
-    def channels() -> list[dict]:
-        """Active (not archived) channels with their accounts, oldest first."""
+    def channels(include_archived: bool = False) -> list[dict]:
+        """Channels with their accounts, oldest first. Archived ones only when asked for."""
         conn = connect(settings.db_path)
         try:
-            return _list_channels(conn)
+            return _list_channels(conn, include_archived=include_archived)
+        finally:
+            conn.close()
+
+    @api.patch("/channels/{channel_id}")
+    def update_channel(channel_id: int, update: ChannelUpdate) -> dict:
+        """Rename, archive or restore a channel. Its accounts and their history stay linked."""
+        name = update.name.strip() if update.name is not None else None
+        if update.name is not None:
+            if not name:
+                raise _bad_request("name", "Give the channel a name.")
+            if len(name) > 100:
+                raise _bad_request("name", "Keep the name under 100 characters.")
+        conn = connect(settings.db_path)
+        try:
+            with conn:
+                if (
+                    conn.execute("SELECT 1 FROM channels WHERE id = ?", (channel_id,)).fetchone()
+                    is None
+                ):
+                    raise _bad_request(None, "This channel no longer exists.", status=404)
+                if name is not None:
+                    conn.execute("UPDATE channels SET name = ? WHERE id = ?", (name, channel_id))
+                if update.archived is not None:
+                    conn.execute(
+                        "UPDATE channels SET archived_at = "
+                        "CASE WHEN ? THEN coalesce(archived_at, datetime('now')) END WHERE id = ?",
+                        (update.archived, channel_id),
+                    )
+            return _list_channels(conn, channel_id, include_archived=True)[0]
+        finally:
+            conn.close()
+
+    @api.patch("/accounts/{account_id}")
+    def update_account(account_id: int, update: AccountUpdate) -> dict:
+        """Move an account to another channel, or archive or restore it.
+
+        The account row, found by its ID and keyed by (platform, platform_id), is never
+        recreated, so every statistic recorded for it stays attached.
+        """
+        conn = connect(settings.db_path)
+        try:
+            with conn:
+                if (
+                    conn.execute("SELECT 1 FROM accounts WHERE id = ?", (account_id,)).fetchone()
+                    is None
+                ):
+                    raise _bad_request(None, "This account no longer exists.", status=404)
+                if update.channel_id is not None:
+                    target = conn.execute(
+                        "SELECT archived_at FROM channels WHERE id = ?", (update.channel_id,)
+                    ).fetchone()
+                    if target is None:
+                        raise _bad_request("channel_id", "This channel no longer exists.", 404)
+                    if target["archived_at"] is not None:
+                        raise _bad_request(
+                            "channel_id",
+                            "Restore this channel before moving an account to it.",
+                            409,
+                        )
+                    conn.execute(
+                        "UPDATE accounts SET channel_id = ? WHERE id = ?",
+                        (update.channel_id, account_id),
+                    )
+                if update.archived is not None:
+                    conn.execute(
+                        "UPDATE accounts SET archived_at = "
+                        "CASE WHEN ? THEN coalesce(archived_at, datetime('now')) END WHERE id = ?",
+                        (update.archived, account_id),
+                    )
+            row = conn.execute(
+                "SELECT id, channel_id, platform, platform_id, handle, url, archived_at "
+                "FROM accounts WHERE id = ?",
+                (account_id,),
+            ).fetchone()
+            return dict(row)
         finally:
             conn.close()
 
