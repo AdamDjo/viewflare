@@ -1,0 +1,657 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-05T12:48:34+00:00",
+  "title": "Design System: ViewFlare",
+  "extensions": {
+    "colorMeta": {
+      "marigold": {
+        "role": "primary",
+        "displayName": "Marigold",
+        "canonical": "oklch(0.845 0.155 82)",
+        "tonalRamp": [
+          "oklch(0.150 0.052 82)",
+          "oklch(0.264 0.148 82)",
+          "oklch(0.379 0.155 82)",
+          "oklch(0.493 0.155 82)",
+          "oklch(0.607 0.155 82)",
+          "oklch(0.721 0.155 82)",
+          "oklch(0.836 0.148 82)",
+          "oklch(0.950 0.052 82)"
+        ]
+      },
+      "marigold-deep": {
+        "role": "primary",
+        "displayName": "Marigold Deep",
+        "canonical": "oklch(0.785 0.15 78)",
+        "tonalRamp": [
+          "oklch(0.150 0.050 78)",
+          "oklch(0.264 0.143 78)",
+          "oklch(0.379 0.150 78)",
+          "oklch(0.493 0.150 78)",
+          "oklch(0.607 0.150 78)",
+          "oklch(0.721 0.150 78)",
+          "oklch(0.836 0.143 78)",
+          "oklch(0.950 0.050 78)"
+        ]
+      },
+      "marigold-edge": {
+        "role": "primary",
+        "displayName": "Marigold Edge",
+        "canonical": "oklch(0.75 0.13 76)",
+        "tonalRamp": [
+          "oklch(0.150 0.044 76)",
+          "oklch(0.264 0.124 76)",
+          "oklch(0.379 0.130 76)",
+          "oklch(0.493 0.130 76)",
+          "oklch(0.607 0.130 76)",
+          "oklch(0.721 0.130 76)",
+          "oklch(0.836 0.124 76)",
+          "oklch(0.950 0.044 76)"
+        ]
+      },
+      "marigold-lit": {
+        "role": "primary",
+        "displayName": "Marigold Lit",
+        "canonical": "oklch(0.88 0.13 84)",
+        "tonalRamp": [
+          "oklch(0.150 0.044 84)",
+          "oklch(0.264 0.124 84)",
+          "oklch(0.379 0.130 84)",
+          "oklch(0.493 0.130 84)",
+          "oklch(0.607 0.130 84)",
+          "oklch(0.721 0.130 84)",
+          "oklch(0.836 0.124 84)",
+          "oklch(0.950 0.044 84)"
+        ]
+      },
+      "poster-ink": {
+        "role": "primary",
+        "displayName": "Poster Ink",
+        "canonical": "oklch(0.22 0.03 265)",
+        "tonalRamp": [
+          "oklch(0.150 0.010 265)",
+          "oklch(0.264 0.029 265)",
+          "oklch(0.379 0.030 265)",
+          "oklch(0.493 0.030 265)",
+          "oklch(0.607 0.030 265)",
+          "oklch(0.721 0.030 265)",
+          "oklch(0.836 0.029 265)",
+          "oklch(0.950 0.010 265)"
+        ]
+      },
+      "poster-ink-press": {
+        "role": "primary",
+        "displayName": "Poster Ink Press",
+        "canonical": "oklch(0.24 0.035 265)",
+        "tonalRamp": [
+          "oklch(0.150 0.012 265)",
+          "oklch(0.264 0.033 265)",
+          "oklch(0.379 0.035 265)",
+          "oklch(0.493 0.035 265)",
+          "oklch(0.607 0.035 265)",
+          "oklch(0.721 0.035 265)",
+          "oklch(0.836 0.033 265)",
+          "oklch(0.950 0.012 265)"
+        ]
+      },
+      "ink-ring": {
+        "role": "primary",
+        "displayName": "Ink Ring",
+        "canonical": "oklch(0.42 0.09 265)",
+        "tonalRamp": [
+          "oklch(0.150 0.030 265)",
+          "oklch(0.264 0.086 265)",
+          "oklch(0.379 0.090 265)",
+          "oklch(0.493 0.090 265)",
+          "oklch(0.607 0.090 265)",
+          "oklch(0.721 0.090 265)",
+          "oklch(0.836 0.086 265)",
+          "oklch(0.950 0.030 265)"
+        ]
+      },
+      "cool-paper": {
+        "role": "neutral",
+        "displayName": "Cool Paper",
+        "canonical": "oklch(0.975 0.006 250)",
+        "tonalRamp": [
+          "oklch(0.150 0.002 250)",
+          "oklch(0.264 0.006 250)",
+          "oklch(0.379 0.006 250)",
+          "oklch(0.493 0.006 250)",
+          "oklch(0.607 0.006 250)",
+          "oklch(0.721 0.006 250)",
+          "oklch(0.836 0.006 250)",
+          "oklch(0.950 0.002 250)"
+        ]
+      },
+      "paper-sheet": {
+        "role": "neutral",
+        "displayName": "Paper Sheet",
+        "canonical": "oklch(0.995 0.003 250)",
+        "tonalRamp": [
+          "oklch(0.150 0.001 250)",
+          "oklch(0.264 0.003 250)",
+          "oklch(0.379 0.003 250)",
+          "oklch(0.493 0.003 250)",
+          "oklch(0.607 0.003 250)",
+          "oklch(0.721 0.003 250)",
+          "oklch(0.836 0.003 250)",
+          "oklch(0.950 0.001 250)"
+        ]
+      },
+      "paper-wash": {
+        "role": "neutral",
+        "displayName": "Paper Wash",
+        "canonical": "oklch(0.935 0.01 255)",
+        "tonalRamp": [
+          "oklch(0.150 0.003 255)",
+          "oklch(0.264 0.010 255)",
+          "oklch(0.379 0.010 255)",
+          "oklch(0.493 0.010 255)",
+          "oklch(0.607 0.010 255)",
+          "oklch(0.721 0.010 255)",
+          "oklch(0.836 0.010 255)",
+          "oklch(0.950 0.003 255)"
+        ]
+      },
+      "paper-muted": {
+        "role": "neutral",
+        "displayName": "Paper Muted",
+        "canonical": "oklch(0.945 0.008 252)",
+        "tonalRamp": [
+          "oklch(0.150 0.003 252)",
+          "oklch(0.264 0.008 252)",
+          "oklch(0.379 0.008 252)",
+          "oklch(0.493 0.008 252)",
+          "oklch(0.607 0.008 252)",
+          "oklch(0.721 0.008 252)",
+          "oklch(0.836 0.008 252)",
+          "oklch(0.950 0.003 252)"
+        ]
+      },
+      "faded-ink": {
+        "role": "neutral",
+        "displayName": "Faded Ink",
+        "canonical": "oklch(0.46 0.03 262)",
+        "tonalRamp": [
+          "oklch(0.150 0.010 262)",
+          "oklch(0.264 0.029 262)",
+          "oklch(0.379 0.030 262)",
+          "oklch(0.493 0.030 262)",
+          "oklch(0.607 0.030 262)",
+          "oklch(0.721 0.030 262)",
+          "oklch(0.836 0.029 262)",
+          "oklch(0.950 0.010 262)"
+        ]
+      },
+      "paper-rule": {
+        "role": "neutral",
+        "displayName": "Paper Rule",
+        "canonical": "oklch(0.885 0.012 255)",
+        "tonalRamp": [
+          "oklch(0.150 0.004 255)",
+          "oklch(0.264 0.011 255)",
+          "oklch(0.379 0.012 255)",
+          "oklch(0.493 0.012 255)",
+          "oklch(0.607 0.012 255)",
+          "oklch(0.721 0.012 255)",
+          "oklch(0.836 0.011 255)",
+          "oklch(0.950 0.004 255)"
+        ]
+      },
+      "paper-input": {
+        "role": "neutral",
+        "displayName": "Paper Input",
+        "canonical": "oklch(0.86 0.014 255)",
+        "tonalRamp": [
+          "oklch(0.150 0.005 255)",
+          "oklch(0.264 0.013 255)",
+          "oklch(0.379 0.014 255)",
+          "oklch(0.493 0.014 255)",
+          "oklch(0.607 0.014 255)",
+          "oklch(0.721 0.014 255)",
+          "oklch(0.836 0.013 255)",
+          "oklch(0.950 0.005 255)"
+        ]
+      },
+      "night-ink": {
+        "role": "neutral",
+        "displayName": "Night Ink",
+        "canonical": "oklch(0.17 0.01 265)",
+        "tonalRamp": [
+          "oklch(0.150 0.003 265)",
+          "oklch(0.264 0.010 265)",
+          "oklch(0.379 0.010 265)",
+          "oklch(0.493 0.010 265)",
+          "oklch(0.607 0.010 265)",
+          "oklch(0.721 0.010 265)",
+          "oklch(0.836 0.010 265)",
+          "oklch(0.950 0.003 265)"
+        ]
+      },
+      "night-rail": {
+        "role": "neutral",
+        "displayName": "Night Rail",
+        "canonical": "oklch(0.135 0.01 265)",
+        "tonalRamp": [
+          "oklch(0.150 0.003 265)",
+          "oklch(0.264 0.010 265)",
+          "oklch(0.379 0.010 265)",
+          "oklch(0.493 0.010 265)",
+          "oklch(0.607 0.010 265)",
+          "oklch(0.721 0.010 265)",
+          "oklch(0.836 0.010 265)",
+          "oklch(0.950 0.003 265)"
+        ]
+      },
+      "night-marigold": {
+        "role": "primary",
+        "displayName": "Night Marigold",
+        "canonical": "oklch(0.27 0.05 82)",
+        "tonalRamp": [
+          "oklch(0.150 0.017 82)",
+          "oklch(0.264 0.048 82)",
+          "oklch(0.379 0.050 82)",
+          "oklch(0.493 0.050 82)",
+          "oklch(0.607 0.050 82)",
+          "oklch(0.721 0.050 82)",
+          "oklch(0.836 0.048 82)",
+          "oklch(0.950 0.017 82)"
+        ]
+      },
+      "night-sheet": {
+        "role": "neutral",
+        "displayName": "Night Sheet",
+        "canonical": "oklch(0.205 0.01 265)",
+        "tonalRamp": [
+          "oklch(0.150 0.003 265)",
+          "oklch(0.264 0.010 265)",
+          "oklch(0.379 0.010 265)",
+          "oklch(0.493 0.010 265)",
+          "oklch(0.607 0.010 265)",
+          "oklch(0.721 0.010 265)",
+          "oklch(0.836 0.010 265)",
+          "oklch(0.950 0.003 265)"
+        ]
+      },
+      "night-muted": {
+        "role": "neutral",
+        "displayName": "Night Muted",
+        "canonical": "oklch(0.235 0.01 265)",
+        "tonalRamp": [
+          "oklch(0.150 0.003 265)",
+          "oklch(0.264 0.010 265)",
+          "oklch(0.379 0.010 265)",
+          "oklch(0.493 0.010 265)",
+          "oklch(0.607 0.010 265)",
+          "oklch(0.721 0.010 265)",
+          "oklch(0.836 0.010 265)",
+          "oklch(0.950 0.003 265)"
+        ]
+      },
+      "night-wash": {
+        "role": "neutral",
+        "displayName": "Night Wash",
+        "canonical": "oklch(0.25 0.01 265)",
+        "tonalRamp": [
+          "oklch(0.150 0.003 265)",
+          "oklch(0.264 0.010 265)",
+          "oklch(0.379 0.010 265)",
+          "oklch(0.493 0.010 265)",
+          "oklch(0.607 0.010 265)",
+          "oklch(0.721 0.010 265)",
+          "oklch(0.836 0.010 265)",
+          "oklch(0.950 0.003 265)"
+        ]
+      },
+      "night-rule": {
+        "role": "neutral",
+        "displayName": "Night Rule",
+        "canonical": "oklch(0.3 0.01 265)",
+        "tonalRamp": [
+          "oklch(0.150 0.003 265)",
+          "oklch(0.264 0.010 265)",
+          "oklch(0.379 0.010 265)",
+          "oklch(0.493 0.010 265)",
+          "oklch(0.607 0.010 265)",
+          "oklch(0.721 0.010 265)",
+          "oklch(0.836 0.010 265)",
+          "oklch(0.950 0.003 265)"
+        ]
+      },
+      "night-input": {
+        "role": "neutral",
+        "displayName": "Night Input",
+        "canonical": "oklch(0.34 0.01 265)",
+        "tonalRamp": [
+          "oklch(0.150 0.003 265)",
+          "oklch(0.264 0.010 265)",
+          "oklch(0.379 0.010 265)",
+          "oklch(0.493 0.010 265)",
+          "oklch(0.607 0.010 265)",
+          "oklch(0.721 0.010 265)",
+          "oklch(0.836 0.010 265)",
+          "oklch(0.950 0.003 265)"
+        ]
+      },
+      "moonlit-paper": {
+        "role": "neutral",
+        "displayName": "Moonlit Paper",
+        "canonical": "oklch(0.95 0.008 250)",
+        "tonalRamp": [
+          "oklch(0.150 0.003 250)",
+          "oklch(0.264 0.008 250)",
+          "oklch(0.379 0.008 250)",
+          "oklch(0.493 0.008 250)",
+          "oklch(0.607 0.008 250)",
+          "oklch(0.721 0.008 250)",
+          "oklch(0.836 0.008 250)",
+          "oklch(0.950 0.003 250)"
+        ]
+      },
+      "dim-moon": {
+        "role": "neutral",
+        "displayName": "Dim Moon",
+        "canonical": "oklch(0.73 0.03 255)",
+        "tonalRamp": [
+          "oklch(0.150 0.010 255)",
+          "oklch(0.264 0.029 255)",
+          "oklch(0.379 0.030 255)",
+          "oklch(0.493 0.030 255)",
+          "oklch(0.607 0.030 255)",
+          "oklch(0.721 0.030 255)",
+          "oklch(0.836 0.029 255)",
+          "oklch(0.950 0.010 255)"
+        ]
+      },
+      "ink-on-marigold": {
+        "role": "neutral",
+        "displayName": "Ink on Marigold",
+        "canonical": "oklch(0.2 0.01 265)",
+        "tonalRamp": [
+          "oklch(0.150 0.003 265)",
+          "oklch(0.264 0.010 265)",
+          "oklch(0.379 0.010 265)",
+          "oklch(0.493 0.010 265)",
+          "oklch(0.607 0.010 265)",
+          "oklch(0.721 0.010 265)",
+          "oklch(0.836 0.010 265)",
+          "oklch(0.950 0.003 265)"
+        ]
+      },
+      "vermilion": {
+        "role": "tertiary",
+        "displayName": "Vermilion",
+        "canonical": "oklch(0.56 0.2 32)",
+        "tonalRamp": [
+          "oklch(0.150 0.067 32)",
+          "oklch(0.264 0.191 32)",
+          "oklch(0.379 0.200 32)",
+          "oklch(0.493 0.200 32)",
+          "oklch(0.607 0.200 32)",
+          "oklch(0.721 0.200 32)",
+          "oklch(0.836 0.191 32)",
+          "oklch(0.950 0.067 32)"
+        ]
+      },
+      "vermilion-night": {
+        "role": "tertiary",
+        "displayName": "Vermilion (dark theme)",
+        "canonical": "oklch(0.68 0.19 32)",
+        "tonalRamp": [
+          "oklch(0.150 0.064 32)",
+          "oklch(0.264 0.181 32)",
+          "oklch(0.379 0.190 32)",
+          "oklch(0.493 0.190 32)",
+          "oklch(0.607 0.190 32)",
+          "oklch(0.721 0.190 32)",
+          "oklch(0.836 0.181 32)",
+          "oklch(0.950 0.064 32)"
+        ]
+      },
+      "amber": {
+        "role": "tertiary",
+        "displayName": "Amber",
+        "canonical": "oklch(0.55 0.13 62)",
+        "tonalRamp": [
+          "oklch(0.150 0.044 62)",
+          "oklch(0.264 0.124 62)",
+          "oklch(0.379 0.130 62)",
+          "oklch(0.493 0.130 62)",
+          "oklch(0.607 0.130 62)",
+          "oklch(0.721 0.130 62)",
+          "oklch(0.836 0.124 62)",
+          "oklch(0.950 0.044 62)"
+        ]
+      },
+      "amber-night": {
+        "role": "tertiary",
+        "displayName": "Amber (dark theme)",
+        "canonical": "oklch(0.8 0.13 70)",
+        "tonalRamp": [
+          "oklch(0.150 0.044 70)",
+          "oklch(0.264 0.124 70)",
+          "oklch(0.379 0.130 70)",
+          "oklch(0.493 0.130 70)",
+          "oklch(0.607 0.130 70)",
+          "oklch(0.721 0.130 70)",
+          "oklch(0.836 0.124 70)",
+          "oklch(0.950 0.044 70)"
+        ]
+      },
+      "teal": {
+        "role": "tertiary",
+        "displayName": "Teal",
+        "canonical": "oklch(0.52 0.1 185)",
+        "tonalRamp": [
+          "oklch(0.150 0.034 185)",
+          "oklch(0.264 0.096 185)",
+          "oklch(0.379 0.100 185)",
+          "oklch(0.493 0.100 185)",
+          "oklch(0.607 0.100 185)",
+          "oklch(0.721 0.100 185)",
+          "oklch(0.836 0.096 185)",
+          "oklch(0.950 0.034 185)"
+        ]
+      },
+      "teal-night": {
+        "role": "tertiary",
+        "displayName": "Teal (dark theme)",
+        "canonical": "oklch(0.76 0.11 185)",
+        "tonalRamp": [
+          "oklch(0.150 0.037 185)",
+          "oklch(0.264 0.105 185)",
+          "oklch(0.379 0.110 185)",
+          "oklch(0.493 0.110 185)",
+          "oklch(0.607 0.110 185)",
+          "oklch(0.721 0.110 185)",
+          "oklch(0.836 0.105 185)",
+          "oklch(0.950 0.037 185)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The poster headline, such as the empty bill's title. Steps 3rem / 3.75rem / 4.5rem at 0 / 640px / 1024px; uppercase."
+      },
+      "billing-headliner": {
+        "displayName": "Billing: Headliner",
+        "purpose": "Top tier of the bill. 3rem below 640px, 3.75rem above; channel names on a live bill use 3rem."
+      },
+      "billing-main-stage": {
+        "displayName": "Billing: Main stage",
+        "purpose": "Second tier. 1.875rem below 640px, 2.25rem above."
+      },
+      "billing-also-playing": {
+        "displayName": "Billing: Also playing",
+        "purpose": "Third tier. 1.25rem below 640px, 1.5rem above."
+      },
+      "headline": {
+        "displayName": "Page title",
+        "purpose": "The page title in the sticky header; uppercase."
+      },
+      "wordmark": {
+        "displayName": "Wordmark",
+        "purpose": "ViewFlare beside the brand mark in the rail; uppercase."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Headings of plain panels and messages."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Explanations, held to 60ch."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Buttons, navigation, status lines and tier labels, sentence case, tabular figures."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "rail-resize",
+        "value": "200ms linear",
+        "purpose": "Rail width and position when it collapses to icons or expands."
+      },
+      {
+        "name": "press",
+        "value": "translateY(1px)",
+        "purpose": "Buttons sink 1px on active."
+      },
+      {
+        "name": "pulse",
+        "value": "animate-pulse (2s cubic-bezier(0.4, 0, 0.6, 1) infinite)",
+        "purpose": "Skeleton blocks and the checking-API dot only."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "animation-duration and transition-duration 0.01ms",
+        "purpose": "Global prefers-reduced-motion rule; collapses every animation and transition."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action on a screen, such as Add a channel. Poster ink in light, marigold in dark.",
+      "html": "<button class=\"ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg>Add a channel</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 6px; font-family: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif; font-size: 0.875rem; font-weight: 500; border-radius: 0.375rem; padding: 0 0.625rem; border: 1px solid transparent; cursor: pointer; transition: background-color 0.15s, color 0.15s, translate 0.15s; height: 2.25rem; background: var(--primary, oklch(0.24 0.035 265)); color: var(--primary-foreground, oklch(0.975 0.006 250)); } .ds-btn-primary:hover { background: color-mix(in oklch, var(--primary, oklch(0.24 0.035 265)) 80%, transparent); } .ds-btn-primary:focus-visible { outline: 2px solid var(--ring, oklch(0.42 0.09 265)); outline-offset: 2px; } .ds-btn-primary:active { translate: 0 1px; }"
+    },
+    {
+      "name": "Outline Button",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "Secondary actions such as Try again.",
+      "html": "<button class=\"ds-btn-outline\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/></svg>Try again</button>",
+      "css": ".ds-btn-outline { display: inline-flex; align-items: center; gap: 6px; font-family: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif; font-size: 0.875rem; font-weight: 500; border-radius: 0.375rem; padding: 0 0.625rem; border: 1px solid transparent; cursor: pointer; transition: background-color 0.15s, color 0.15s, translate 0.15s; height: 2rem; background: var(--background, oklch(0.975 0.006 250)); color: var(--foreground, oklch(0.22 0.03 265)); border-color: var(--border, oklch(0.885 0.012 255)); } .ds-btn-outline:hover { background: var(--muted, oklch(0.945 0.008 252)); } .ds-btn-outline:focus-visible { outline: 2px solid var(--ring, oklch(0.42 0.09 265)); outline-offset: 2px; } .ds-btn-outline:active { translate: 0 1px; }"
+    },
+    {
+      "name": "Navigation Rail",
+      "kind": "nav",
+      "refersTo": "rail",
+      "description": "The left rail: brand mark, wordmark and main routes. Marigold in light, night ink in dark.",
+      "html": "<nav class=\"ds-rail\" aria-label=\"Main\"><a class=\"ds-brand\" href=\"#\"><svg class=\"ds-mark\" viewBox=\"0 0 32 32\" aria-hidden=\"true\"><rect width=\"32\" height=\"32\" rx=\"6\" fill=\"currentColor\"/><rect x=\"6\" y=\"8\" width=\"20\" height=\"5\" rx=\"1\" fill=\"var(--sidebar, oklch(0.845 0.155 82))\"/><rect x=\"6\" y=\"15.5\" width=\"14\" height=\"3.5\" rx=\"1\" fill=\"var(--sidebar, oklch(0.845 0.155 82))\"/><rect x=\"6\" y=\"21.5\" width=\"9\" height=\"2.5\" rx=\"1\" fill=\"var(--sidebar, oklch(0.845 0.155 82))\"/></svg><span>ViewFlare</span></a><a class=\"ds-nav-item\" href=\"#\" aria-current=\"page\">Overview</a><a class=\"ds-nav-item\" href=\"#\">Videos</a><a class=\"ds-nav-item\" href=\"#\">Comments</a><a class=\"ds-nav-item\" href=\"#\">Inbox</a><a class=\"ds-nav-item\" href=\"#\">Settings</a></nav>",
+      "css": ".ds-rail { width: 16rem; display: flex; flex-direction: column; gap: 4px; padding: 8px; background: var(--sidebar, oklch(0.845 0.155 82)); color: var(--sidebar-foreground, oklch(0.22 0.03 265)); font-family: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif; } .ds-brand { display: flex; align-items: center; gap: 8px; height: 3rem; padding: 0 8px; color: inherit; text-decoration: none; font-family: 'Big Shoulders Display Variable', 'Arial Narrow', sans-serif; font-size: 1.5rem; font-weight: 800; text-transform: uppercase; } .ds-mark { width: 2rem; height: 2rem; color: var(--sidebar-primary, oklch(0.22 0.03 265)); } .ds-nav-item { display: flex; align-items: center; height: 2rem; padding: 0 8px; border-radius: 0.3rem; font-size: 0.875rem; color: inherit; text-decoration: none; transition: background-color 0.15s; } .ds-nav-item:hover, .ds-nav-item[aria-current=page] { background: var(--sidebar-accent, oklch(0.785 0.15 78)); color: var(--sidebar-accent-foreground, oklch(0.2 0.03 265)); } .ds-nav-item[aria-current=page] { font-weight: 600; } .ds-nav-item:focus-visible { outline: 2px solid var(--sidebar-ring, oklch(0.22 0.03 265)); outline-offset: -2px; }"
+    },
+    {
+      "name": "Poster Frame with Tier Ladder",
+      "kind": "custom",
+      "refersTo": "poster-frame",
+      "description": "Signature: the bill. 2px ink frame, display headline, billing tiers stepping down, footer action under a 2px rule.",
+      "html": "<section class=\"ds-poster\"><div class=\"ds-poster-head\"><h2>Nothing on the bill yet</h2><p>A channel groups the accounts you publish under. Add one, and its videos take their place on this bill, the fastest growing on top.</p></div><ol class=\"ds-tiers\" aria-hidden=\"true\"><li><span class=\"ds-tier ds-t1\">TBA</span><span class=\"ds-tier-label\">Headliner</span></li><li><span class=\"ds-tier ds-t2\">TBA · TBA</span><span class=\"ds-tier-label\">Main stage</span></li><li><span class=\"ds-tier ds-t3\">TBA · TBA · TBA</span><span class=\"ds-tier-label\">Also playing</span></li></ol><div class=\"ds-poster-foot\"><button class=\"ds-poster-cta\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg>Add a channel</button><p>Read-only: ViewFlare never posts or replies for you.</p></div></section>",
+      "css": ".ds-poster { max-width: 64rem; border: 2px solid var(--foreground, oklch(0.22 0.03 265)); border-radius: 0.225rem; color: var(--foreground, oklch(0.22 0.03 265)); background: var(--background, oklch(0.975 0.006 250)); font-family: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif; } .ds-poster-head { padding: 2.5rem 2.5rem 1rem; } .ds-poster-head h2 { margin: 0 0 1rem; font-family: 'Big Shoulders Display Variable', 'Arial Narrow', sans-serif; font-size: 4.5rem; font-weight: 800; line-height: 0.9; text-transform: uppercase; } .ds-poster-head p { margin: 0; max-width: 60ch; color: var(--muted-foreground, oklch(0.46 0.03 262)); } .ds-tiers { list-style: none; margin: 0; padding: 0 2.5rem; } .ds-tiers li { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: 0.75rem 0; border-top: 1px solid var(--border, oklch(0.885 0.012 255)); } .ds-tier { font-family: 'Big Shoulders Display Variable', 'Arial Narrow', sans-serif; font-weight: 800; line-height: 1; text-transform: uppercase; color: color-mix(in oklch, var(--muted-foreground, oklch(0.46 0.03 262)) 45%, transparent); } .ds-t1 { font-size: 3.75rem; } .ds-t2 { font-size: 2.25rem; } .ds-t3 { font-size: 1.5rem; } .ds-tier-label { font-size: 0.875rem; color: var(--muted-foreground, oklch(0.46 0.03 262)); } .ds-poster-foot { margin-top: 1.5rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.5rem 2.5rem; border-top: 2px solid var(--foreground, oklch(0.22 0.03 265)); } .ds-poster-foot p { margin: 0; font-size: 0.875rem; color: var(--muted-foreground, oklch(0.46 0.03 262)); } .ds-poster-cta { display: inline-flex; align-items: center; gap: 6px; font-family: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif; font-size: 0.875rem; font-weight: 500; border-radius: 0.375rem; padding: 0 0.625rem; border: 1px solid transparent; cursor: pointer; transition: background-color 0.15s, color 0.15s, translate 0.15s; height: 2.25rem; background: var(--primary, oklch(0.24 0.035 265)); color: var(--primary-foreground, oklch(0.975 0.006 250)); } .ds-poster-cta:hover { background: color-mix(in oklch, var(--primary, oklch(0.24 0.035 265)) 80%, transparent); } .ds-poster-cta:focus-visible { outline: 2px solid var(--ring, oklch(0.42 0.09 265)); outline-offset: 2px; }"
+    },
+    {
+      "name": "API Status Line",
+      "kind": "chip",
+      "refersTo": "status-dot-online",
+      "description": "A 0.5rem state dot always paired with its words, tabular figures.",
+      "html": "<p class=\"ds-status\" role=\"status\"><span class=\"ds-dot ds-dot-online\"></span>API online · v0.0.0</p><p class=\"ds-status\" role=\"status\"><span class=\"ds-dot ds-dot-offline\"></span>API offline</p>",
+      "css": ".ds-status { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 4px; font-family: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif; font-size: 0.875rem; font-variant-numeric: tabular-nums; color: var(--muted-foreground, oklch(0.46 0.03 262)); } .ds-dot { width: 0.5rem; height: 0.5rem; border-radius: 9999px; } .ds-dot-online { background: var(--rising, oklch(0.52 0.1 185)); } .ds-dot-offline { background: var(--destructive, oklch(0.56 0.2 32)); }"
+    },
+    {
+      "name": "Error Panel",
+      "kind": "card",
+      "refersTo": "status-dot-offline",
+      "description": "Plain panel in its error state: vermilion rule at 40% over a 5% wash, title, explanation and retry.",
+      "html": "<section class=\"ds-error\" role=\"alert\"><div><h2>Can't reach the ViewFlare API</h2><p>Start it with <code>python -m viewflare</code>, then try again.</p></div><button class=\"ds-btn-outline\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/></svg>Try again</button></section>",
+      "css": ".ds-error { display: flex; align-items: flex-start; gap: 1rem; max-width: 64rem; padding: 1.5rem; border-radius: 0.375rem; border: 1px solid color-mix(in oklch, var(--destructive, oklch(0.56 0.2 32)) 40%, transparent); background: color-mix(in oklch, var(--destructive, oklch(0.56 0.2 32)) 5%, transparent); color: var(--foreground, oklch(0.22 0.03 265)); font-family: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif; } .ds-error div { flex: 1; } .ds-error h2 { margin: 0 0 4px; font-size: 1rem; font-weight: 600; } .ds-error p { margin: 0; font-size: 0.875rem; color: var(--muted-foreground, oklch(0.46 0.03 262)); } .ds-error code { padding: 2px 4px; border-radius: 0.225rem; background: var(--muted, oklch(0.945 0.008 252)); font-size: 0.85em; } .ds-error .ds-btn-outline { display: inline-flex; align-items: center; gap: 6px; font-family: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif; font-size: 0.875rem; font-weight: 500; border-radius: 0.375rem; padding: 0 0.625rem; border: 1px solid transparent; cursor: pointer; transition: background-color 0.15s, color 0.15s, translate 0.15s; height: 2rem; background: var(--background, oklch(0.975 0.006 250)); color: var(--foreground, oklch(0.22 0.03 265)); border-color: var(--border, oklch(0.885 0.012 255)); } .ds-error .ds-btn-outline:hover { background: var(--muted, oklch(0.945 0.008 252)); } .ds-error .ds-btn-outline:focus-visible { outline: 2px solid var(--ring, oklch(0.42 0.09 265)); outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Festival Bill",
+    "overview": "ViewFlare is a working tool in operate mode, dressed as a festival lineup poster. Performance is billed, not tiled: whatever has momentum gets headliner lettering on top, and everything else steps down in tiers of smaller type, the way a poster sells its acts. The poster is the frame and the billing is the hierarchy; there are no rows of identical stat cards led by one big number.\n\nThe palette is printed matter. In light, a marigold rail runs down a cool paper ground with poster-ink text. In dark, the ground turns to near-neutral ink and marigold survives as the brand, the primary action and the selection. A tall condensed display face sets only titles and billing; a quiet grotesque sets every control, label and number. Surfaces stay flat. Depth comes from rules and one heavy ink frame, never from shadows or blur.\n\nData honesty is part of the look: state colours mean one thing each, and every status carries its words next to its colour.",
+    "keyCharacteristics": [
+      "Billing in stepped tiers, headliner on top.",
+      "Two faces with strict jobs: condensed display for billing, grotesque for everything operable.",
+      "A marigold rail (light) or ink rail (dark) beside a flat paper or ink ground.",
+      "One heavy 2px ink poster frame per screen; 1px rules everywhere else.",
+      "Three state colours, always paired with a text label."
+    ],
+    "rules": [
+      {
+        "name": "The One Marigold Rule",
+        "body": "Marigold is the only brand colour. In light it is the rail; in dark it is the primary action and selection. It never fills content areas.",
+        "section": "colors"
+      },
+      {
+        "name": "The Reserved Inks Rule",
+        "body": "Vermilion means error, amber means late, teal means rising. A state colour never decorates, and it never appears without its text label.",
+        "section": "colors"
+      },
+      {
+        "name": "The Billing-Only Rule",
+        "body": "Big Shoulders sets page titles, the wordmark and billing lines. Nothing operable: no buttons, labels, menus or numbers in tables.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Figures Rule",
+        "body": "Every number is set in Hanken Grotesk with tabular figures (tnum), so columns and live counters never jitter.",
+        "section": "typography"
+      },
+      {
+        "name": "The Step-Down Rule",
+        "body": "Tiers drop by a clear size step (roughly 0.6x per tier). Two tiers at the same size are not a bill.",
+        "section": "typography"
+      },
+      {
+        "name": "The Printed-Flat Rule",
+        "body": "Surfaces are ink on paper. Separate with a rule or a tonal step, never with a shadow, a glow or a frosted layer.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do bill content in tiers whose lettering steps down, headliner on top.",
+      "Do keep Big Shoulders to page titles, the wordmark and billing lines, uppercase at weight 800.",
+      "Do set every control, label, body text and number in Hanken Grotesk, numbers with tabular figures.",
+      "Do pair every status colour with a text label.",
+      "Do keep one 2px ink poster frame per screen and 1px rules everywhere else.",
+      "Do respect the global prefers-reduced-motion rule, which collapses animations and transitions to near zero."
+    ],
+    "donts": [
+      "Don't lay out performance as a row of identical stat cards led by one big number.",
+      "Don't add kickers or eyebrows above headings.",
+      "Don't use gradient text, glass or frosted surfaces, hard offset shadows, or side-stripe borders.",
+      "Don't use amber for anything but late data, teal for anything but rising or online, vermilion for anything but errors.",
+      "Don't fill content areas with marigold; it belongs to the rail, the primary action and selection."
+    ]
+  }
+}

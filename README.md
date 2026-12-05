@@ -21,11 +21,14 @@ You run your own copy with your own API keys. Your data stays on your machine.
 ## Project layout
 
 - `backend/`: the Python app (FastAPI and SQLite) in `backend/viewflare/`, its tests in `backend/tests/`.
+- `frontend/`: the web interface (React, TypeScript, Vite, Tailwind, shadcn/ui).
 - `pyproject.toml`: Python dependencies and tool settings, at the root so every command runs from here.
 
 ## Run it locally (development)
 
-Needs Python 3.12 or newer.
+Needs Python 3.12 or newer, and Node.js 24 or newer for the web interface.
+
+### Backend (API)
 
 ```sh
 python -m venv .venv
@@ -35,15 +38,27 @@ cp .env.example .env        # optional: every setting has a default
 python -m viewflare
 ```
 
-The API answers on http://127.0.0.1:8000/api (interactive docs at `/api/docs`). The web interface is coming next. The SQLite database is created on first run in `data/viewflare.db`.
+The API answers on http://127.0.0.1:8000/api (interactive docs at `/api/docs`). The SQLite database is created on first run in `data/viewflare.db`.
 
 ViewFlare has no login yet: keep `VIEWFLARE_HOST` on `127.0.0.1` unless a password-protected proxy sits in front of it.
 
-Lint and tests:
+### Web interface
+
+The interface lives in `frontend/` (React, TypeScript, Vite, Tailwind CSS, shadcn/ui). With the backend running:
 
 ```sh
-ruff check . && ruff format --check .
-pytest
+cd frontend
+npm install
+npm run dev                 # http://localhost:5173, /api is proxied to the backend
+```
+
+`npm run build` writes the interface into `backend/viewflare/web/`, and the backend then serves it at http://127.0.0.1:8000. Releases will ship this built interface, so people who install ViewFlare will never need Node.
+
+### Checks
+
+```sh
+ruff check . && ruff format --check . && pytest
+cd frontend && npm run lint && npm run build
 ```
 
 ## License

@@ -1,0 +1,286 @@
+---
+name: ViewFlare
+description: One read-only dashboard for every channel, set like a festival lineup poster.
+colors:
+  marigold: "oklch(0.845 0.155 82)"
+  marigold-deep: "oklch(0.785 0.15 78)"
+  marigold-edge: "oklch(0.75 0.13 76)"
+  marigold-lit: "oklch(0.88 0.13 84)"
+  poster-ink: "oklch(0.22 0.03 265)"
+  poster-ink-press: "oklch(0.24 0.035 265)"
+  ink-ring: "oklch(0.42 0.09 265)"
+  cool-paper: "oklch(0.975 0.006 250)"
+  paper-sheet: "oklch(0.995 0.003 250)"
+  paper-wash: "oklch(0.935 0.01 255)"
+  paper-muted: "oklch(0.945 0.008 252)"
+  faded-ink: "oklch(0.46 0.03 262)"
+  paper-rule: "oklch(0.885 0.012 255)"
+  paper-input: "oklch(0.86 0.014 255)"
+  night-ink: "oklch(0.17 0.01 265)"
+  night-rail: "oklch(0.135 0.01 265)"
+  night-marigold: "oklch(0.27 0.05 82)"
+  night-sheet: "oklch(0.205 0.01 265)"
+  night-muted: "oklch(0.235 0.01 265)"
+  night-wash: "oklch(0.25 0.01 265)"
+  night-rule: "oklch(0.3 0.01 265)"
+  night-input: "oklch(0.34 0.01 265)"
+  moonlit-paper: "oklch(0.95 0.008 250)"
+  dim-moon: "oklch(0.73 0.03 255)"
+  ink-on-marigold: "oklch(0.2 0.01 265)"
+  vermilion: "oklch(0.56 0.2 32)"
+  vermilion-night: "oklch(0.68 0.19 32)"
+  amber: "oklch(0.55 0.13 62)"
+  amber-night: "oklch(0.8 0.13 70)"
+  teal: "oklch(0.52 0.1 185)"
+  teal-night: "oklch(0.76 0.11 185)"
+typography:
+  display:
+    fontFamily: "Big Shoulders Display Variable, Arial Narrow, sans-serif"
+    fontSize: "4.5rem"
+    fontWeight: 800
+    lineHeight: 0.9
+  billing-headliner:
+    fontFamily: "Big Shoulders Display Variable, Arial Narrow, sans-serif"
+    fontSize: "3.75rem"
+    fontWeight: 800
+    lineHeight: 1
+  billing-main-stage:
+    fontFamily: "Big Shoulders Display Variable, Arial Narrow, sans-serif"
+    fontSize: "2.25rem"
+    fontWeight: 800
+    lineHeight: 1
+  billing-also-playing:
+    fontFamily: "Big Shoulders Display Variable, Arial Narrow, sans-serif"
+    fontSize: "1.5rem"
+    fontWeight: 800
+    lineHeight: 1
+  headline:
+    fontFamily: "Big Shoulders Display Variable, Arial Narrow, sans-serif"
+    fontSize: "1.875rem"
+    fontWeight: 800
+    lineHeight: 1
+  wordmark:
+    fontFamily: "Big Shoulders Display Variable, Arial Narrow, sans-serif"
+    fontSize: "1.5rem"
+    fontWeight: 800
+    lineHeight: 1
+  title:
+    fontFamily: "Hanken Grotesk Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1.125rem"
+    fontWeight: 600
+    lineHeight: 1.55
+  body:
+    fontFamily: "Hanken Grotesk Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1rem"
+    fontWeight: 400
+    lineHeight: 1.5
+    fontFeature: "\"ss01\""
+  label:
+    fontFamily: "Hanken Grotesk Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.875rem"
+    fontWeight: 500
+    lineHeight: 1.43
+    fontFeature: "\"ss01\", \"tnum\""
+rounded:
+  sm: "0.225rem"
+  md: "0.3rem"
+  lg: "0.375rem"
+  full: "9999px"
+spacing:
+  xs: "0.5rem"
+  sm: "0.75rem"
+  md: "1rem"
+  lg: "1.5rem"
+  xl: "2.5rem"
+components:
+  button-primary:
+    backgroundColor: "{colors.poster-ink-press}"
+    textColor: "{colors.cool-paper}"
+    typography: "{typography.label}"
+    rounded: "{rounded.lg}"
+    padding: "0 0.625rem"
+    height: "2.25rem"
+  button-primary-dark:
+    backgroundColor: "{colors.marigold}"
+    textColor: "{colors.ink-on-marigold}"
+    typography: "{typography.label}"
+    rounded: "{rounded.lg}"
+    padding: "0 0.625rem"
+    height: "2.25rem"
+  button-outline:
+    backgroundColor: "{colors.cool-paper}"
+    textColor: "{colors.poster-ink}"
+    typography: "{typography.label}"
+    rounded: "{rounded.lg}"
+    padding: "0 0.625rem"
+    height: "2rem"
+  poster-frame:
+    textColor: "{colors.poster-ink}"
+    rounded: "{rounded.sm}"
+    padding: "{spacing.xl}"
+  rail:
+    backgroundColor: "{colors.marigold}"
+    textColor: "{colors.poster-ink}"
+    width: "16rem"
+  rail-dark:
+    backgroundColor: "{colors.night-rail}"
+    textColor: "{colors.moonlit-paper}"
+    width: "16rem"
+  nav-item-active:
+    backgroundColor: "{colors.marigold-deep}"
+    textColor: "{colors.poster-ink}"
+    typography: "{typography.label}"
+    rounded: "{rounded.md}"
+    height: "2rem"
+  nav-item-active-dark:
+    backgroundColor: "{colors.night-marigold}"
+    textColor: "{colors.marigold-lit}"
+    typography: "{typography.label}"
+    rounded: "{rounded.md}"
+    height: "2rem"
+  status-dot-online:
+    backgroundColor: "{colors.teal}"
+    rounded: "{rounded.full}"
+    size: "0.5rem"
+  status-dot-offline:
+    backgroundColor: "{colors.vermilion}"
+    rounded: "{rounded.full}"
+    size: "0.5rem"
+---
+
+# Design System: ViewFlare
+
+## Overview
+
+**Creative North Star: "The Festival Bill"**
+
+ViewFlare is a working tool in operate mode, dressed as a festival lineup poster. Performance is billed, not tiled: whatever has momentum gets headliner lettering on top, and everything else steps down in tiers of smaller type, the way a poster sells its acts. The poster is the frame and the billing is the hierarchy; there are no rows of identical stat cards led by one big number.
+
+The palette is printed matter. In light, a marigold rail runs down a cool paper ground with poster-ink text. In dark, the ground turns to near-neutral ink and marigold survives as the brand, the primary action and the selection. A tall condensed display face sets only titles and billing; a quiet grotesque sets every control, label and number. Surfaces stay flat. Depth comes from rules and one heavy ink frame, never from shadows or blur.
+
+Data honesty is part of the look: state colours mean one thing each, and every status carries its words next to its colour.
+
+**Key Characteristics:**
+- Billing in stepped tiers, headliner on top.
+- Two faces with strict jobs: condensed display for billing, grotesque for everything operable.
+- A marigold rail (light) or ink rail (dark) beside a flat paper or ink ground.
+- One heavy 2px ink poster frame per screen; 1px rules everywhere else.
+- Three state colours, always paired with a text label.
+
+## Colors
+
+Printed poster stock: cool paper, poster ink and a single marigold, with three reserved state inks.
+
+### Primary
+- **Marigold** (marigold): the brand. The light rail's ground, the dark theme's primary action, focus ring and text selection in both themes. **Marigold Deep** and **Marigold Edge** are the light rail's hover/active fill and its border; **Night Marigold** (a dark marigold tint) fills the active and hovered item on the dark rail, with **Marigold Lit** as its label.
+- **Poster Ink** (poster-ink, poster-ink-press): text in light, the brand mark on the light rail, and the light primary button. **Ink Ring** is the light focus ring.
+
+### Tertiary (state inks)
+- **Vermilion** (vermilion / vermilion-night): errors and an offline API. Nothing else.
+- **Amber** (amber / amber-night): late data only, such as Studio metrics that arrive one to two days behind.
+- **Teal** (teal / teal-night): rising, and an online API.
+
+### Neutral
+- **Cool Paper** (cool-paper): the light ground. **Paper Sheet** lifts cards and popovers one step; **Paper Wash** and **Paper Muted** fill secondary and hover surfaces.
+- **Faded Ink** (faded-ink): secondary text and tier labels in light.
+- **Paper Rule** / **Paper Input** (paper-rule, paper-input): 1px rules and field strokes in light.
+- **Night Ink** (night-ink): the dark ground, chroma 0.01. **Night Rail** is the darker rail; **Night Sheet**, **Night Muted** and **Night Wash** step surfaces up.
+- **Moonlit Paper** / **Dim Moon** (moonlit-paper, dim-moon): primary and secondary text in dark.
+- **Night Rule** / **Night Input** (night-rule, night-input): rules and field strokes in dark.
+- **Ink on Marigold** (ink-on-marigold): text on any marigold fill.
+
+### Named Rules
+**The One Marigold Rule.** Marigold is the only brand colour. In light it is the rail; in dark it is the primary action and selection. It never fills content areas.
+
+**The One Accent Rule.** Marigold is the default accent, and the Appearance menu can swap it for Ocean, Sage or Slate (the quiet, neutral one). A palette changes the accent only: the rail in light; the primary action, focus ring and selection in dark. Ink, paper, the state inks and the layout never change. Palettes live in `index.css` under `data-palette`, and their swatches in `theme-menu.tsx`.
+
+**The Reserved Inks Rule.** Vermilion means error, amber means late, teal means rising. A state colour never decorates, and it never appears without its text label.
+
+## Typography
+
+**Display Font:** Big Shoulders Display Variable (with Arial Narrow)
+**Body Font:** Hanken Grotesk Variable (with ui-sans-serif, system-ui)
+
+Both are self-hosted through @fontsource.
+
+**Character:** a tall, condensed poster face that shouts the bill, set against a calm grotesque that does the work. The display face is always uppercase at weight 800; the grotesque runs stylistic set ss01 throughout.
+
+### Hierarchy
+- **Display** (800, 3rem to 4.5rem by breakpoint, line-height 0.9, uppercase): the poster's headline, such as the empty bill's title.
+- **Billing** (800, line-height 1, uppercase): the tier ladder. Headliner 3rem to 3.75rem, main stage 1.875rem to 2.25rem, also playing 1.25rem to 1.5rem. Channel names on a live bill use the headliner step (3rem).
+- **Headline** (800, 1.875rem, line-height 1, uppercase): the page title in the header.
+- **Wordmark** (800, 1.5rem, uppercase): "ViewFlare" beside the brand mark.
+- **Title** (Hanken 600, 1.125rem): headings of plain panels and messages.
+- **Body** (Hanken 400, 1rem, line-height 1.5): explanations, held to 60ch.
+- **Label** (Hanken 500, 0.875rem): buttons, navigation, status lines and tier labels, in sentence case.
+
+### Named Rules
+**The Billing-Only Rule.** Big Shoulders sets page titles, the wordmark and billing lines. Nothing operable: no buttons, labels, menus or numbers in tables.
+
+**The Plain Titles Option.** The Appearance menu can set titles to Plain: Hanken Grotesk at 700, sentence case, -0.02em tracking, for a calmer tool look. The wordmark stays a poster in every mode (`data-wordmark`).
+
+**The Tabular Figures Rule.** Every number is set in Hanken Grotesk with tabular figures (tnum), so columns and live counters never jitter.
+
+**The Step-Down Rule.** Tiers drop by a clear size step (roughly 0.6x per tier). Two tiers at the same size are not a bill.
+
+## Layout
+
+A left rail plus a content inset. The rail is 16rem wide on desktop, collapses to a 3rem icon strip, and becomes an 18rem slide-over sheet on mobile. The header is sticky, 4rem tall, separated by a 1px bottom rule, and holds the rail toggle, the page title and the API status pushed to the right.
+
+Content padding steps with the viewport: 1rem, 1.5rem from 640px, 2.5rem from 1024px. The poster frame is centred at a 64rem maximum; plain panels at 48rem. Inside the frame, padding is 1.5rem on small screens and 2.5rem from 640px, and tier lines sit 0.75rem apart, each on a 1px top rule. Breakpoints are Tailwind's defaults (640, 768, 1024px).
+
+## Elevation & Depth
+
+Flat by design. No shadows mark rest, hover or focus on any custom surface; depth comes from tonal steps (paper to sheet, ink to night sheet), 1px rules, and the single 2px ink frame. Vendored menus and tooltips keep their stock primitive styling.
+
+### Named Rules
+**The Printed-Flat Rule.** Surfaces are ink on paper. Separate with a rule or a tonal step, never with a shadow, a glow or a frosted layer.
+
+## Shapes
+
+Gently squared corners from one radius (0.375rem): buttons use it whole, nav items at 0.3rem, and the poster frame at 0.225rem so it reads as a printed edge. The poster frame is the one heavy stroke: a solid 2px border in the text colour, with a matching 2px rule above its footer. Everything else uses 1px rules. The only round shape is the 0.5rem status dot. The brand mark is a rounded square holding three bars that step down in width, the bill in miniature.
+
+## Components
+
+All controls are shadcn/ui primitives used close to stock, re-coloured by the theme tokens. The custom character lives in the poster frame, the tier ladder and the rail.
+
+### Buttons
+- **Shape:** gently squared (0.375rem).
+- **Primary:** poster ink on paper in light, marigold with ink text in dark; 2.25rem tall for the main call to action, with a leading icon.
+- **Hover / Focus:** fill fades to 80%; a 2px focus outline in the ring colour with 2px offset; a 1px press-down on active.
+- **Outline:** paper ground, 1px rule, used for secondary actions such as "Try again".
+
+### Poster Frame (signature)
+The bill's container: 2px ink border, 0.225rem corners, a display headline, a 60ch explanation, the tier ladder, then a footer under a 2px rule with the primary action on the left and the read-only promise on the right. One per screen.
+
+### Tier Ladder (signature)
+An ordered list of billing lines, each on a 1px top rule, with the billed names on the left in display type and the tier label (Headliner, Main stage, Also playing) on the right in Label type. Empty slots read "TBA" in faded ink at 45% as decorative, aria-hidden placeholders.
+
+### Plain Panels
+Messages and placeholder pages: 1px rule, 0.375rem corners, sheet ground, 1.5rem to 2rem padding, a Title and Body. Error panels swap to a vermilion rule at 40% over a 5% vermilion wash with a warning icon and a retry button.
+
+### Navigation
+The rail holds the brand mark and wordmark, then Overview, Videos, Comments, Inbox and Settings with 16px line icons and Label type, and the theme menu at the foot. Active and hover items fill with marigold deep in light, or night marigold with marigold-lit text in dark; the active item is semibold and carries aria-current. Collapsed, items show tooltips.
+
+### Status Line
+A 0.5rem dot plus words, in Label type with tabular figures: teal "API online · v…", vermilion "API offline", a pulsing faded dot for "Checking API…". Re-checked every 30 seconds.
+
+### Loading
+Skeleton blocks in the shape of the bill (one wide line, then two, then three), pulsing on the muted fill.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** bill content in tiers whose lettering steps down, headliner on top.
+- **Do** keep Big Shoulders to page titles, the wordmark and billing lines, uppercase at weight 800.
+- **Do** set every control, label, body text and number in Hanken Grotesk, numbers with tabular figures.
+- **Do** pair every status colour with a text label.
+- **Do** keep one 2px ink poster frame per screen and 1px rules everywhere else.
+- **Do** respect the global prefers-reduced-motion rule, which collapses animations and transitions to near zero.
+
+### Don't:
+- **Don't** lay out performance as a row of identical stat cards led by one big number.
+- **Don't** add kickers or eyebrows above headings.
+- **Don't** use gradient text, glass or frosted surfaces, hard offset shadows, or side-stripe borders.
+- **Don't** use amber for anything but late data, teal for anything but rising or online, vermilion for anything but errors.
+- **Don't** fill content areas with marigold; it belongs to the rail, the primary action and selection.

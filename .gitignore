@@ -25,3 +25,7 @@ dist/
 Thumbs.db
 .vscode/
 .idea/
+
+# Built web interface (frontend/ -> npm run build)
+backend/viewflare/web/
+node_modules/

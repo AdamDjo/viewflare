@@ -1,0 +1,239 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/hanken-grotesk";
+@import "@fontsource-variable/big-shoulders-display";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: 'Big Shoulders Display Variable', 'Arial Narrow', sans-serif;
+    --font-sans: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
+    --color-warning: var(--warning);
+    --color-rising: var(--rising);
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+    /* Festival-poster world: cool paper, poster ink, marigold shell. */
+    --background: oklch(0.975 0.006 250);
+    --foreground: oklch(0.22 0.03 265);
+    --card: oklch(0.995 0.003 250);
+    --card-foreground: oklch(0.22 0.03 265);
+    --popover: oklch(0.995 0.003 250);
+    --popover-foreground: oklch(0.22 0.03 265);
+    --primary: oklch(0.24 0.035 265);
+    --primary-foreground: oklch(0.975 0.006 250);
+    --secondary: oklch(0.935 0.01 255);
+    --secondary-foreground: oklch(0.24 0.035 265);
+    --muted: oklch(0.945 0.008 252);
+    --muted-foreground: oklch(0.46 0.03 262);
+    --accent: oklch(0.935 0.01 255);
+    --accent-foreground: oklch(0.24 0.035 265);
+    --destructive: oklch(0.56 0.2 32);
+    --warning: oklch(0.55 0.13 62);
+    --rising: oklch(0.52 0.1 185);
+    --border: oklch(0.885 0.012 255);
+    --input: oklch(0.86 0.014 255);
+    --ring: oklch(0.42 0.09 265);
+    --chart-1: oklch(0.24 0.035 265);
+    --chart-2: oklch(0.56 0.2 32);
+    --chart-3: oklch(0.52 0.1 185);
+    --chart-4: oklch(0.5 0.17 265);
+    --chart-5: oklch(0.66 0.15 72);
+    --radius: 0.375rem;
+    --sidebar: oklch(0.845 0.155 82);
+    --sidebar-foreground: oklch(0.22 0.03 265);
+    --sidebar-primary: oklch(0.22 0.03 265);
+    --sidebar-primary-foreground: oklch(0.845 0.155 82);
+    --sidebar-accent: oklch(0.785 0.15 78);
+    --sidebar-accent-foreground: oklch(0.2 0.03 265);
+    --sidebar-border: oklch(0.75 0.13 76);
+    --sidebar-ring: oklch(0.22 0.03 265);
+    --selection: oklch(0.845 0.155 82);
+    --selection-foreground: oklch(0.2 0.03 265);
+}
+
+.dark {
+    --background: oklch(0.17 0.01 265);
+    --foreground: oklch(0.95 0.008 250);
+    --card: oklch(0.205 0.01 265);
+    --card-foreground: oklch(0.95 0.008 250);
+    --popover: oklch(0.215 0.01 265);
+    --popover-foreground: oklch(0.95 0.008 250);
+    --primary: oklch(0.845 0.155 82);
+    --primary-foreground: oklch(0.2 0.01 265);
+    --secondary: oklch(0.25 0.01 265);
+    --secondary-foreground: oklch(0.95 0.008 250);
+    --muted: oklch(0.235 0.01 265);
+    --muted-foreground: oklch(0.73 0.03 255);
+    --accent: oklch(0.26 0.01 265);
+    --accent-foreground: oklch(0.95 0.008 250);
+    --destructive: oklch(0.68 0.19 32);
+    --warning: oklch(0.8 0.13 70);
+    --rising: oklch(0.76 0.11 185);
+    --border: oklch(0.3 0.01 265);
+    --input: oklch(0.34 0.01 265);
+    --ring: oklch(0.845 0.155 82);
+    --chart-1: oklch(0.845 0.155 82);
+    --chart-2: oklch(0.68 0.19 32);
+    --chart-3: oklch(0.76 0.11 185);
+    --chart-4: oklch(0.7 0.13 265);
+    --chart-5: oklch(0.95 0.008 250);
+    --sidebar: oklch(0.135 0.01 265);
+    --sidebar-foreground: oklch(0.93 0.01 250);
+    --sidebar-primary: oklch(0.845 0.155 82);
+    --sidebar-primary-foreground: oklch(0.2 0.01 265);
+    --sidebar-accent: oklch(0.27 0.05 82);
+    --sidebar-accent-foreground: oklch(0.88 0.13 84);
+    --sidebar-border: oklch(0.26 0.01 265);
+    --sidebar-ring: oklch(0.845 0.155 82);
+}
+
+/*
+ * Palettes: Marigold is the default above. Each one swaps the accent only:
+ * the rail in light, the primary action, focus ring and selection in dark.
+ * Keep the swatches in theme-menu.tsx in sync.
+ */
+:root[data-palette="ocean"]:not(.dark) {
+    --sidebar: oklch(0.82 0.085 238);
+    --sidebar-primary-foreground: oklch(0.82 0.085 238);
+    --sidebar-accent: oklch(0.76 0.095 238);
+    --sidebar-border: oklch(0.72 0.09 238);
+    --selection: oklch(0.82 0.085 238);
+}
+:root[data-palette="ocean"].dark {
+    --primary: oklch(0.78 0.12 238);
+    --ring: oklch(0.78 0.12 238);
+    --chart-1: oklch(0.78 0.12 238);
+    --sidebar-primary: oklch(0.78 0.12 238);
+    --sidebar-accent: oklch(0.28 0.05 238);
+    --sidebar-accent-foreground: oklch(0.86 0.09 238);
+    --sidebar-ring: oklch(0.78 0.12 238);
+    --selection: oklch(0.78 0.12 238);
+}
+
+:root[data-palette="sage"]:not(.dark) {
+    --sidebar: oklch(0.85 0.075 152);
+    --sidebar-primary-foreground: oklch(0.85 0.075 152);
+    --sidebar-accent: oklch(0.79 0.085 152);
+    --sidebar-border: oklch(0.74 0.08 152);
+    --selection: oklch(0.85 0.075 152);
+}
+:root[data-palette="sage"].dark {
+    --primary: oklch(0.8 0.11 152);
+    --ring: oklch(0.8 0.11 152);
+    --chart-1: oklch(0.8 0.11 152);
+    --sidebar-primary: oklch(0.8 0.11 152);
+    --sidebar-accent: oklch(0.28 0.045 152);
+    --sidebar-accent-foreground: oklch(0.87 0.08 152);
+    --sidebar-ring: oklch(0.8 0.11 152);
+    --selection: oklch(0.8 0.11 152);
+}
+
+/* Slate: the quiet one, a neutral rail for a plain working tool. */
+:root[data-palette="slate"]:not(.dark) {
+    --sidebar: oklch(0.935 0.008 255);
+    --sidebar-primary-foreground: oklch(0.975 0.006 250);
+    --sidebar-accent: oklch(0.885 0.012 255);
+    --sidebar-border: oklch(0.88 0.01 255);
+    --selection: oklch(0.86 0.035 258);
+}
+:root[data-palette="slate"].dark {
+    --primary: oklch(0.9 0.012 258);
+    --ring: oklch(0.72 0.03 258);
+    --chart-1: oklch(0.9 0.012 258);
+    --sidebar-primary: oklch(0.9 0.012 258);
+    --sidebar-accent: oklch(0.26 0.012 258);
+    --sidebar-accent-foreground: oklch(0.96 0.006 250);
+    --sidebar-ring: oklch(0.72 0.03 258);
+    --selection: oklch(0.42 0.03 258);
+    --selection-foreground: oklch(0.97 0.006 250);
+}
+
+/* Plain titles: the interface font, sentence case. The wordmark stays a poster. */
+html[data-titles="plain"] .font-heading:not([data-wordmark]) {
+    font-family: var(--font-sans);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.05;
+    text-transform: none;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans antialiased;
+    color-scheme: light;
+    scrollbar-color: var(--input) transparent;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-background text-foreground;
+    caret-color: var(--ring);
+    font-feature-settings: "ss01";
+  }
+  ::selection {
+    background: var(--selection);
+    color: var(--selection-foreground);
+  }
+  a {
+    text-underline-offset: 0.2em;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

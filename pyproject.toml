@@ -27,8 +27,13 @@ dev = [
 where = ["backend"]
 include = ["viewflare*"]
 
+# The built interface, present when frontend/ was built before packaging.
+[tool.setuptools.package-data]
+viewflare = ["web/**/*"]
+
 [tool.ruff]
 src = ["backend"]
+extend-exclude = ["frontend"]
 line-length = 100
 target-version = "py312"
 
