@@ -41,6 +41,7 @@ export function SettingsPage() {
   const { state, reload, refresh } = useRequest(load)
   const [notice, setNotice] = useState<string>('')
   const [failure, setFailure] = useState<string | null>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
 
   /** Run one change, then reload the list quietly and say what happened. */
   const act = useCallback(
@@ -51,6 +52,8 @@ export function SettingsPage() {
         await change()
         setNotice(done)
         refresh()
+        // The menu or form that started the change may be gone: keep focus on the list.
+        headingRef.current?.focus()
         return true
       } catch (caught) {
         setFailure(caught instanceof Error ? caught.message : String(caught))
@@ -69,7 +72,7 @@ export function SettingsPage() {
       <AddChannelForm onAdded={reload} />
       <section aria-labelledby="channels-title" className="flex flex-col gap-4">
         <div className="flex flex-col gap-1">
-          <h2 id="channels-title" className="text-lg font-semibold">
+          <h2 id="channels-title" ref={headingRef} tabIndex={-1} className="text-lg font-semibold outline-none">
             Your channels
           </h2>
           <p className="max-w-[60ch] text-pretty text-muted-foreground">
@@ -77,7 +80,7 @@ export function SettingsPage() {
             follow. An account keeps its whole history through every change.
           </p>
         </div>
-        <p role="status" className="text-sm text-muted-foreground empty:hidden">
+        <p role="status" className="min-h-5 text-sm text-muted-foreground">
           {notice}
         </p>
         {failure && (

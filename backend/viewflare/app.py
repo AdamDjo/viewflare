@@ -109,6 +109,7 @@ def _link_account(
     """Attach an account to a channel, found by platform ID (or by handle while pending).
 
     An account already known but attached to no channel is reused, so its history stays.
+    Adding it again also restores it if it was archived.
     """
     if platform_id is not None:
         key = "platform_id = ?", platform_id
@@ -130,7 +131,8 @@ def _link_account(
         )
     if existing is not None:
         conn.execute(
-            "UPDATE accounts SET channel_id = ?, handle = ?, url = ? WHERE id = ?",
+            "UPDATE accounts SET channel_id = ?, handle = ?, url = ?, archived_at = NULL "
+            "WHERE id = ?",
             (channel_id, handle, url, existing["id"]),
         )
     else:

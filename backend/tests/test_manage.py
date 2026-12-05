@@ -150,3 +150,16 @@ def test_account_of_archived_channel_still_cannot_join_another(tmp_path):
         client.patch(f"/api/channels/{channel['id']}", json={"archived": True})
         again = client.post("/api/channels", json={"name": "New", "tiktok_url": "tiktok.com/@lore"})
     assert again.status_code == 409
+
+
+def test_adding_an_archived_orphan_account_restores_it(tmp_path):
+    with make_client(tmp_path) as client:
+        conn = connect(tmp_path / "viewflare.db")
+        account_id = conn.execute(
+            "INSERT INTO accounts (platform, handle, archived_at) "
+            "VALUES ('tiktok', '@lore', datetime('now'))"
+        ).lastrowid
+        conn.commit()
+        conn.close()
+        channel = add_channel(client, "Lore", "lore")
+    assert [(a["id"], a["archived_at"]) for a in channel["accounts"]] == [(account_id, None)]
