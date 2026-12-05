@@ -5,6 +5,7 @@ import {
   ArrowRightLeft,
   Check,
   Ellipsis,
+  ExternalLink,
   LoaderCircle,
   Pencil,
   Plus,
@@ -403,18 +404,29 @@ function AccountLine({ account, others, act }: { account: Account; others: Chann
 
   return (
     <li className="flex flex-wrap items-center gap-x-2 text-sm">
-      <span className={cn('w-20 shrink-0 font-medium', isArchived && 'text-muted-foreground')}>{platform}</span>
       {account.url ? (
         <a
           href={account.url}
           target="_blank"
           rel="noreferrer"
-          className={cn('underline-offset-4 hover:underline', isArchived && 'text-muted-foreground')}
+          className={cn(
+            'group/link -mx-1 inline-flex items-center gap-2 rounded-sm px-1 underline-offset-4 hover:underline',
+            isArchived && 'text-muted-foreground',
+          )}
         >
+          <span className="w-20 shrink-0 font-medium">{platform}</span>
           {label}
+          <ExternalLink
+            className="size-3.5 text-muted-foreground group-hover/link:text-foreground"
+            aria-hidden="true"
+          />
+          <span className="sr-only">(opens {platform} in a new tab)</span>
         </a>
       ) : (
-        <span>{label}</span>
+        <span className={cn('inline-flex items-center gap-2', isArchived && 'text-muted-foreground')}>
+          <span className="w-20 shrink-0 font-medium">{platform}</span>
+          {label}
+        </span>
       )}
       {account.platform_id === null && !isArchived && <span className="text-muted-foreground">· Not connected yet</span>}
       {isArchived && <span className="text-muted-foreground">· Archived</span>}
