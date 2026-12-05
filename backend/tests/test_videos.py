@@ -13,9 +13,10 @@ LORE = "UC" + "a" * 22
 RAID = "UC" + "b" * 22
 
 
-def video_item(video_id: str, published: str, **stats: str) -> dict:
+def video_item(video_id: str, published: str, duration: str = "PT10M", **stats: str) -> dict:
     return {
         "id": video_id,
+        "contentDetails": {"duration": duration},
         "snippet": {
             "title": f"Video {video_id}",
             "publishedAt": published,
@@ -122,6 +123,10 @@ def add_channel(tmp_path, name: str, platform_id: str | None, *, archived: bool 
     return channel_id
 
 
+def ids(body: dict) -> list[str]:
+    return [video["platform_id"] for video in body["videos"]]
+
+
 def test_fetch_videos_reads_every_page_newest_first(fake_youtube):
     fake_youtube.page_size = 2
     found = youtube.fetch_videos(LORE, "test-key")
@@ -161,7 +166,9 @@ def test_videos_list_is_empty_and_free_before_a_refresh(tmp_path, fake_youtube):
     assert fake_youtube.calls == []
     assert body["quota"] == {"used": 0, "limit": videos.DAILY_QUOTA}
     assert body["channels"][0]["name"] == "Lore"
-    assert body["channels"][0]["videos"] == []
+    assert body["channels"][0]["accounts"][0]["video_count"] == 0
+    assert body["videos"] == []
+    assert body["total"] == 0
     assert body["channels"][0]["accounts"][0]["videos_synced_at"] is None
 
 
@@ -175,10 +182,14 @@ def test_refresh_lists_videos_per_channel_newest_first(tmp_path, fake_youtube):
     assert response.status_code == 200
     assert response.json() == listed
     lore, raid = listed["channels"]
-    assert [v["platform_id"] for v in lore["videos"]] == ["lore3", "lore2", "lore1"]
-    assert [v["platform_id"] for v in raid["videos"]] == ["raid1"]
-    first = lore["videos"][1]
+    assert ids(listed) == ["lore3", "raid1", "lore2", "lore1"]
+    assert (listed["total"], listed["page"], listed["per_page"]) == (4, 1, 50)
+    assert lore["accounts"][0]["video_count"] == 3
+    assert raid["accounts"][0]["video_count"] == 1
+    first = listed["videos"][2]
     assert first["title"] == "Video lore2"
+    assert (first["channel_id"], first["channel_name"]) == (lore["id"], "Lore")
+    assert (first["duration_seconds"], first["is_short"]) == (600, False)
     assert first["published_at"] == "2026-11-20T18:00:00Z"
     assert (first["views"], first["likes"], first["comments"]) == (1500, 90, 12)
     assert first["url"] == "https://www.youtube.com/watch?v=lore2"
@@ -196,9 +207,8 @@ def test_refresh_updates_stats_and_drops_removed_videos(tmp_path, fake_youtube):
         fake_youtube.missing = {"lore1"}
         body = client.post("/api/videos/refresh").json()
 
-    lore = body["channels"][0]
-    assert [v["platform_id"] for v in lore["videos"]] == ["lore3", "lore2"]
-    assert lore["videos"][1]["views"] == 2000
+    assert ids(body) == ["lore3", "lore2"]
+    assert body["videos"][1]["views"] == 2000
 
 
 def test_refresh_skips_archived_and_pending_accounts(tmp_path, fake_youtube):
@@ -223,8 +233,8 @@ def test_one_failing_channel_keeps_its_videos_and_does_not_stop_others(tmp_path,
 
     lore, raid = body["channels"]
     assert lore["accounts"][0]["videos_error"] == "YouTube API error 500: Backend Error"
-    assert len(lore["videos"]) == 3
-    assert [v["platform_id"] for v in raid["videos"]] == ["raid2", "raid1"]
+    assert lore["accounts"][0]["video_count"] == 3
+    assert ids(body) == ["raid2", "lore3", "raid1", "lore2", "lore1"]
     assert raid["accounts"][0]["videos_error"] is None
 
 
@@ -274,7 +284,8 @@ def test_moving_an_account_moves_its_videos(tmp_path, fake_youtube):
         body = client.get("/api/videos").json()
 
     assert [c["name"] for c in body["channels"]] == ["Other"]
-    assert len(body["channels"][0]["videos"]) == 3
+    assert {v["channel_name"] for v in body["videos"]} == {"Other"}
+    assert body["total"] == 3
 
 
 def test_quota_day_follows_pacific_time():
@@ -306,10 +317,10 @@ def test_a_channel_that_never_uploaded_has_no_videos(tmp_path, fake_youtube, mon
     monkeypatch.setattr(youtube, "get_json", no_playlist)
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
-        lore = client.post("/api/videos/refresh").json()["channels"][0]
+        body = client.post("/api/videos/refresh").json()
 
-    assert lore["videos"] == []
-    assert lore["accounts"][0]["videos_error"] is None
+    assert body["videos"] == []
+    assert body["channels"][0]["accounts"][0]["videos_error"] is None
 
 
 def test_an_odd_reply_keeps_the_stored_videos(tmp_path, fake_youtube, monkeypatch):
@@ -317,10 +328,10 @@ def test_an_odd_reply_keeps_the_stored_videos(tmp_path, fake_youtube, monkeypatc
         add_channel(tmp_path, "Lore", LORE)
         client.post("/api/videos/refresh")
         monkeypatch.setattr(youtube, "get_json", lambda url, api_key: {"items": [{"id": LORE}]})
-        lore = client.post("/api/videos/refresh").json()["channels"][0]
+        body = client.post("/api/videos/refresh").json()
 
-    assert len(lore["videos"]) == 3
-    assert lore["accounts"][0]["videos_error"] is not None
+    assert body["total"] == 3
+    assert body["channels"][0]["accounts"][0]["videos_error"] is not None
 
 
 def test_a_malformed_reply_is_recorded_not_a_crash(tmp_path, monkeypatch):
@@ -337,3 +348,88 @@ def test_a_malformed_reply_is_recorded_not_a_crash(tmp_path, monkeypatch):
 def test_videos_without_a_release_date_are_left_out(fake_youtube):
     fake_youtube.uploads[LORE].append(video_item("soon", ""))
     assert "soon" not in [v.video_id for v in youtube.fetch_videos(LORE, "test-key")]
+
+
+@pytest.mark.parametrize(
+    ("text", "seconds"),
+    [("PT45S", 45), ("PT3M", 180), ("PT1H2M3S", 3723), ("P1DT1S", 86401), ("P0D", 0)],
+)
+def test_parse_duration(text, seconds):
+    assert youtube.parse_duration(text) == seconds
+
+
+@pytest.mark.parametrize("text", [None, "", "1:30", "PTxM"])
+def test_parse_duration_unreadable(text):
+    assert youtube.parse_duration(text) is None
+
+
+@pytest.fixture
+def table(tmp_path, monkeypatch):
+    """Two channels with refreshed videos of mixed length, age and stats."""
+    recent = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    fake = FakeYouTube(
+        {
+            LORE: [
+                video_item("boss", recent, "PT25M", viewCount="900", likeCount="80"),
+                video_item("short", recent, "PT58S", viewCount="5000", likeCount="300"),
+                video_item("old", "2020-01-01T00:00:00Z", "PT12M", viewCount="100"),
+            ],
+            RAID: [video_item("raid_100%", recent, "PT3M", viewCount="20", likeCount="2")],
+        }
+    )
+    monkeypatch.setattr(youtube, "get_json", fake)
+    client = make_client(tmp_path)
+    with client:
+        add_channel(tmp_path, "Lore", LORE)
+        add_channel(tmp_path, "Raid", RAID)
+        client.post("/api/videos/refresh")
+        yield client
+
+
+def test_filter_by_channel(table):
+    assert ids(table.get("/api/videos?channel_id=2").json()) == ["raid_100%"]
+
+
+def test_search_by_title_matches_literally(table):
+    assert ids(table.get("/api/videos", params={"q": "OLD"}).json()) == ["old"]
+    # % is a plain character, not a wildcard.
+    assert ids(table.get("/api/videos", params={"q": "100%"}).json()) == ["raid_100%"]
+    assert ids(table.get("/api/videos", params={"q": "o%d"}).json()) == []
+
+
+def test_filter_by_period(table):
+    body = table.get("/api/videos?period=30d").json()
+    assert "old" not in ids(body)
+    assert body["total"] == 3
+
+
+def test_shorts_are_three_minutes_or_less(table):
+    shorts = table.get("/api/videos?format=short").json()
+    assert sorted(ids(shorts)) == ["raid_100%", "short"]
+    assert all(video["is_short"] for video in shorts["videos"])
+    assert sorted(ids(table.get("/api/videos?format=long").json())) == ["boss", "old"]
+
+
+def test_sort_by_a_count_puts_hidden_counts_last(table):
+    assert ids(table.get("/api/videos?sort=likes").json()) == ["short", "boss", "raid_100%", "old"]
+    assert ids(table.get("/api/videos?sort=likes&order=asc").json()) == [
+        "raid_100%",
+        "boss",
+        "short",
+        "old",
+    ]
+
+
+def test_pages(table):
+    first = table.get("/api/videos?sort=views&per_page=3").json()
+    second = table.get("/api/videos?sort=views&per_page=3&page=2").json()
+    assert ids(first) == ["short", "boss", "old"]
+    assert ids(second) == ["raid_100%"]
+    assert first["total"] == second["total"] == 4
+
+
+@pytest.mark.parametrize(
+    "params", ["sort=title", "order=up", "page=0", "per_page=500", "period=2d", "format=live"]
+)
+def test_unknown_filters_are_refused(table, params):
+    assert table.get(f"/api/videos?{params}").status_code == 422

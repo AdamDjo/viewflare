@@ -45,11 +45,17 @@ export type NewChannel = {
 export type Video = {
   id: number
   account_id: number
+  channel_id: number
+  channel_name: string
   platform_id: string
   title: string
   published_at: string
   thumbnail_url: string | null
   url: string
+  /** Null until the next refresh. */
+  duration_seconds: number | null
+  /** Three minutes or less: the API has no Shorts flag, so length decides. */
+  is_short: boolean
   views: number | null
   /** Null when the creator hides likes. */
   likes: number | null
@@ -62,23 +68,50 @@ export type VideoAccount = {
   id: number
   handle: string | null
   url: string | null
+  video_count: number
   videos_synced_at: string | null
   videos_error: string | null
 }
 
-export type ChannelVideos = {
+export type VideoChannel = {
   id: number
   name: string
   avatar_url: string | null
   accounts: VideoAccount[]
-  /** Newest first. */
-  videos: Video[]
+}
+
+export type VideoSort = 'published' | 'views' | 'likes' | 'comments'
+
+/** Filters, sort and page of the Videos table. Omitted fields use the API's defaults. */
+export type VideoQuery = {
+  channel_id?: number
+  q?: string
+  period?: 'all' | '7d' | '30d' | '1y'
+  format?: 'all' | 'short' | 'long'
+  sort?: VideoSort
+  order?: 'desc' | 'asc'
+  page?: number
 }
 
 export type VideoList = {
   /** YouTube API quota units spent today (Pacific time) out of the daily limit. */
   quota: { used: number; limit: number }
-  channels: ChannelVideos[]
+  /** Every channel with a YouTube account, whatever the filters. */
+  channels: VideoChannel[]
+  /** One page of videos matching the filters. */
+  videos: Video[]
+  total: number
+  page: number
+  per_page: number
+}
+
+function videoParams(query: VideoQuery): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(key, String(value))
+  }
+  const text = params.toString()
+  return text ? `?${text}` : ''
 }
 
 /** An error the API ties to one form field, or to the whole request when `field` is null. */
@@ -128,7 +161,7 @@ export const api = {
   updateChannel: (id: number, update: ChannelUpdate) => sendJson<Channel>('PATCH', `/channels/${id}`, update),
   updateAccount: (id: number, update: AccountUpdate) => sendJson<Account>('PATCH', `/accounts/${id}`, update),
   /** Stored videos; reading them spends no API quota. */
-  videos: (signal?: AbortSignal) => getJson<VideoList>('/videos', signal),
+  videos: (query: VideoQuery, signal?: AbortSignal) => getJson<VideoList>(`/videos${videoParams(query)}`, signal),
   /** Fetch every video's stats from YouTube now. */
   refreshVideos: () => sendJson<VideoList>('POST', '/videos/refresh', {}),
 }

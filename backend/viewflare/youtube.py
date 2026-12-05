@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
@@ -101,6 +102,7 @@ class YouTubeVideo:
     title: str
     published_at: str
     thumbnail_url: str | None
+    duration_seconds: int | None
     # None when the creator hides the count (likes) or turned comments off.
     views: int | None
     likes: int | None
@@ -110,6 +112,18 @@ class YouTubeVideo:
 def _count(stats: dict, name: str) -> int | None:
     value = stats.get(name)
     return int(value) if value is not None else None
+
+
+_DURATION = re.compile(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?")
+
+
+def parse_duration(text: str | None) -> int | None:
+    """Seconds in an ISO 8601 duration such as PT1H2M3S. None when missing or unreadable."""
+    match = _DURATION.fullmatch(text or "")
+    if not text or match is None:
+        return None
+    days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
 
 
 def _thumbnail(snippet: dict) -> str | None:
@@ -159,7 +173,11 @@ def fetch_videos(
         ]
         if ids:
             spend(1)
-            params = {"part": "snippet,statistics", "id": ",".join(ids), "maxResults": PAGE_SIZE}
+            params = {
+                "part": "snippet,statistics,contentDetails",
+                "id": ",".join(ids),
+                "maxResults": PAGE_SIZE,
+            }
             for item in get_json(f"{VIDEOS_URL}?{urlencode(params)}", api_key).get("items") or []:
                 snippet = item.get("snippet", {})
                 stats = item.get("statistics", {})
@@ -171,6 +189,9 @@ def fetch_videos(
                         title=snippet.get("title", ""),
                         published_at=snippet.get("publishedAt", ""),
                         thumbnail_url=_thumbnail(snippet),
+                        duration_seconds=parse_duration(
+                            item.get("contentDetails", {}).get("duration")
+                        ),
                         views=_count(stats, "viewCount"),
                         likes=_count(stats, "likeCount"),
                         comments=_count(stats, "commentCount"),

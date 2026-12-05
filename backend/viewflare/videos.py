@@ -57,9 +57,11 @@ def _store(conn: sqlite3.Connection, account_id: int, videos: list[youtube.YouTu
     with conn:
         conn.executemany(
             "INSERT INTO videos (account_id, platform_id, title, published_at, thumbnail_url, "
-            "views, likes, comments, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "duration_seconds, views, likes, comments, synced_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (account_id, platform_id) DO UPDATE SET title = excluded.title, "
             "published_at = excluded.published_at, thumbnail_url = excluded.thumbnail_url, "
+            "duration_seconds = excluded.duration_seconds, "
             "views = excluded.views, likes = excluded.likes, comments = excluded.comments, "
             "synced_at = excluded.synced_at",
             [
@@ -69,6 +71,7 @@ def _store(conn: sqlite3.Connection, account_id: int, videos: list[youtube.YouTu
                     video.title,
                     video.published_at,
                     video.thumbnail_url,
+                    video.duration_seconds,
                     video.views,
                     video.likes,
                     video.comments,

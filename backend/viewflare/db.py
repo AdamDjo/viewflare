@@ -98,6 +98,10 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (platform, day)
     );
     """,
+    # 5: video length, to tell Shorts from long videos. NULL until the next refresh.
+    """
+    ALTER TABLE videos ADD COLUMN duration_seconds INTEGER;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

@@ -6,10 +6,11 @@ import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from viewflare import __version__, videos, youtube
 from viewflare.config import Settings, load_settings
@@ -143,12 +144,39 @@ def _link_account(
         )
 
 
-def _list_videos(conn: sqlite3.Connection) -> dict:
-    """Active channels that have a YouTube account, each with its videos newest first."""
+# Shorts can last up to 3 minutes. The API has no Shorts flag, so length decides.
+SHORT_MAX_SECONDS = 180
+VIDEOS_PER_PAGE = 50
+# Sort keys the Videos table offers, mapped to columns: never put user text in SQL.
+VIDEO_SORTS = {
+    "published": "published_at",
+    "views": "views",
+    "likes": "likes",
+    "comments": "comments",
+}
+VIDEO_PERIODS = {"7d": 7, "30d": 30, "1y": 365}
+
+
+class VideoQuery(BaseModel):
+    """Filters, sort and page of the Videos table. Every field has a default."""
+
+    channel_id: int | None = None
+    q: str = ""
+    period: Literal["all", "7d", "30d", "1y"] = "all"
+    format: Literal["all", "short", "long"] = "all"
+    sort: Literal["published", "views", "likes", "comments"] = "published"
+    order: Literal["desc", "asc"] = "desc"
+    page: int = Field(1, ge=1)
+    per_page: int = Field(VIDEOS_PER_PAGE, ge=1, le=100)
+
+
+def _video_channels(conn: sqlite3.Connection) -> list[dict]:
+    """Active channels that have a YouTube account, with each account's refresh status."""
     channels: dict[int, dict] = {}
     for row in conn.execute(
         "SELECT channels.id AS channel_id, channels.name, channels.avatar_url, accounts.id, "
-        "accounts.handle, accounts.url, accounts.videos_synced_at, accounts.videos_error "
+        "accounts.handle, accounts.url, accounts.videos_synced_at, accounts.videos_error, "
+        "(SELECT count(*) FROM videos WHERE videos.account_id = accounts.id) AS video_count "
         "FROM accounts JOIN channels ON channels.id = accounts.channel_id "
         "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
         "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
@@ -156,38 +184,70 @@ def _list_videos(conn: sqlite3.Connection) -> dict:
     ):
         account = dict(row)
         channel_id = account.pop("channel_id")
+        name, avatar_url = account.pop("name"), account.pop("avatar_url")
         channel = channels.setdefault(
             channel_id,
-            {
-                "id": channel_id,
-                "name": account.pop("name"),
-                "avatar_url": account.pop("avatar_url"),
-                "accounts": [],
-                "videos": [],
-            },
+            {"id": channel_id, "name": name, "avatar_url": avatar_url, "accounts": []},
         )
-        account.pop("name", None)
-        account.pop("avatar_url", None)
         channel["accounts"].append(account)
+    return list(channels.values())
 
-    by_account = {
-        account["id"]: channel for channel in channels.values() for account in channel["accounts"]
-    }
-    if by_account:
-        marks = ",".join("?" * len(by_account))
-        for row in conn.execute(
-            "SELECT id, account_id, platform_id, title, published_at, thumbnail_url, views, likes, "
-            f"comments FROM videos WHERE account_id IN ({marks}) "
-            "ORDER BY published_at DESC, id DESC",
-            list(by_account),
-        ):
-            video = dict(row)
-            video["url"] = f"https://www.youtube.com/watch?v={video['platform_id']}"
-            by_account[video["account_id"]]["videos"].append(video)
+
+def _list_videos(conn: sqlite3.Connection, query: VideoQuery) -> dict:
+    """One page of videos across the active YouTube accounts, filtered and sorted.
+
+    Hidden counts (NULL) always sort last, whatever the order.
+    """
+    channels = _video_channels(conn)
+    account_ids = [
+        account["id"]
+        for channel in channels
+        if query.channel_id in (None, channel["id"])
+        for account in channel["accounts"]
+    ]
+    where = [f"videos.account_id IN ({','.join('?' * len(account_ids)) or 'NULL'})"]
+    params: list = list(account_ids)
+    if query.q.strip():
+        escaped = query.q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where.append("videos.title LIKE ? ESCAPE '\\'")
+        params.append(f"%{escaped}%")
+    if query.period != "all":
+        where.append("videos.published_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)")
+        params.append(f"-{VIDEO_PERIODS[query.period]} days")
+    if query.format == "short":
+        where.append(f"videos.duration_seconds <= {SHORT_MAX_SECONDS}")
+    elif query.format == "long":
+        where.append(f"videos.duration_seconds > {SHORT_MAX_SECONDS}")
+    condition = " AND ".join(where)
+
+    total = conn.execute(f"SELECT count(*) FROM videos WHERE {condition}", params).fetchone()[0]
+    column = VIDEO_SORTS[query.sort]
+    direction = "DESC" if query.order == "desc" else "ASC"
+    rows = conn.execute(
+        "SELECT videos.id, videos.account_id, accounts.channel_id, channels.name AS channel_name, "
+        "videos.platform_id, videos.title, videos.published_at, videos.thumbnail_url, "
+        "videos.duration_seconds, videos.views, videos.likes, videos.comments FROM videos "
+        "JOIN accounts ON accounts.id = videos.account_id "
+        "JOIN channels ON channels.id = accounts.channel_id "
+        f"WHERE {condition} ORDER BY videos.{column} IS NULL, videos.{column} {direction}, "
+        f"videos.published_at {direction}, videos.id {direction} LIMIT ? OFFSET ?",
+        [*params, query.per_page, (query.page - 1) * query.per_page],
+    ).fetchall()
+    found = []
+    for row in rows:
+        video = dict(row)
+        video["url"] = f"https://www.youtube.com/watch?v={video['platform_id']}"
+        duration = video["duration_seconds"]
+        video["is_short"] = duration is not None and duration <= SHORT_MAX_SECONDS
+        found.append(video)
 
     return {
         "quota": {"used": videos.quota_used(conn), "limit": videos.DAILY_QUOTA},
-        "channels": list(channels.values()),
+        "channels": channels,
+        "videos": found,
+        "total": total,
+        "page": query.page,
+        "per_page": query.per_page,
     }
 
 
@@ -411,20 +471,20 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             conn.close()
 
     @api.get("/videos")
-    def list_videos() -> dict:
-        """Videos of every active YouTube account, grouped by channel, newest first.
+    def list_videos(query: Annotated[VideoQuery, Query()]) -> dict:
+        """One page of videos of every active YouTube account, filtered and sorted.
 
         Reads the database only: it never spends API quota.
         """
         conn = connect(settings.db_path)
         try:
-            return _list_videos(conn)
+            return _list_videos(conn, query)
         finally:
             conn.close()
 
     @api.post("/videos/refresh")
     def refresh_videos() -> dict:
-        """Fetch every video's public stats from YouTube now, then list them."""
+        """Fetch every video's public stats from YouTube now, then list the newest."""
         if not settings.youtube_api_key:
             raise _bad_request(
                 None,
@@ -438,7 +498,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 videos.refresh_youtube_videos(conn, settings.youtube_api_key)
             except videos.RefreshRunning as exc:
                 raise _bad_request(None, str(exc), status=409) from exc
-            return _list_videos(conn)
+            return _list_videos(conn, VideoQuery())
         finally:
             conn.close()
 
