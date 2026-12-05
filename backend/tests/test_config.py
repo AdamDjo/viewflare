@@ -41,6 +41,7 @@ def test_env_example_lists_every_setting():
         "VIEWFLARE_PORT=",
         "VIEWFLARE_DB_PATH=",
         "YOUTUBE_API_KEY=",
+        "VIEWFLARE_AUTO_REFRESH=",
     ]
 
 
@@ -71,3 +72,10 @@ def test_environment_wins_over_dotenv(tmp_path, monkeypatch):
 )
 def test_is_local_only(host, local):
     assert load_settings({"VIEWFLARE_HOST": host}).is_local_only is local
+
+
+def test_auto_refresh_is_on_unless_turned_off():
+    assert load_settings({}).auto_refresh is True
+    assert load_settings({"VIEWFLARE_AUTO_REFRESH": "OFF"}).auto_refresh is False
+    with pytest.raises(ValueError, match="VIEWFLARE_AUTO_REFRESH"):
+        load_settings({"VIEWFLARE_AUTO_REFRESH": "maybe"})

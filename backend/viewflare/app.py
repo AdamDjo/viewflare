@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -12,7 +13,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from viewflare import __version__, videos, youtube
+from viewflare import __version__, history, scheduler, videos, youtube
 from viewflare.config import Settings, load_settings
 from viewflare.db import connect, init_db
 from viewflare.links import LinkError, parse_instagram, parse_tiktok, parse_youtube
@@ -144,15 +145,19 @@ def _link_account(
         )
 
 
-# Shorts can last up to 3 minutes. The API has no Shorts flag, so length decides.
-SHORT_MAX_SECONDS = 180
 VIDEOS_PER_PAGE = 50
+# Figures about the last 24 hours, hidden once the last refresh is too old to speak of them.
+_FRESH = (
+    f"videos.synced_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-{history.STALE_AFTER} seconds')"
+)
+VIEWS_24H = f"CASE WHEN {_FRESH} THEN videos.views_24h END"
 # Sort keys the Videos table offers, mapped to columns: never put user text in SQL.
 VIDEO_SORTS = {
-    "published": "published_at",
-    "views": "views",
-    "likes": "likes",
-    "comments": "comments",
+    "published": "videos.published_at",
+    "views": "videos.views",
+    "views_24h": VIEWS_24H,
+    "likes": "videos.likes",
+    "comments": "videos.comments",
 }
 VIDEO_PERIODS = {"7d": 7, "30d": 30, "1y": 365}
 
@@ -164,7 +169,7 @@ class VideoQuery(BaseModel):
     q: str = ""
     period: Literal["all", "7d", "30d", "1y"] = "all"
     format: Literal["all", "short", "long"] = "all"
-    sort: Literal["published", "views", "likes", "comments"] = "published"
+    sort: Literal["published", "views", "views_24h", "likes", "comments"] = "published"
     order: Literal["desc", "asc"] = "desc"
     page: int = Field(1, ge=1)
     per_page: int = Field(VIDEOS_PER_PAGE, ge=1, le=100)
@@ -176,7 +181,8 @@ def _video_channels(conn: sqlite3.Connection) -> list[dict]:
     for row in conn.execute(
         "SELECT channels.id AS channel_id, channels.name, channels.avatar_url, accounts.id, "
         "accounts.handle, accounts.url, accounts.videos_synced_at, accounts.videos_error, "
-        "(SELECT count(*) FROM videos WHERE videos.account_id = accounts.id) AS video_count "
+        "(SELECT count(*) FROM videos WHERE videos.account_id = accounts.id "
+        "AND videos.removed_at IS NULL) AS video_count "
         "FROM accounts JOIN channels ON channels.id = accounts.channel_id "
         "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
         "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
@@ -193,7 +199,25 @@ def _video_channels(conn: sqlite3.Connection) -> list[dict]:
     return list(channels.values())
 
 
-def _list_videos(conn: sqlite3.Connection, query: VideoQuery) -> dict:
+def _auto_refresh_status(conn: sqlite3.Connection, settings: Settings) -> dict:
+    """Whether stats refresh on their own, how the last automatic run went, and the next one."""
+    enabled = settings.auto_refresh and bool(settings.youtube_api_key)
+    off_reason = None
+    if not settings.auto_refresh:
+        off_reason = "VIEWFLARE_AUTO_REFRESH is off in the .env file."
+    elif not settings.youtube_api_key:
+        off_reason = "Add YOUTUBE_API_KEY to the .env file, then restart ViewFlare."
+    return {
+        "enabled": enabled,
+        "off_reason": off_reason,
+        "last_run": scheduler.last_run(conn),
+        "next_run_at": scheduler.next_run_at(conn).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if enabled
+        else None,
+    }
+
+
+def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings) -> dict:
     """One page of videos across the active YouTube accounts, filtered and sorted.
 
     Hidden counts (NULL) always sort last, whatever the order.
@@ -205,7 +229,10 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery) -> dict:
         if query.channel_id in (None, channel["id"])
         for account in channel["accounts"]
     ]
-    where = [f"videos.account_id IN ({','.join('?' * len(account_ids)) or 'NULL'})"]
+    where = [
+        f"videos.account_id IN ({','.join('?' * len(account_ids)) or 'NULL'})",
+        "videos.removed_at IS NULL",
+    ]
     params: list = list(account_ids)
     if query.q.strip():
         escaped = query.q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -215,9 +242,9 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery) -> dict:
         where.append("videos.published_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)")
         params.append(f"-{VIDEO_PERIODS[query.period]} days")
     if query.format == "short":
-        where.append(f"videos.duration_seconds <= {SHORT_MAX_SECONDS}")
+        where.append(f"videos.duration_seconds <= {history.SHORT_MAX_SECONDS}")
     elif query.format == "long":
-        where.append(f"videos.duration_seconds > {SHORT_MAX_SECONDS}")
+        where.append(f"videos.duration_seconds > {history.SHORT_MAX_SECONDS}")
     condition = " AND ".join(where)
 
     total = conn.execute(f"SELECT count(*) FROM videos WHERE {condition}", params).fetchone()[0]
@@ -226,23 +253,29 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery) -> dict:
     rows = conn.execute(
         "SELECT videos.id, videos.account_id, accounts.channel_id, channels.name AS channel_name, "
         "videos.platform_id, videos.title, videos.published_at, videos.thumbnail_url, "
-        "videos.duration_seconds, videos.views, videos.likes, videos.comments FROM videos "
+        "videos.duration_seconds, videos.views, videos.likes, videos.comments, "
+        f"{VIEWS_24H} AS views_24h, ({_FRESH}) AND videos.rising AS rising, "
+        "videos.score, videos.score_peers FROM videos "
         "JOIN accounts ON accounts.id = videos.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
-        f"WHERE {condition} ORDER BY videos.{column} IS NULL, videos.{column} {direction}, "
+        f"WHERE {condition} ORDER BY ({column}) IS NULL, ({column}) {direction}, "
         f"videos.published_at {direction}, videos.id {direction} LIMIT ? OFFSET ?",
         [*params, query.per_page, (query.page - 1) * query.per_page],
     ).fetchall()
+    trends = history.trends(conn, [row["id"] for row in rows], int(datetime.now(UTC).timestamp()))
     found = []
     for row in rows:
         video = dict(row)
         video["url"] = f"https://www.youtube.com/watch?v={video['platform_id']}"
         duration = video["duration_seconds"]
-        video["is_short"] = duration is not None and duration <= SHORT_MAX_SECONDS
+        video["is_short"] = duration is not None and duration <= history.SHORT_MAX_SECONDS
+        video["rising"] = bool(video["rising"])
+        video["trend"] = trends[video["id"]]
         found.append(video)
 
     return {
         "quota": {"used": videos.quota_used(conn), "limit": videos.DAILY_QUOTA},
+        "auto_refresh": _auto_refresh_status(conn, settings),
         "channels": channels,
         "videos": found,
         "total": total,
@@ -261,7 +294,15 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         init_db(settings.db_path)
-        yield
+        refresher = None
+        if settings.auto_refresh and settings.youtube_api_key:
+            refresher = scheduler.AutoRefresh(settings.db_path, settings.youtube_api_key)
+            refresher.start()
+        try:
+            yield
+        finally:
+            if refresher:
+                refresher.stop()
 
     app = FastAPI(
         title="ViewFlare",
@@ -478,7 +519,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         """
         conn = connect(settings.db_path)
         try:
-            return _list_videos(conn, query)
+            return _list_videos(conn, query, settings)
         finally:
             conn.close()
 
@@ -498,7 +539,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 videos.refresh_youtube_videos(conn, settings.youtube_api_key)
             except videos.RefreshRunning as exc:
                 raise _bad_request(None, str(exc), status=409) from exc
-            return _list_videos(conn, VideoQuery())
+            return _list_videos(conn, VideoQuery(), settings)
         finally:
             conn.close()
 

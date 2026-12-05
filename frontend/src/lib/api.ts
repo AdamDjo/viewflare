@@ -61,6 +61,26 @@ export type Video = {
   likes: number | null
   /** Null when comments are turned off. */
   comments: number | null
+  /** Views gained in the 24 hours before the last refresh; null until the history reaches back. */
+  views_24h: number | null
+  /** The last 24 hours brought at least twice the video's usual daily views. */
+  rising: boolean
+  /** Views against the median of similar videos of the channel at the same age. */
+  score: number | null
+  /** How many videos the score compares with; three are needed. Null when unknown. */
+  score_peers: number | null
+  /** [Unix seconds, views] over the last week; empty until a few hours of history. */
+  trend: [number, number][]
+}
+
+/** The hourly refresh ViewFlare runs on its own. */
+export type AutoRefresh = {
+  enabled: boolean
+  /** Why it is off, when it is. */
+  off_reason: string | null
+  /** `finished_at` and `ok` are null while it runs. */
+  last_run: { started_at: string; finished_at: string | null; ok: boolean | null; message: string | null } | null
+  next_run_at: string | null
 }
 
 /** A YouTube account and the outcome of its last video refresh. */
@@ -80,7 +100,7 @@ export type VideoChannel = {
   accounts: VideoAccount[]
 }
 
-export type VideoSort = 'published' | 'views' | 'likes' | 'comments'
+export type VideoSort = 'published' | 'views' | 'views_24h' | 'likes' | 'comments'
 
 /** Filters, sort and page of the Videos table. Omitted fields use the API's defaults. */
 export type VideoQuery = {
@@ -96,6 +116,7 @@ export type VideoQuery = {
 export type VideoList = {
   /** YouTube API quota units spent today (Pacific time) out of the daily limit. */
   quota: { used: number; limit: number }
+  auto_refresh: AutoRefresh
   /** Every channel with a YouTube account, whatever the filters. */
   channels: VideoChannel[]
   /** One page of videos matching the filters. */
