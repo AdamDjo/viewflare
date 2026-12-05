@@ -8,6 +8,7 @@ import {
   LoaderCircle,
   RefreshCw,
   Search,
+  TrendingUp,
   TriangleAlert,
 } from 'lucide-react'
 
@@ -16,6 +17,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   api,
+  type AutoRefresh,
   type Video,
   type VideoAccount,
   type VideoChannel,
@@ -27,6 +29,12 @@ import { useRequest } from '@/lib/use-request'
 import { ApiError } from '@/pages/overview'
 
 const numbers = new Intl.NumberFormat('en')
+const gains = new Intl.NumberFormat('en', { signDisplay: 'exceptZero' })
+const scores = new Intl.NumberFormat('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+// The page reloads this often, so automatic refreshes show up without a click.
+const RELOAD_MS = 60_000
+// Same threshold as the API: a score compares with at least this many videos.
+const SCORE_MIN_PEERS = 3
 const dates = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' })
 
 const PERIODS: { value: NonNullable<VideoQuery['period']>; label: string }[] = [
@@ -54,7 +62,7 @@ const DEFAULT_QUERY: Required<Omit<VideoQuery, 'channel_id'>> & { channel_id?: n
 export function VideosPage() {
   const [query, setQuery] = useState(DEFAULT_QUERY)
   const load = useCallback((signal: AbortSignal) => api.videos(query, signal), [query])
-  const { state, reload, refresh } = useRequest(load)
+  const { state, reload, refresh } = useRequest(load, RELOAD_MS)
   const [refreshing, setRefreshing] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
 
@@ -95,11 +103,13 @@ export function VideosPage() {
           </p>
         </div>
       </div>
+      <AutoRefreshStatus status={list.auto_refresh} />
       {failure && <ErrorNote>{failure}</ErrorNote>}
 
       <Filters channels={list.channels} query={query} onChange={update} />
       <VideoTable list={list} query={query} onSort={(sort, order) => update({ sort, order })} />
       <Pager list={list} onPage={(page) => setQuery((current) => ({ ...current, page }))} />
+      {list.total > 0 && <HistoryNotes />}
     </div>
   )
 }
@@ -136,6 +146,68 @@ function SyncStatus({ name, account }: { name: string; account: VideoAccount }) 
         ? `${numbers.format(count)} ${count === 1 ? 'video' : 'videos'}, updated ${since(account.videos_synced_at)}`
         : 'not fetched yet. Refresh videos to load them.'}
     </p>
+  )
+}
+
+/** When ViewFlare last refreshed on its own, how it went, and when it will again. */
+function AutoRefreshStatus({ status }: { status: AutoRefresh }) {
+  const run = status.last_run
+  const upcoming = nextRun(status.next_run_at)
+  const label = <span className="font-semibold text-foreground">Automatic refresh</span>
+  if (!status.enabled) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {label} is off. {status.off_reason}
+      </p>
+    )
+  }
+  if (run?.ok === false) {
+    return (
+      <ErrorNote>
+        {label} failed {since(run.finished_at ?? run.started_at)}: {run.message} {upcoming}
+      </ErrorNote>
+    )
+  }
+  return (
+    <p className="text-sm text-muted-foreground tabular-nums">
+      {label}:{' '}
+      {!run
+        ? 'hourly while ViewFlare runs. The first one starts in a moment.'
+        : run.finished_at === null
+          ? 'running now…'
+          : `last run ${since(run.finished_at)}. ${run.message} ${upcoming}`}
+    </p>
+  )
+}
+
+function nextRun(iso: string | null) {
+  return iso && Date.parse(iso) - Date.now() > 60_000 ? `Next one ${since(iso)}.` : 'Next one in a moment.'
+}
+
+/** What each history figure means, and how much history it needs before it shows. */
+function HistoryNotes() {
+  const notes = [
+    ['Last 24h', 'views gained in the day before the last refresh. Needs a day of history, except for videos released within that day.'],
+    ['Trend', 'views over the last 7 days. Needs 3 hours of history.'],
+    ['Rising', 'the last 24 hours brought at least twice the usual daily views, and 25 or more. Needs a day of history on a video at least 2 days old.'],
+    ['Score', "views against the typical (median) video of the same channel and type, Short or long, at the same age. Needs 3 of them tracked at that age, which can take days or weeks."],
+  ]
+  return (
+    <dl className="flex flex-col gap-1 border-t border-border pt-3 text-sm text-muted-foreground">
+      {notes.map(([term, text]) => (
+        <div key={term}>
+          <dt className="inline font-semibold text-foreground">{term}</dt>
+          <dd className="inline">: {text}</dd>
+        </div>
+      ))}
+      <div>
+        <dt className="sr-only">When figures hide</dt>
+        <dd>
+          ViewFlare adds to the history every hour while it runs. Last 24h and Rising hide when the last refresh
+          is more than 6 hours old.
+        </dd>
+      </div>
+    </dl>
   )
 }
 
@@ -218,9 +290,13 @@ function Toggles<T extends string | number | undefined>({
   )
 }
 
-const COLUMNS: { sort: VideoSort; label: string; numeric: boolean }[] = [
+/** The columns after the title; those without `sort` can't be sorted. */
+const COLUMNS: { sort?: VideoSort; label: string; numeric: boolean }[] = [
   { sort: 'published', label: 'Released', numeric: false },
   { sort: 'views', label: 'Views', numeric: true },
+  { sort: 'views_24h', label: 'Last 24h', numeric: true },
+  { label: 'Trend', numeric: false },
+  { label: 'Score', numeric: true },
   { sort: 'likes', label: 'Likes', numeric: true },
   { sort: 'comments', label: 'Comments', numeric: true },
 ]
@@ -245,8 +321,8 @@ function VideoTable({
   }
   const showChannel = query.channel_id === undefined && list.channels.length > 1
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[44rem] text-sm tabular-nums">
+    <div className="relative overflow-x-auto">
+      <table className="w-full min-w-[60rem] text-sm tabular-nums">
         <caption className="sr-only">Videos, {sortLabel(query)}</caption>
         <thead>
           <tr className="border-b border-border text-muted-foreground">
@@ -254,20 +330,29 @@ function VideoTable({
               Video
             </th>
             {COLUMNS.map((column) => {
-              const active = query.sort === column.sort
+              const { sort } = column
+              const align = column.numeric ? 'pr-3 text-right' : 'pr-4 text-left'
+              if (!sort) {
+                return (
+                  <th key={column.label} scope="col" className={`py-1 font-medium ${align}`}>
+                    {column.label}
+                  </th>
+                )
+              }
+              const active = query.sort === sort
               const Arrow = query.order === 'desc' ? ArrowDown : ArrowUp
               return (
                 <th
-                  key={column.sort}
+                  key={column.label}
                   scope="col"
                   aria-sort={active ? (query.order === 'desc' ? 'descending' : 'ascending') : 'none'}
-                  className={`py-1 font-medium last:pr-0 ${column.numeric ? 'pr-2 text-right' : 'pr-4 text-left'}`}
+                  className={`py-1 font-medium whitespace-nowrap last:pr-0 last:*:mr-0 ${align}`}
                 >
                   <Button
                     variant="ghost"
                     size="sm"
                     className={`-mx-2 ${active ? 'text-foreground' : ''}`}
-                    onClick={() => onSort(column.sort, active && query.order === 'desc' ? 'asc' : 'desc')}
+                    onClick={() => onSort(sort, active && query.order === 'desc' ? 'asc' : 'desc')}
                   >
                     {column.label}
                     {active && <Arrow aria-hidden="true" />}
@@ -324,10 +409,79 @@ function VideoRow({ video, showChannel }: { video: Video; showChannel: boolean }
       <td className="py-2 pr-4 whitespace-nowrap text-muted-foreground">
         <time dateTime={video.published_at}>{dates.format(new Date(video.published_at))}</time>
       </td>
-      <td className="py-2 pr-2 text-right">{count(video.views, 'Hidden')}</td>
-      <td className="py-2 pr-2 text-right">{count(video.likes, 'Hidden')}</td>
+      <td className="py-2 pr-3 text-right">{count(video.views, 'Hidden')}</td>
+      <td className="py-2 pr-3 text-right whitespace-nowrap">
+        {video.views_24h === null ? <Unknown reason="Not enough history yet" /> : gains.format(video.views_24h)}
+        {video.rising && (
+          <span className="flex items-center justify-end gap-1 text-xs font-semibold text-rising">
+            <TrendingUp className="size-3.5" aria-hidden="true" />
+            Rising
+          </span>
+        )}
+      </td>
+      <td className="py-2 pr-4">
+        <Trend points={video.trend} />
+      </td>
+      <td className="py-2 pr-3 text-right whitespace-nowrap">
+        <Score video={video} />
+      </td>
+      <td className="py-2 pr-3 text-right">{count(video.likes, 'Hidden')}</td>
       <td className="py-2 text-right">{count(video.comments, 'Off')}</td>
     </tr>
+  )
+}
+
+/** A figure ViewFlare can't give yet, with the reason on hover and for screen readers. */
+function Unknown({ reason }: { reason: string }) {
+  return (
+    <span className="text-muted-foreground" title={reason}>
+      <span aria-hidden="true">—</span>
+      <span className="sr-only">{reason}</span>
+    </span>
+  )
+}
+
+function Score({ video }: { video: Video }) {
+  const peers = video.score_peers ?? 0
+  if (video.score === null) {
+    const reason =
+      peers < SCORE_MIN_PEERS
+        ? `Needs ${SCORE_MIN_PEERS} comparable videos tracked at the same age, ${peers} so far`
+        : 'Comparable videos had no views at this age'
+    return <Unknown reason={reason} />
+  }
+  const meaning = `${scores.format(video.score)} times the typical views of ${peers} similar videos at the same age`
+  return (
+    <span title={meaning}>
+      <span aria-hidden="true">×{scores.format(video.score)}</span>
+      <span className="sr-only">{meaning}</span>
+    </span>
+  )
+}
+
+/** A small line of the views over the last week, drawn to its own scale. */
+function Trend({ points }: { points: [number, number][] }) {
+  if (points.length < 2) return <Unknown reason="The trend needs 3 hours of history" />
+  const [start, first] = points[0]
+  const [end, last] = points[points.length - 1]
+  const values = points.map(([, views]) => views)
+  const low = Math.min(...values)
+  const range = Math.max(...values) - low
+  const line = points
+    .map(([time, views]) => {
+      const x = 1 + (70 * (time - start)) / (end - start)
+      const y = range ? 21 - (20 * (views - low)) / range : 21
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    })
+    .join(' ')
+  const hours = Math.round((end - start) / 3600)
+  const span = hours < 48 ? `${hours} hours` : `${Math.round(hours / 24)} days`
+  const meaning = `Views went from ${numbers.format(first)} to ${numbers.format(last)} over ${span}`
+  return (
+    <svg viewBox="0 0 72 22" className="h-[22px] w-[72px] overflow-visible text-muted-foreground" role="img" aria-label={meaning}>
+      <title>{meaning}</title>
+      <polyline points={line} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   )
 }
 

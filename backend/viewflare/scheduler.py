@@ -1,0 +1,146 @@
+"""The automatic refresh: while ViewFlare runs, video stats are fetched every hour.
+
+Each run is written to the database, so the Videos page can say when the last one happened
+and how it went. The schedule also comes from there: restarting the app does not refresh
+again before the hour is over.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import threading
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from viewflare import videos
+from viewflare.db import connect
+
+INTERVAL = timedelta(hours=1)
+# How often the clock is checked. Short waits keep the schedule right after the computer sleeps.
+TICK_SECONDS = 60
+# A first check shortly after start, once the app is serving.
+START_DELAY_SECONDS = 5
+JOB = "videos"
+
+log = logging.getLogger(__name__)
+
+
+def _iso(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def last_run(conn: sqlite3.Connection) -> dict | None:
+    """The latest automatic refresh. `ok` and `finished_at` are None while it runs."""
+    row = conn.execute(
+        "SELECT started_at, finished_at, ok, message FROM job_runs WHERE job = ?", (JOB,)
+    ).fetchone()
+    if row is None:
+        return None
+    return dict(row) | {"ok": None if row["ok"] is None else bool(row["ok"])}
+
+
+def next_run_at(conn: sqlite3.Connection, now: datetime | None = None) -> datetime:
+    """When the next automatic refresh is due: an hour after the last one started."""
+    now = now or datetime.now(UTC)
+    run = last_run(conn)
+    if run is None:
+        return now
+    due = datetime.fromisoformat(run["started_at"]) + INTERVAL
+    # A last run dated in the future means the clock was moved back: do not wait for it.
+    return now if due > now + INTERVAL else max(due, now)
+
+
+def mark_interrupted(conn: sqlite3.Connection) -> None:
+    """Close a run left open by an app that stopped in the middle of it."""
+    with conn:
+        conn.execute(
+            "UPDATE job_runs SET finished_at = ?, ok = 0, "
+            "message = 'ViewFlare stopped before this refresh finished.' "
+            "WHERE job = ? AND finished_at IS NULL",
+            (_iso(datetime.now(UTC)), JOB),
+        )
+
+
+def _outcome(result: videos.RefreshResult) -> tuple[bool, str]:
+    total = result.refreshed + len(result.errors)
+    if total == 0:
+        return True, "No YouTube channel to refresh yet."
+    if not result.errors:
+        return True, f"Refreshed {total} YouTube {'account' if total == 1 else 'accounts'}."
+    return False, f"{len(result.errors)} of {total} accounts failed: {result.errors[0]}"
+
+
+def run_once(conn: sqlite3.Connection, api_key: str) -> bool:
+    """Refresh now and record how it went. False when another refresh is already running."""
+    previous = last_run(conn)
+    with conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO job_runs (job, started_at) VALUES (?, ?)",
+            (JOB, _iso(datetime.now(UTC))),
+        )
+    try:
+        ok, message = _outcome(videos.refresh_youtube_videos(conn, api_key))
+    except videos.RefreshRunning:
+        # Someone clicked "Refresh videos": put the record back and try again at the next tick.
+        with conn:
+            if previous is None:
+                conn.execute("DELETE FROM job_runs WHERE job = ?", (JOB,))
+            else:
+                conn.execute(
+                    "UPDATE job_runs SET started_at = ?, finished_at = ?, ok = ?, message = ? "
+                    "WHERE job = ?",
+                    (*(previous[k] for k in ("started_at", "finished_at", "ok", "message")), JOB),
+                )
+        return False
+    except Exception as exc:  # the schedule must survive anything, and say what happened
+        log.exception("Automatic refresh failed")
+        ok, message = False, f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
+    with conn:
+        conn.execute(
+            "UPDATE job_runs SET finished_at = ?, ok = ?, message = ? WHERE job = ?",
+            (_iso(datetime.now(UTC)), ok, message, JOB),
+        )
+    return True
+
+
+class AutoRefresh:
+    """Runs `run_once` on a background thread whenever the hour is up."""
+
+    def __init__(self, db_path: Path, api_key: str):
+        self.db_path = db_path
+        self.api_key = api_key
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="auto-refresh", daemon=True)
+
+    def start(self) -> None:
+        conn = connect(self.db_path)
+        try:
+            mark_interrupted(conn)
+        finally:
+            conn.close()
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        # A refresh in progress is not waited for: its writes are transactions.
+        self._thread.join(timeout=5)
+
+    def tick(self) -> None:
+        """Refresh if the last automatic run started an hour ago or more."""
+        conn = connect(self.db_path)
+        try:
+            now = datetime.now(UTC)
+            if next_run_at(conn, now) <= now:
+                run_once(conn, self.api_key)
+        finally:
+            conn.close()
+
+    def _loop(self) -> None:
+        delay = START_DELAY_SECONDS
+        while not self._stop.wait(delay):
+            delay = TICK_SECONDS
+            try:
+                self.tick()
+            except Exception:  # a locked or unreadable database: try again at the next tick
+                log.exception("Automatic refresh could not run")

@@ -5,16 +5,20 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from viewflare import youtube
+from viewflare import history, youtube
 
 # The YouTube Data API gives each project 10,000 units a day, reset at midnight Pacific time.
 DAILY_QUOTA = 10_000
 # A refresh stops here, leaving a margin for adding channels the same day.
 REFRESH_BUDGET = 9_000
 QUOTA_TIMEZONE = ZoneInfo("America/Los_Angeles")
+# A video gone from its channel (deleted or made private) leaves the list at once, and is
+# deleted with its history if it has not come back after this long.
+REMOVED_KEPT_DAYS = 30
 
 # One refresh at a time: a second one asked for meanwhile is refused, not queued, so two
 # clicks never spend the quota twice.
@@ -27,6 +31,14 @@ class QuotaExceeded(youtube.YouTubeError):
 
 class RefreshRunning(RuntimeError):
     """Another refresh is already fetching videos."""
+
+
+@dataclass
+class RefreshResult:
+    """How a refresh went: accounts refreshed, and the error of each one that failed."""
+
+    refreshed: int = 0
+    errors: list[str] = field(default_factory=list)
 
 
 def quota_day(now: datetime | None = None) -> str:
@@ -52,8 +64,10 @@ def record_usage(conn: sqlite3.Connection, units: int, platform: str = "youtube"
 
 
 def _store(conn: sqlite3.Connection, account_id: int, videos: list[youtube.YouTubeVideo]) -> None:
-    """Replace an account's videos with the ones just fetched, in one transaction."""
-    synced_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """Replace an account's videos with the ones just fetched and add them to their history,
+    in one transaction."""
+    now = datetime.now(UTC).replace(microsecond=0)
+    synced_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     with conn:
         conn.executemany(
             "INSERT INTO videos (account_id, platform_id, title, published_at, thumbnail_url, "
@@ -63,7 +77,7 @@ def _store(conn: sqlite3.Connection, account_id: int, videos: list[youtube.YouTu
             "published_at = excluded.published_at, thumbnail_url = excluded.thumbnail_url, "
             "duration_seconds = excluded.duration_seconds, "
             "views = excluded.views, likes = excluded.likes, comments = excluded.comments, "
-            "synced_at = excluded.synced_at",
+            "synced_at = excluded.synced_at, removed_at = NULL",
             [
                 (
                     account_id,
@@ -80,12 +94,20 @@ def _store(conn: sqlite3.Connection, account_id: int, videos: list[youtube.YouTu
                 for video in videos
             ],
         )
-        # Videos gone from the channel (deleted or made private) leave the list.
+        conn.execute(
+            "UPDATE videos SET removed_at = coalesce(removed_at, ?) WHERE account_id = ? "
+            "AND platform_id NOT IN (SELECT value FROM json_each(?))",
+            (synced_at, account_id, json.dumps([video.video_id for video in videos])),
+        )
         conn.execute(
             "DELETE FROM videos WHERE account_id = ? "
-            "AND platform_id NOT IN (SELECT value FROM json_each(?))",
-            (account_id, json.dumps([video.video_id for video in videos])),
+            "AND removed_at < strftime('%Y-%m-%dT%H:%M:%SZ', ?, ?)",
+            (account_id, synced_at, f"-{REMOVED_KEPT_DAYS} days"),
         )
+        taken_at = int(now.timestamp())
+        history.record_snapshots(conn, account_id, taken_at)
+        history.thin_snapshots(conn, account_id, taken_at)
+        history.update_metrics(conn, account_id, taken_at)
         conn.execute(
             "UPDATE accounts SET videos_synced_at = ?, videos_error = NULL WHERE id = ?",
             (synced_at, account_id),
@@ -94,7 +116,7 @@ def _store(conn: sqlite3.Connection, account_id: int, videos: list[youtube.YouTu
 
 def refresh_youtube_videos(
     conn: sqlite3.Connection, api_key: str, budget: int = REFRESH_BUDGET
-) -> None:
+) -> RefreshResult:
     """Fetch the videos of every active YouTube account and store their public stats.
 
     An account that fails keeps its last videos and records the error; the others go on.
@@ -110,6 +132,7 @@ def refresh_youtube_videos(
             )
         record_usage(conn, units)
 
+    result = RefreshResult()
     if not _refresh_lock.acquire(blocking=False):
         raise RefreshRunning("Videos are already refreshing. Wait for it to finish.")
     try:
@@ -134,7 +157,10 @@ def refresh_youtube_videos(
                         "UPDATE accounts SET videos_error = ? WHERE id = ?",
                         (message, account["id"]),
                     )
+                result.errors.append(message)
                 continue
             _store(conn, account["id"], videos)
+            result.refreshed += 1
     finally:
         _refresh_lock.release()
+    return result

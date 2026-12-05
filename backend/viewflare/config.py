@@ -21,6 +21,9 @@ class Settings:
     db_path: Path = Path(DEFAULT_DB_PATH)
     # Secret: kept out of repr so it never lands in a log or traceback.
     youtube_api_key: str = field(default="", repr=False)
+    # Off unless asked for, so tests and scripts never start fetching on their own;
+    # load_settings turns it on for the app.
+    auto_refresh: bool = False
 
     @property
     def is_local_only(self) -> bool:
@@ -53,9 +56,14 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
     if not 1 <= port <= 65535:
         raise ValueError(f"VIEWFLARE_PORT must be between 1 and 65535, got {port}")
 
+    auto_refresh = _get(env, "VIEWFLARE_AUTO_REFRESH", "on").lower()
+    if auto_refresh not in ("on", "off"):
+        raise ValueError(f"VIEWFLARE_AUTO_REFRESH must be on or off, got {auto_refresh!r}")
+
     return Settings(
         host=_get(env, "VIEWFLARE_HOST", DEFAULT_HOST),
         port=port,
         db_path=Path(_get(env, "VIEWFLARE_DB_PATH", DEFAULT_DB_PATH)),
         youtube_api_key=_get(env, "YOUTUBE_API_KEY", ""),
+        auto_refresh=auto_refresh == "on",
     )
