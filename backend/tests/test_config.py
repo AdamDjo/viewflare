@@ -34,7 +34,7 @@ def test_invalid_port_is_rejected(port):
 
 
 def test_env_example_lists_every_setting():
-    example = Path(__file__).parent.parent / ".env.example"
+    example = Path(__file__).parents[2] / ".env.example"
     lines = [line for line in example.read_text().splitlines() if line and not line.startswith("#")]
     assert lines == ["VIEWFLARE_HOST=", "VIEWFLARE_PORT=", "VIEWFLARE_DB_PATH="]
 

@@ -18,6 +18,11 @@ ViewFlare is **read-only**: it never posts, replies or changes anything on your 
 
 You run your own copy with your own API keys. Your data stays on your machine.
 
+## Project layout
+
+- `backend/`: the Python app (FastAPI and SQLite) in `backend/viewflare/`, its tests in `backend/tests/`.
+- `pyproject.toml`: Python dependencies and tool settings, at the root so every command runs from here.
+
 ## Run it locally (development)
 
 Needs Python 3.12 or newer.
