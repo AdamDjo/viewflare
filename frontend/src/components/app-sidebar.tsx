@@ -27,7 +27,7 @@ export function AppSidebar({ current }: { current: Route }) {
             <SidebarMenuButton size="lg" asChild className="hover:bg-transparent active:bg-transparent">
               <a href="#/" onClick={closeOnMobile}>
                 <BrandMark className="size-8 shrink-0 text-sidebar-primary" />
-                <span className="font-heading text-2xl font-extrabold uppercase">ViewFlare</span>
+                <span data-wordmark className="font-heading text-2xl font-extrabold uppercase">ViewFlare</span>
               </a>
             </SidebarMenuButton>
           </SidebarMenuItem>

@@ -6,13 +6,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <script>
-      // Apply the saved theme before first paint, so the page never flashes the wrong one.
+      // Apply the saved appearance before first paint, so the page never flashes the wrong one.
+      // Keys match src/lib/theme.ts.
+      const root = document.documentElement
       let theme = null
       try {
         theme = localStorage.getItem('viewflare-theme')
+        root.dataset.palette = localStorage.getItem('viewflare-palette') || 'marigold'
+        root.dataset.titles = localStorage.getItem('viewflare-titles') || 'poster'
       } catch {}
       const dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
-      document.documentElement.classList.toggle('dark', dark)
+      root.classList.toggle('dark', dark)
     </script>
     <title>ViewFlare</title>
   </head>

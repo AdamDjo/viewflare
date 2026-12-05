@@ -192,6 +192,8 @@ Printed poster stock: cool paper, poster ink and a single marigold, with three r
 ### Named Rules
 **The One Marigold Rule.** Marigold is the only brand colour. In light it is the rail; in dark it is the primary action and selection. It never fills content areas.
 
+**The One Accent Rule.** Marigold is the default accent, and the Appearance menu can swap it for Ocean, Sage or Slate (the quiet, neutral one). A palette changes the accent only: the rail in light; the primary action, focus ring and selection in dark. Ink, paper, the state inks and the layout never change. Palettes live in `index.css` under `data-palette`, and their swatches in `theme-menu.tsx`.
+
 **The Reserved Inks Rule.** Vermilion means error, amber means late, teal means rising. A state colour never decorates, and it never appears without its text label.
 
 ## Typography
@@ -214,6 +216,8 @@ Both are self-hosted through @fontsource.
 
 ### Named Rules
 **The Billing-Only Rule.** Big Shoulders sets page titles, the wordmark and billing lines. Nothing operable: no buttons, labels, menus or numbers in tables.
+
+**The Plain Titles Option.** The Appearance menu can set titles to Plain: Hanken Grotesk at 700, sentence case, -0.02em tracking, for a calmer tool look. The wordmark stays a poster in every mode (`data-wordmark`).
 
 **The Tabular Figures Rule.** Every number is set in Hanken Grotesk with tabular figures (tnum), so columns and live counters never jitter.
 

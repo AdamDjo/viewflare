@@ -87,6 +87,8 @@
     --sidebar-accent-foreground: oklch(0.2 0.03 265);
     --sidebar-border: oklch(0.75 0.13 76);
     --sidebar-ring: oklch(0.22 0.03 265);
+    --selection: oklch(0.845 0.155 82);
+    --selection-foreground: oklch(0.2 0.03 265);
 }
 
 .dark {
@@ -125,6 +127,76 @@
     --sidebar-ring: oklch(0.845 0.155 82);
 }
 
+/*
+ * Palettes: Marigold is the default above. Each one swaps the accent only:
+ * the rail in light, the primary action, focus ring and selection in dark.
+ * Keep the swatches in theme-menu.tsx in sync.
+ */
+:root[data-palette="ocean"]:not(.dark) {
+    --sidebar: oklch(0.82 0.085 238);
+    --sidebar-primary-foreground: oklch(0.82 0.085 238);
+    --sidebar-accent: oklch(0.76 0.095 238);
+    --sidebar-border: oklch(0.72 0.09 238);
+    --selection: oklch(0.82 0.085 238);
+}
+:root[data-palette="ocean"].dark {
+    --primary: oklch(0.78 0.12 238);
+    --ring: oklch(0.78 0.12 238);
+    --chart-1: oklch(0.78 0.12 238);
+    --sidebar-primary: oklch(0.78 0.12 238);
+    --sidebar-accent: oklch(0.28 0.05 238);
+    --sidebar-accent-foreground: oklch(0.86 0.09 238);
+    --sidebar-ring: oklch(0.78 0.12 238);
+    --selection: oklch(0.78 0.12 238);
+}
+
+:root[data-palette="sage"]:not(.dark) {
+    --sidebar: oklch(0.85 0.075 152);
+    --sidebar-primary-foreground: oklch(0.85 0.075 152);
+    --sidebar-accent: oklch(0.79 0.085 152);
+    --sidebar-border: oklch(0.74 0.08 152);
+    --selection: oklch(0.85 0.075 152);
+}
+:root[data-palette="sage"].dark {
+    --primary: oklch(0.8 0.11 152);
+    --ring: oklch(0.8 0.11 152);
+    --chart-1: oklch(0.8 0.11 152);
+    --sidebar-primary: oklch(0.8 0.11 152);
+    --sidebar-accent: oklch(0.28 0.045 152);
+    --sidebar-accent-foreground: oklch(0.87 0.08 152);
+    --sidebar-ring: oklch(0.8 0.11 152);
+    --selection: oklch(0.8 0.11 152);
+}
+
+/* Slate: the quiet one, a neutral rail for a plain working tool. */
+:root[data-palette="slate"]:not(.dark) {
+    --sidebar: oklch(0.935 0.008 255);
+    --sidebar-primary-foreground: oklch(0.975 0.006 250);
+    --sidebar-accent: oklch(0.885 0.012 255);
+    --sidebar-border: oklch(0.88 0.01 255);
+    --selection: oklch(0.86 0.035 258);
+}
+:root[data-palette="slate"].dark {
+    --primary: oklch(0.9 0.012 258);
+    --ring: oklch(0.72 0.03 258);
+    --chart-1: oklch(0.9 0.012 258);
+    --sidebar-primary: oklch(0.9 0.012 258);
+    --sidebar-accent: oklch(0.26 0.012 258);
+    --sidebar-accent-foreground: oklch(0.96 0.006 250);
+    --sidebar-ring: oklch(0.72 0.03 258);
+    --selection: oklch(0.42 0.03 258);
+    --selection-foreground: oklch(0.97 0.006 250);
+}
+
+/* Plain titles: the interface font, sentence case. The wordmark stays a poster. */
+html[data-titles="plain"] .font-heading:not([data-wordmark]) {
+    font-family: var(--font-sans);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.05;
+    text-transform: none;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -143,8 +215,8 @@
     font-feature-settings: "ss01";
   }
   ::selection {
-    background: oklch(0.845 0.155 82);
-    color: oklch(0.2 0.03 265);
+    background: var(--selection);
+    color: var(--selection-foreground);
   }
   a {
     text-underline-offset: 0.2em;
