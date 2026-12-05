@@ -36,7 +36,18 @@ def test_invalid_port_is_rejected(port):
 def test_env_example_lists_every_setting():
     example = Path(__file__).parents[2] / ".env.example"
     lines = [line for line in example.read_text().splitlines() if line and not line.startswith("#")]
-    assert lines == ["VIEWFLARE_HOST=", "VIEWFLARE_PORT=", "VIEWFLARE_DB_PATH="]
+    assert lines == [
+        "VIEWFLARE_HOST=",
+        "VIEWFLARE_PORT=",
+        "VIEWFLARE_DB_PATH=",
+        "YOUTUBE_API_KEY=",
+    ]
+
+
+def test_youtube_api_key_is_read_but_never_shown():
+    settings = load_settings({"YOUTUBE_API_KEY": " secret-key "})
+    assert settings.youtube_api_key == "secret-key"
+    assert "secret-key" not in repr(settings)
 
 
 def test_dotenv_is_read_from_current_directory(tmp_path, monkeypatch):

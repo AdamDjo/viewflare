@@ -1,0 +1,82 @@
+"""YouTube Data API v3: public channel details (read-only, one quota unit per call)."""
+
+from __future__ import annotations
+
+import http.client
+import json
+from dataclasses import dataclass
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from viewflare.links import YOUTUBE_HANDLE, YOUTUBE_ID, YouTubeRef
+
+API_URL = "https://www.googleapis.com/youtube/v3/channels"
+TIMEOUT_SECONDS = 10
+
+_LOOKUP_PARAM = {YOUTUBE_ID: "id", YOUTUBE_HANDLE: "forHandle"}
+
+
+class YouTubeError(RuntimeError):
+    """The YouTube API could not be reached, or refused the request."""
+
+
+@dataclass(frozen=True)
+class YouTubeChannel:
+    channel_id: str
+    title: str
+    description: str
+    handle: str | None
+    avatar_url: str | None
+    banner_url: str | None
+
+
+def get_json(url: str, api_key: str) -> dict:
+    """GET `url` and decode its JSON body. Replaced in tests.
+
+    The key goes in a header, never in the URL, so it stays out of proxy and server logs.
+    Error messages never include the URL or the key.
+    """
+    request = Request(url, headers={"Accept": "application/json", "X-Goog-Api-Key": api_key})
+    try:
+        with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+            return json.load(response)
+    except HTTPError as exc:
+        try:
+            reason = json.load(exc)["error"]["message"]
+        except Exception:
+            reason = exc.reason
+        raise YouTubeError(f"YouTube API error {exc.code}: {reason}") from None
+    except (URLError, OSError, http.client.HTTPException) as exc:
+        raise YouTubeError(f"Can't reach the YouTube API ({type(exc).__name__}).") from None
+    except ValueError:
+        raise YouTubeError("The YouTube API sent a reply that is not JSON.") from None
+
+
+def fetch_channel(ref: YouTubeRef, api_key: str) -> YouTubeChannel | None:
+    """Look up a channel's public details. None when no channel matches the link."""
+    params = {
+        "part": "snippet,brandingSettings",
+        _LOOKUP_PARAM.get(ref.kind, "forUsername"): ref.value,
+    }
+    data = get_json(f"{API_URL}?{urlencode(params)}", api_key)
+    items = data.get("items") or []
+    if not items:
+        return None
+
+    item = items[0]
+    snippet = item.get("snippet", {})
+    thumbnails = snippet.get("thumbnails", {})
+    avatar = next(
+        (thumbnails[size]["url"] for size in ("high", "medium", "default") if size in thumbnails),
+        None,
+    )
+    banner = item.get("brandingSettings", {}).get("image", {}).get("bannerExternalUrl")
+    return YouTubeChannel(
+        channel_id=item["id"],
+        title=snippet.get("title", ""),
+        description=snippet.get("description", ""),
+        handle=snippet.get("customUrl"),
+        avatar_url=avatar,
+        banner_url=banner,
+    )

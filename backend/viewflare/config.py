@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -19,6 +19,8 @@ class Settings:
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
     db_path: Path = Path(DEFAULT_DB_PATH)
+    # Secret: kept out of repr so it never lands in a log or traceback.
+    youtube_api_key: str = field(default="", repr=False)
 
     @property
     def is_local_only(self) -> bool:
@@ -55,4 +57,5 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
         host=_get(env, "VIEWFLARE_HOST", DEFAULT_HOST),
         port=port,
         db_path=Path(_get(env, "VIEWFLARE_DB_PATH", DEFAULT_DB_PATH)),
+        youtube_api_key=_get(env, "YOUTUBE_API_KEY", ""),
     )

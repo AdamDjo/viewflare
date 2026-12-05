@@ -7,6 +7,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { useRoute } from '@/lib/routes'
 import { ComingSoonPage } from '@/pages/coming-soon'
 import { OverviewPage } from '@/pages/overview'
+import { SettingsPage } from '@/pages/settings'
 
 export default function App() {
   const route = useRoute()
@@ -45,7 +46,13 @@ export default function App() {
             </div>
           </header>
           <main id="main" tabIndex={-1} className="flex flex-1 flex-col p-4 outline-none sm:p-6 lg:p-10">
-            {route.id === 'overview' ? <OverviewPage /> : <ComingSoonPage route={route} />}
+            {route.id === 'overview' ? (
+              <OverviewPage />
+            ) : route.id === 'settings' ? (
+              <SettingsPage />
+            ) : (
+              <ComingSoonPage route={route} />
+            )}
           </main>
         </SidebarInset>
       </SidebarProvider>

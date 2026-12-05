@@ -2,16 +2,122 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, field_validator
 
-from viewflare import __version__
+from viewflare import __version__, youtube
 from viewflare.config import Settings, load_settings
 from viewflare.db import connect, init_db
+from viewflare.links import LinkError, parse_instagram, parse_tiktok, parse_youtube
+
+PLATFORM_LABELS = {"youtube": "YouTube", "tiktok": "TikTok", "instagram": "Instagram"}
+
+
+def _is_email(text: str) -> bool:
+    """A light check: one @, a dotted domain, no spaces. No regex, so no slow backtracking."""
+    if len(text) > 254 or any(char.isspace() for char in text) or text.count("@") != 1:
+        return False
+    local, domain = text.split("@")
+    return bool(local) and "." in domain.strip(".") and not domain.startswith(".")
+
+
+class NewChannel(BaseModel):
+    """What the "Add a channel" form sends. Empty strings count as not given."""
+
+    name: str | None = None
+    email_alias: str | None = None
+    youtube_url: str | None = None
+    tiktok_url: str | None = None
+    instagram_url: str | None = None
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def blank_is_none(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None
+        return value
+
+
+def _bad_request(field: str, message: str, status: int = 422) -> HTTPException:
+    """An error the form can show next to the field it concerns."""
+    return HTTPException(status_code=status, detail={"field": field, "message": message})
+
+
+def _list_channels(conn: sqlite3.Connection, channel_id: int | None = None) -> list[dict]:
+    """Active channels with their accounts, oldest first; or the one channel asked for."""
+    where = "id = ?" if channel_id is not None else "archived_at IS NULL"
+    params = (channel_id,) if channel_id is not None else ()
+    channels = [
+        dict(row) | {"accounts": []}
+        for row in conn.execute(
+            "SELECT id, name, email_alias, description, avatar_url, banner_url FROM channels "
+            f"WHERE {where} ORDER BY created_at, id",
+            params,
+        )
+    ]
+    by_id = {channel["id"]: channel for channel in channels}
+    if by_id:
+        marks = ",".join("?" * len(by_id))
+        for row in conn.execute(
+            "SELECT channel_id, platform, platform_id, handle, url FROM accounts "
+            f"WHERE channel_id IN ({marks}) ORDER BY platform",
+            list(by_id),
+        ):
+            account = dict(row)
+            by_id[account.pop("channel_id")]["accounts"].append(account)
+    return channels
+
+
+def _link_account(
+    conn: sqlite3.Connection,
+    channel_id: int,
+    platform: str,
+    *,
+    platform_id: str | None,
+    handle: str | None,
+    url: str,
+) -> None:
+    """Attach an account to a channel, found by platform ID (or by handle while pending).
+
+    An account already known but attached to no channel is reused, so its history stays.
+    """
+    if platform_id is not None:
+        key = "platform_id = ?", platform_id
+    else:
+        key = "platform_id IS NULL AND handle = ?", handle
+    existing = conn.execute(
+        "SELECT accounts.id, channels.name, channels.archived_at FROM accounts "
+        "LEFT JOIN channels ON channels.id = accounts.channel_id "
+        f"WHERE platform = ? AND {key[0]}",
+        (platform, key[1]),
+    ).fetchone()
+    if existing is not None and existing["name"] is not None:
+        archived = "archived " if existing["archived_at"] else ""
+        raise _bad_request(
+            f"{platform}_url",
+            f"This {PLATFORM_LABELS[platform]} account already belongs to the {archived}channel "
+            f"{existing['name']}.",
+            status=409,
+        )
+    if existing is not None:
+        conn.execute(
+            "UPDATE accounts SET channel_id = ?, handle = ?, url = ? WHERE id = ?",
+            (channel_id, handle, url, existing["id"]),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO accounts (channel_id, platform, platform_id, handle, url) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (channel_id, platform, platform_id, handle, url),
+        )
+
 
 # Built by `npm run build` in frontend/; absent in a source checkout until then.
 WEB_DIR = Path(__file__).parent / "web"
@@ -42,17 +148,115 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         return {"status": "ok", "version": __version__}
 
     @api.get("/channels")
-    def channels() -> list[dict[str, object]]:
-        """Active (not archived) channels, oldest first."""
+    def channels() -> list[dict]:
+        """Active (not archived) channels with their accounts, oldest first."""
         conn = connect(settings.db_path)
         try:
-            rows = conn.execute(
-                "SELECT id, name, email_alias FROM channels "
-                "WHERE archived_at IS NULL ORDER BY created_at, id"
-            ).fetchall()
+            return _list_channels(conn)
         finally:
             conn.close()
-        return [dict(row) for row in rows]
+
+    @api.post("/channels", status_code=201)
+    def create_channel(new: NewChannel) -> dict:
+        """Create a channel from its links. YouTube details are fetched from the YouTube API."""
+        try:
+            yt_ref = parse_youtube(new.youtube_url) if new.youtube_url else None
+        except LinkError as exc:
+            raise _bad_request("youtube_url", str(exc)) from exc
+        try:
+            tiktok = parse_tiktok(new.tiktok_url).lower() if new.tiktok_url else None
+        except LinkError as exc:
+            raise _bad_request("tiktok_url", str(exc)) from exc
+        try:
+            instagram = parse_instagram(new.instagram_url).lower() if new.instagram_url else None
+        except LinkError as exc:
+            raise _bad_request("instagram_url", str(exc)) from exc
+
+        if not (yt_ref or tiktok or instagram):
+            raise _bad_request(
+                "youtube_url", "Paste at least one YouTube, TikTok or Instagram link."
+            )
+        if new.email_alias and not _is_email(new.email_alias):
+            raise _bad_request("email_alias", "This is not an email address.")
+
+        yt = None
+        if yt_ref:
+            if not settings.youtube_api_key:
+                raise _bad_request(
+                    "youtube_url",
+                    "Add a YouTube Data API key as YOUTUBE_API_KEY in the .env file, "
+                    "then restart ViewFlare.",
+                    status=400,
+                )
+            try:
+                yt = youtube.fetch_channel(yt_ref, settings.youtube_api_key)
+            except youtube.YouTubeError as exc:
+                raise _bad_request("youtube_url", str(exc), status=502) from exc
+            if yt is None:
+                raise _bad_request("youtube_url", "No YouTube channel found at this link.")
+
+        name = new.name or (yt.title if yt else None)
+        if not name:
+            raise _bad_request("name", "Give the channel a name.")
+        if len(name) > 100:
+            raise _bad_request("name", "Keep the name under 100 characters.")
+
+        conn = connect(settings.db_path)
+        try:
+            with conn:  # one transaction: a conflict leaves nothing half-created
+                channel_id = conn.execute(
+                    "INSERT INTO channels (name, email_alias, description, avatar_url, banner_url) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (
+                        name,
+                        new.email_alias,
+                        yt.description if yt else None,
+                        yt.avatar_url if yt else None,
+                        yt.banner_url if yt else None,
+                    ),
+                ).lastrowid
+                if yt:
+                    url = (
+                        f"https://www.youtube.com/{yt.handle}"
+                        if yt.handle
+                        else f"https://www.youtube.com/channel/{yt.channel_id}"
+                    )
+                    _link_account(
+                        conn,
+                        channel_id,
+                        "youtube",
+                        platform_id=yt.channel_id,
+                        handle=yt.handle,
+                        url=url,
+                    )
+                if tiktok:
+                    _link_account(
+                        conn,
+                        channel_id,
+                        "tiktok",
+                        platform_id=None,
+                        handle=tiktok,
+                        url=f"https://www.tiktok.com/{tiktok}",
+                    )
+                if instagram:
+                    _link_account(
+                        conn,
+                        channel_id,
+                        "instagram",
+                        platform_id=None,
+                        handle=instagram,
+                        url=f"https://www.instagram.com/{instagram[1:]}/",
+                    )
+            return _list_channels(conn, channel_id)[0]
+        except sqlite3.IntegrityError as exc:
+            # Another request linked the same account between our check and our insert.
+            raise _bad_request(
+                "youtube_url" if yt else "tiktok_url" if tiktok else "instagram_url",
+                "One of these accounts was just added to another channel.",
+                status=409,
+            ) from exc
+        finally:
+            conn.close()
 
     # Unknown API paths answer in JSON instead of falling through to the web interface.
     @api.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])

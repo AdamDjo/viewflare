@@ -6,8 +6,6 @@ const PLANS: Partial<Record<RouteId, string>> = {
   comments:
     'Comments waiting for your answer, each with a link to reply on YouTube. ViewFlare itself never replies.',
   inbox: 'Unread emails for each channel’s contact address.',
-  settings:
-    'Adding a channel is the next feature to ship: paste its YouTube, TikTok and Instagram links and ViewFlare fetches its name, avatar and videos. Renaming, moving and archiving without losing history follow, with each feature switched on or off per channel.',
 }
 
 /** Placeholder for pages planned in the first version but not built yet. */
