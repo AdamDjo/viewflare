@@ -32,5 +32,8 @@ export function useRequest<T>(load: (signal: AbortSignal) => Promise<T>, refresh
     setAttempt((n) => n + 1)
   }, [])
 
-  return { state, reload }
+  /** Load again without going back to the loading state, so the page does not flicker. */
+  const refresh = useCallback(() => setAttempt((n) => n + 1), [])
+
+  return { state, reload, refresh }
 }
