@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
@@ -30,9 +31,13 @@ class YouTubeChannel:
     banner_url: str | None
 
 
-def get_json(url: str) -> dict:
-    """GET `url` and decode its JSON body. Replaced in tests."""
-    request = Request(url, headers={"Accept": "application/json"})
+def get_json(url: str, api_key: str) -> dict:
+    """GET `url` and decode its JSON body. Replaced in tests.
+
+    The key goes in a header, never in the URL, so it stays out of proxy and server logs.
+    Error messages never include the URL or the key.
+    """
+    request = Request(url, headers={"Accept": "application/json", "X-Goog-Api-Key": api_key})
     try:
         with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             return json.load(response)
@@ -41,9 +46,11 @@ def get_json(url: str) -> dict:
             reason = json.load(exc)["error"]["message"]
         except Exception:
             reason = exc.reason
-        raise YouTubeError(f"YouTube API error {exc.code}: {reason}") from exc
-    except (URLError, TimeoutError) as exc:
-        raise YouTubeError(f"Can't reach the YouTube API: {exc}") from exc
+        raise YouTubeError(f"YouTube API error {exc.code}: {reason}") from None
+    except (URLError, OSError, http.client.HTTPException) as exc:
+        raise YouTubeError(f"Can't reach the YouTube API ({type(exc).__name__}).") from None
+    except ValueError:
+        raise YouTubeError("The YouTube API sent a reply that is not JSON.") from None
 
 
 def fetch_channel(ref: YouTubeRef, api_key: str) -> YouTubeChannel | None:
@@ -51,9 +58,8 @@ def fetch_channel(ref: YouTubeRef, api_key: str) -> YouTubeChannel | None:
     params = {
         "part": "snippet,brandingSettings",
         _LOOKUP_PARAM.get(ref.kind, "forUsername"): ref.value,
-        "key": api_key,
     }
-    data = get_json(f"{API_URL}?{urlencode(params)}")
+    data = get_json(f"{API_URL}?{urlencode(params)}", api_key)
     items = data.get("items") or []
     if not items:
         return None

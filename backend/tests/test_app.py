@@ -35,7 +35,9 @@ def youtube_calls(monkeypatch):
     """Replace the YouTube API with a canned reply and record the URLs called."""
     calls: list[str] = []
 
-    def fake_get_json(url: str) -> dict:
+    def fake_get_json(url: str, api_key: str) -> dict:
+        assert api_key == "test-key"
+        assert api_key not in url
         calls.append(url)
         return YOUTUBE_REPLY
 
@@ -184,7 +186,7 @@ def test_youtube_link_needs_api_key(tmp_path, youtube_calls):
 
 
 def test_unknown_youtube_channel(tmp_path, monkeypatch):
-    monkeypatch.setattr(youtube, "get_json", lambda url: {"items": []})
+    monkeypatch.setattr(youtube, "get_json", lambda url, api_key: {"items": []})
     with make_client(tmp_path, api_key="test-key") as client:
         response = client.post("/api/channels", json={"youtube_url": "@nobody"})
     assert response.status_code == 422
@@ -192,7 +194,7 @@ def test_unknown_youtube_channel(tmp_path, monkeypatch):
 
 
 def test_youtube_api_failure_is_reported(tmp_path, monkeypatch):
-    def failing(url):
+    def failing(url, api_key):
         raise youtube.YouTubeError("YouTube API error 403: quota exceeded")
 
     monkeypatch.setattr(youtube, "get_json", failing)
@@ -269,3 +271,17 @@ def test_unknown_api_path_is_json_404_even_with_interface(tmp_path):
         response = client.get("/api/nope")
     assert response.status_code == 404
     assert response.json()["detail"] == "No API endpoint at /api/nope"
+
+
+def test_account_of_an_archived_channel_says_so(tmp_path):
+    with make_client(tmp_path) as client:
+        client.post("/api/channels", json={"name": "Old", "tiktok_url": "tiktok.com/@clips"})
+        conn = connect(tmp_path / "viewflare.db")
+        conn.execute("UPDATE channels SET archived_at = datetime('now')")
+        conn.commit()
+        conn.close()
+        again = client.post(
+            "/api/channels", json={"name": "New", "tiktok_url": "tiktok.com/@clips"}
+        )
+    assert again.status_code == 409
+    assert "archived channel Old" in again.json()["detail"]["message"]

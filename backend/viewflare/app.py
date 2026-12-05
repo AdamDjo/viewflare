@@ -87,15 +87,16 @@ def _link_account(
     else:
         key = "platform_id IS NULL AND handle = ?", handle
     existing = conn.execute(
-        "SELECT accounts.id, channels.name FROM accounts "
+        "SELECT accounts.id, channels.name, channels.archived_at FROM accounts "
         "LEFT JOIN channels ON channels.id = accounts.channel_id "
         f"WHERE platform = ? AND {key[0]}",
         (platform, key[1]),
     ).fetchone()
     if existing is not None and existing["name"] is not None:
+        archived = "archived " if existing["archived_at"] else ""
         raise _bad_request(
             f"{platform}_url",
-            f"This {PLATFORM_LABELS[platform]} account already belongs to the channel "
+            f"This {PLATFORM_LABELS[platform]} account already belongs to the {archived}channel "
             f"{existing['name']}.",
             status=409,
         )
@@ -241,6 +242,13 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                         url=f"https://www.instagram.com/{instagram[1:]}/",
                     )
             return _list_channels(conn, channel_id)[0]
+        except sqlite3.IntegrityError as exc:
+            # Another request linked the same account between our check and our insert.
+            raise _bad_request(
+                "youtube_url" if yt else "tiktok_url" if tiktok else "instagram_url",
+                "One of these accounts was just added to another channel.",
+                status=409,
+            ) from exc
         finally:
             conn.close()
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 # What a YouTube link names, in the terms of the YouTube Data API.
 YOUTUBE_ID = "id"  # youtube.com/channel/UC...
@@ -12,6 +12,8 @@ YOUTUBE_HANDLE = "handle"  # youtube.com/@name
 YOUTUBE_USERNAME = "username"  # youtube.com/user/name (legacy)
 
 _HANDLE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+# YouTube handles may hold letters from any script, such as Japanese or accented ones.
+_YOUTUBE_HANDLE = re.compile(r"^[\w.-]{1,100}$")
 _CHANNEL_ID = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
 
 
@@ -34,7 +36,7 @@ def _split(url: str, hosts: set[str], platform: str) -> list[str]:
     host = (parts.hostname or "").lower().removeprefix("www.").removeprefix("m.")
     if host not in hosts:
         raise LinkError(f"This is not a {platform} link: {url.strip()}")
-    return [part for part in parts.path.split("/") if part]
+    return [unquote(part) for part in parts.path.split("/") if part]
 
 
 def parse_youtube(url: str) -> YouTubeRef:
@@ -42,7 +44,7 @@ def parse_youtube(url: str) -> YouTubeRef:
     text = url.strip()
     path = [text] if text.startswith("@") else _split(text, {"youtube.com"}, "YouTube")
 
-    if path and path[0].startswith("@") and _HANDLE.match(path[0][1:]):
+    if path and path[0].startswith("@") and _YOUTUBE_HANDLE.match(path[0][1:]):
         return YouTubeRef(YOUTUBE_HANDLE, path[0])
     if len(path) >= 2 and path[0] == "channel" and _CHANNEL_ID.match(path[1]):
         return YouTubeRef(YOUTUBE_ID, path[1])
@@ -67,7 +69,20 @@ def parse_tiktok(url: str) -> str:
 
 
 # Instagram paths that are pages, not profiles.
-_INSTAGRAM_PAGES = {"p", "reel", "reels", "stories", "explore", "accounts", "direct", "tv"}
+_INSTAGRAM_PAGES = {
+    "p",
+    "reel",
+    "reels",
+    "stories",
+    "explore",
+    "accounts",
+    "direct",
+    "tv",
+    "about",
+    "developer",
+    "legal",
+    "web",
+}
 
 
 def parse_instagram(url: str) -> str:

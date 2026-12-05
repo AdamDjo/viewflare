@@ -21,6 +21,7 @@ CHANNEL_ID = "UC" + "a" * 22
         ("youtube.com/@Lore/videos", YouTubeRef(YOUTUBE_HANDLE, "@Lore")),
         ("https://m.youtube.com/@Lore?si=abc", YouTubeRef(YOUTUBE_HANDLE, "@Lore")),
         ("  @Lore  ", YouTubeRef(YOUTUBE_HANDLE, "@Lore")),
+        ("https://www.youtube.com/@caf%C3%A9", YouTubeRef(YOUTUBE_HANDLE, "@caf\u00e9")),
         (f"https://youtube.com/channel/{CHANNEL_ID}", YouTubeRef(YOUTUBE_ID, CHANNEL_ID)),
         ("https://www.youtube.com/user/lore", YouTubeRef(YOUTUBE_USERNAME, "lore")),
     ],
