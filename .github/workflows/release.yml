@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    branches: ["release/*"]
+
+jobs:
+  release:
+    name: Create release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Extract and validate version
+        id: version
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          RAW="${REF_NAME#release/}"
+          VERSION="v${RAW#v}"
+          if ! echo "$VERSION" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Invalid version '$VERSION'. The branch must be release/X.Y.Z."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Idempotent: a new push on the release branch moves the tag instead of failing.
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            git tag -f "$VERSION" "$GITHUB_SHA"
+            git push --force origin "refs/tags/$VERSION"
+          else
+            gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
+          fi
+
+      - name: Open PR release -> main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          if [ -n "$(gh pr list --base main --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            echo "PR $BRANCH -> main already open."
+            exit 0
+          fi
+          gh pr create --base main --head "$BRANCH" --title "release: $VERSION" \
+            --body "Release $VERSION. Tag and GitHub release are created. Merge this PR into main, then run /sync to bring main back into develop."

@@ -1,0 +1,38 @@
+name: "Feature request"
+description: "Suggest a new feature"
+title: "[FEATURE] "
+labels: []
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: "What do you want to add, and why?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Problem solved
+      description: "Which problem or need does this feature address?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      placeholder: |
+        - [ ] Criterion 1
+        - [ ] Criterion 2
+    validations:
+      required: true
+
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: "Issues or PRs this feature depends on (e.g. #12, #15)"
+    validations:
+      required: false
