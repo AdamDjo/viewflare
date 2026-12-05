@@ -79,3 +79,36 @@ def test_failed_migration_leaves_no_partial_schema(tmp_path, monkeypatch):
     assert schema_version(conn) == 0
     assert "first" not in table_names(conn)
     conn.close()
+
+
+def test_migration_2_keeps_existing_accounts(tmp_path, monkeypatch):
+    from viewflare import db
+
+    db_path = tmp_path / "viewflare.db"
+    monkeypatch.setattr(db, "SCHEMA_VERSION", 1)
+    conn = connect(db_path)
+    db.migrate(conn)
+    channel_id = conn.execute("INSERT INTO channels (name) VALUES ('Old')").lastrowid
+    conn.execute(
+        "INSERT INTO accounts (channel_id, platform, platform_id, url) "
+        "VALUES (?, 'youtube', 'UC1', 'https://youtube.com/channel/UC1')",
+        (channel_id,),
+    )
+    conn.commit()
+    monkeypatch.undo()
+
+    assert db.migrate(conn) == SCHEMA_VERSION
+    row = conn.execute("SELECT channel_id, platform_id, handle, url FROM accounts").fetchone()
+    assert tuple(row) == (channel_id, "UC1", None, "https://youtube.com/channel/UC1")
+    conn.close()
+
+
+def test_pending_account_needs_a_handle_and_is_unique(tmp_path):
+    conn = connect(tmp_path / "viewflare.db")
+    migrate(conn)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO accounts (platform) VALUES ('tiktok')")
+    conn.execute("INSERT INTO accounts (platform, handle) VALUES ('tiktok', '@a')")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO accounts (platform, handle) VALUES ('tiktok', '@a')")
+    conn.close()

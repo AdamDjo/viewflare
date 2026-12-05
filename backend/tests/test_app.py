@@ -1,12 +1,46 @@
+import pytest
 from fastapi.testclient import TestClient
 
+from viewflare import youtube
 from viewflare.app import create_app
 from viewflare.config import Settings
 from viewflare.db import connect
 
+CHANNEL_ID = "UC" + "x" * 22
 
-def make_client(tmp_path) -> TestClient:
-    return TestClient(create_app(Settings(db_path=tmp_path / "viewflare.db")))
+YOUTUBE_REPLY = {
+    "items": [
+        {
+            "id": CHANNEL_ID,
+            "snippet": {
+                "title": "Lore Hunter",
+                "description": "Stories from Azeroth.",
+                "customUrl": "@lorehunter",
+                "thumbnails": {"high": {"url": "https://yt3.example/avatar.jpg"}},
+            },
+            "brandingSettings": {"image": {"bannerExternalUrl": "https://yt3.example/banner"}},
+        }
+    ]
+}
+
+
+def make_client(tmp_path, api_key: str = "") -> TestClient:
+    return TestClient(
+        create_app(Settings(db_path=tmp_path / "viewflare.db", youtube_api_key=api_key))
+    )
+
+
+@pytest.fixture
+def youtube_calls(monkeypatch):
+    """Replace the YouTube API with a canned reply and record the URLs called."""
+    calls: list[str] = []
+
+    def fake_get_json(url: str) -> dict:
+        calls.append(url)
+        return YOUTUBE_REPLY
+
+    monkeypatch.setattr(youtube, "get_json", fake_get_json)
+    return calls
 
 
 def test_startup_creates_database(tmp_path):
@@ -38,7 +72,176 @@ def test_channels_lists_active_channels_only(tmp_path):
         conn.close()
 
         response = client.get("/api/channels")
-    assert response.json() == [{"id": 1, "name": "Lore", "email_alias": "lore@x.test"}]
+    assert response.json() == [
+        {
+            "id": 1,
+            "name": "Lore",
+            "email_alias": "lore@x.test",
+            "description": None,
+            "avatar_url": None,
+            "banner_url": None,
+            "accounts": [],
+        }
+    ]
+
+
+def test_create_channel_fetches_youtube_details(tmp_path, youtube_calls):
+    with make_client(tmp_path, api_key="test-key") as client:
+        response = client.post(
+            "/api/channels",
+            json={
+                "youtube_url": "https://www.youtube.com/@LoreHunter?si=share",
+                "tiktok_url": "https://www.tiktok.com/@Lore.Clips",
+                "instagram_url": "instagram.com/lore_clips/",
+                "email_alias": "lore@example.test",
+            },
+        )
+        listed = client.get("/api/channels").json()
+
+    assert response.status_code == 201
+    channel = response.json()
+    assert channel["name"] == "Lore Hunter"
+    assert channel["description"] == "Stories from Azeroth."
+    assert channel["avatar_url"] == "https://yt3.example/avatar.jpg"
+    assert channel["banner_url"] == "https://yt3.example/banner"
+    assert channel["email_alias"] == "lore@example.test"
+    assert channel["accounts"] == [
+        {
+            "platform": "instagram",
+            "platform_id": None,
+            "handle": "@lore_clips",
+            "url": "https://www.instagram.com/lore_clips/",
+        },
+        {
+            "platform": "tiktok",
+            "platform_id": None,
+            "handle": "@lore.clips",
+            "url": "https://www.tiktok.com/@lore.clips",
+        },
+        {
+            "platform": "youtube",
+            "platform_id": CHANNEL_ID,
+            "handle": "@lorehunter",
+            "url": "https://www.youtube.com/@lorehunter",
+        },
+    ]
+    assert listed == [channel]
+    assert len(youtube_calls) == 1
+    assert "forHandle=%40LoreHunter" in youtube_calls[0]
+
+
+def test_create_channel_typed_name_wins(tmp_path, youtube_calls):
+    with make_client(tmp_path, api_key="test-key") as client:
+        response = client.post(
+            "/api/channels", json={"name": "  WoW Lore ", "youtube_url": "@lorehunter"}
+        )
+    assert response.json()["name"] == "WoW Lore"
+
+
+def test_create_channel_without_youtube_needs_a_name(tmp_path):
+    with make_client(tmp_path) as client:
+        missing = client.post("/api/channels", json={"tiktok_url": "tiktok.com/@clips"})
+        named = client.post(
+            "/api/channels", json={"name": "Clips", "tiktok_url": "tiktok.com/@clips"}
+        )
+    assert missing.status_code == 422
+    assert missing.json()["detail"]["field"] == "name"
+    assert named.status_code == 201
+    assert named.json()["accounts"][0]["platform_id"] is None
+
+
+def test_create_channel_needs_a_link(tmp_path):
+    with make_client(tmp_path) as client:
+        response = client.post("/api/channels", json={"name": "Empty", "youtube_url": "  "})
+    assert response.status_code == 422
+    assert "at least one" in response.json()["detail"]["message"]
+
+
+def test_create_channel_rejects_wrong_link(tmp_path):
+    with make_client(tmp_path) as client:
+        response = client.post(
+            "/api/channels", json={"name": "X", "tiktok_url": "https://www.youtube.com/@x"}
+        )
+    assert response.status_code == 422
+    assert response.json()["detail"]["field"] == "tiktok_url"
+
+
+def test_create_channel_rejects_bad_email(tmp_path):
+    with make_client(tmp_path) as client:
+        response = client.post(
+            "/api/channels",
+            json={"name": "X", "tiktok_url": "tiktok.com/@x", "email_alias": "nope"},
+        )
+    assert response.json()["detail"]["field"] == "email_alias"
+
+
+def test_youtube_link_needs_api_key(tmp_path, youtube_calls):
+    with make_client(tmp_path) as client:
+        response = client.post("/api/channels", json={"youtube_url": "@lorehunter"})
+    assert response.status_code == 400
+    assert "YOUTUBE_API_KEY" in response.json()["detail"]["message"]
+    assert youtube_calls == []
+
+
+def test_unknown_youtube_channel(tmp_path, monkeypatch):
+    monkeypatch.setattr(youtube, "get_json", lambda url: {"items": []})
+    with make_client(tmp_path, api_key="test-key") as client:
+        response = client.post("/api/channels", json={"youtube_url": "@nobody"})
+    assert response.status_code == 422
+    assert "No YouTube channel" in response.json()["detail"]["message"]
+
+
+def test_youtube_api_failure_is_reported(tmp_path, monkeypatch):
+    def failing(url):
+        raise youtube.YouTubeError("YouTube API error 403: quota exceeded")
+
+    monkeypatch.setattr(youtube, "get_json", failing)
+    with make_client(tmp_path, api_key="test-key") as client:
+        response = client.post("/api/channels", json={"youtube_url": "@lorehunter"})
+    assert response.status_code == 502
+    assert "quota" in response.json()["detail"]["message"]
+
+
+def test_same_account_cannot_join_two_channels(tmp_path, youtube_calls):
+    with make_client(tmp_path, api_key="test-key") as client:
+        client.post("/api/channels", json={"youtube_url": "@lorehunter"})
+        # Another link to the same channel ID is the same account.
+        again = client.post(
+            "/api/channels",
+            json={"name": "Copy", "youtube_url": f"youtube.com/channel/{CHANNEL_ID}"},
+        )
+        listed = client.get("/api/channels").json()
+
+    assert again.status_code == 409
+    assert "Lore Hunter" in again.json()["detail"]["message"]
+    assert [channel["name"] for channel in listed] == ["Lore Hunter"]
+
+
+def test_same_pending_handle_cannot_join_two_channels(tmp_path):
+    with make_client(tmp_path) as client:
+        client.post("/api/channels", json={"name": "A", "tiktok_url": "tiktok.com/@clips"})
+        again = client.post("/api/channels", json={"name": "B", "tiktok_url": "tiktok.com/@CLIPS"})
+        listed = client.get("/api/channels").json()
+    assert again.status_code == 409
+    assert [channel["name"] for channel in listed] == ["A"]
+
+
+def test_orphan_account_is_reused_with_its_history(tmp_path, youtube_calls):
+    with make_client(tmp_path, api_key="test-key") as client:
+        conn = connect(tmp_path / "viewflare.db")
+        account_id = conn.execute(
+            "INSERT INTO accounts (platform, platform_id) VALUES ('youtube', ?)", (CHANNEL_ID,)
+        ).lastrowid
+        conn.commit()
+        conn.close()
+
+        response = client.post("/api/channels", json={"youtube_url": "@lorehunter"})
+
+    assert response.status_code == 201
+    conn = connect(tmp_path / "viewflare.db")
+    rows = conn.execute("SELECT id, channel_id FROM accounts").fetchall()
+    conn.close()
+    assert [tuple(row) for row in rows] == [(account_id, response.json()["id"])]
 
 
 def test_built_interface_is_served_at_root(tmp_path):
