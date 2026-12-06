@@ -695,7 +695,8 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         finally:
             conn.close()
 
-    last_key_test = [0.0]  # when a key was last tested: one test every few seconds at most
+    # When a key was last tested: one test every few seconds at most.
+    last_key_test = [float("-inf")]
 
     @api.put("/connections/youtube", dependencies=[Depends(local_changes_only)])
     def put_youtube(key: YouTubeKey) -> dict:
