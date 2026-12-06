@@ -5,6 +5,7 @@ import { AppSidebar } from '@/components/app-sidebar'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useRoute } from '@/lib/routes'
+import { CommentsPage } from '@/pages/comments'
 import { ComingSoonPage } from '@/pages/coming-soon'
 import { OverviewPage } from '@/pages/overview'
 import { SettingsPage } from '@/pages/settings'
@@ -51,6 +52,8 @@ export default function App() {
               <OverviewPage />
             ) : route.id === 'videos' ? (
               <VideosPage />
+            ) : route.id === 'comments' ? (
+              <CommentsPage />
             ) : route.id === 'settings' ? (
               <SettingsPage />
             ) : (
