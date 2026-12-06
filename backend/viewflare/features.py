@@ -26,16 +26,16 @@ REGISTRY: dict[str, Feature] = {
     for feature in (
         Feature(
             "video_stats",
-            "Video stats",
-            "Fetch the public stats of the channel's YouTube videos. Off: no YouTube call "
-            "for this channel, and its videos stop updating.",
+            "Update video numbers",
+            "Every hour, ViewFlare asks YouTube for the views, likes and comments of this "
+            "channel's videos. Off: this channel is no longer updated and uses no YouTube quota.",
         ),
         Feature(
             "stats_history",
-            "Stats history",
-            "Keep a snapshot of every video's counters at each refresh. It feeds the "
-            "24-hour gain, the rising flag, the score and the trend lines. Off: no new "
-            "snapshot is stored; the history kept so far stays.",
+            "Remember the numbers over time",
+            "At each update, ViewFlare saves every video's views, likes and comments in its "
+            "database. This is what shows the gain over 24 hours, rising videos, scores and "
+            "trend lines. Off: nothing new is saved; what was saved before stays.",
         ),
     )
 }
