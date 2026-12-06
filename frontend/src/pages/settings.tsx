@@ -15,6 +15,8 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 
+import { ConnectionsSection } from '@/components/connections'
+import { onSetupSignal, openSetupAssistant } from '@/lib/setup-events'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import {
@@ -31,6 +33,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { api, ApiError, type Account, type Channel, type Feature, type NewChannel, type Platform } from '@/lib/api'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
@@ -48,6 +51,12 @@ export function SettingsPage() {
   const { state, reload, refresh } = useRequest(load)
   const { state: featureState } = useRequest(useCallback((signal: AbortSignal) => api.features(signal), []))
   const featureList = featureState.status === 'success' ? featureState.data : []
+  // Whether the Google client is ready: then a channel without a sign-in gets a badge.
+  const { state: connectionState, refresh: refreshConnections } = useRequest(
+    useCallback((signal: AbortSignal) => api.connections(signal), []),
+  )
+  useEffect(() => onSetupSignal('changed', refreshConnections), [refreshConnections])
+  const googleReady = connectionState.status === 'success' && connectionState.data.google.state === 'ready'
   const [notice, setNotice] = useState<string>('')
   const [failure, setFailure] = useState<string | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -59,12 +68,19 @@ export function SettingsPage() {
     const outcome = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('google')
     if (!outcome) return
     history.replaceState(null, '', '#/settings')
-    if (outcome === 'connected') {
-      setNotice("Google connected. Studio metrics arrive with Google's 1 to 2 day delay.")
+    if (outcome === 'connected' || outcome === 'added' || outcome === 'archived') {
+      setNotice(GOOGLE_OK[outcome])
       noticeTimer.current = setTimeout(() => setNotice(''), 6000)
     } else {
       setFailure(GOOGLE_OUTCOMES[outcome] ?? GOOGLE_OUTCOMES.failed)
     }
+  }, [])
+
+  /** Show a small confirmation that fades after a few seconds. */
+  const say = useCallback((text: string) => {
+    setNotice(text)
+    clearTimeout(noticeTimer.current)
+    noticeTimer.current = setTimeout(() => setNotice(''), 5000)
   }, [])
 
   /** Run one change, then reload the list quietly and say what happened. */
@@ -109,6 +125,7 @@ export function SettingsPage() {
           <h2 className="text-lg font-semibold">Channels</h2>
         )}
         <AddChannelDialog
+          googleSetUp={connectionState.status === 'success' && connectionState.data.google.state !== 'not_set_up'}
           onAdded={(name) => {
             reload()
             setNotice(`${name} added.`)
@@ -152,6 +169,7 @@ export function SettingsPage() {
                   others={active.filter((c) => c.id !== channel.id)}
                   featureList={featureList}
                   act={act}
+                  googleReady={googleReady}
                 />
               ))}
             </ul>
@@ -170,12 +188,27 @@ export function SettingsPage() {
           </ul>
         </section>
       )}
+      <ConnectionsSection notify={say} />
     </div>
   )
 }
 
+/** Why a channel without Google has no Studio figures. */
+const STUDIO_MISSING =
+  'Studio stats are missing for this channel: click-through rate, watch time and subscribers gained per video.'
+
+/** What the good outcome words of the Google callback say. */
+const GOOGLE_OK: Record<string, string> = {
+  connected: "Google connected. Studio metrics arrive with Google's 1 to 2 day delay.",
+  added: "Channel added and connected to Google. Studio metrics arrive with Google's 1 to 2 day delay.",
+  archived: 'Google connected, but this channel is archived in ViewFlare. Restore it from the Archived tab to see it.',
+}
+
 /** What each outcome word of the Google callback says. Fixed text: nothing from the address. */
 const GOOGLE_OUTCOMES: Record<string, string> = {
+  blocked:
+    'Google blocked the sign-in: your Google project is still in Testing. Open Google Auth Platform > Audience and click Publish app, then try again.',
+  no_channel: 'This Google account has no YouTube channel. Pick the account that owns your channel, then try again.',
   denied: 'Google was not connected: both read-only permissions are needed.',
   wrong_channel: 'That Google account does not own this YouTube channel. Pick the right account, then connect again.',
   expired: 'The sign-in link expired. Choose Connect Google again.',
@@ -234,10 +267,41 @@ function TabBar({
 
 type Act = (change: () => Promise<unknown>, done: string) => Promise<boolean>
 
-function AddChannelDialog({ onAdded }: { onAdded: (name: string) => void }) {
+function AddChannelDialog({ onAdded, googleSetUp }: { onAdded: (name: string) => void; googleSetUp: boolean }) {
   const [open, setOpen] = useState(false)
+  const [mode, setMode] = useState<'choose' | 'link'>('choose')
+  const [error, setError] = useState<string | null>(null)
+  const [starting, setStarting] = useState(false)
+
+  async function connectWithGoogle() {
+    if (!googleSetUp) {
+      // Google needs its keys first: the assistant takes the user through them.
+      setOpen(false)
+      openSetupAssistant()
+      return
+    }
+    setStarting(true)
+    setError(null)
+    try {
+      const { url } = await api.connectGoogleNew()
+      window.location.assign(url)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught))
+      setStarting(false)
+    }
+  }
+
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (next) {
+          setMode('choose')
+          setError(null)
+        }
+      }}
+    >
       <DialogTrigger asChild>
         <Button>
           <Plus aria-hidden="true" />
@@ -245,12 +309,43 @@ function AddChannelDialog({ onAdded }: { onAdded: (name: string) => void }) {
         </Button>
       </DialogTrigger>
       <DialogContent>
-        <AddChannelForm
-          onAdded={(name) => {
-            setOpen(false)
-            onAdded(name)
-          }}
-        />
+        {mode === 'link' ? (
+          <AddChannelForm
+            onAdded={(name) => {
+              setOpen(false)
+              onAdded(name)
+            }}
+          />
+        ) : (
+          <div className="flex flex-col gap-5 p-6 pr-12 sm:p-8 sm:pr-14">
+            <div className="flex flex-col gap-2">
+              <DialogTitle className="text-lg font-semibold">Add a channel</DialogTitle>
+              <DialogDescription className="max-w-[60ch] text-pretty text-muted-foreground">
+                Sign in with Google and pick your YouTube channel: it is added and connected in one go, with all its
+                stats.
+              </DialogDescription>
+            </div>
+            <div className="flex flex-col items-start gap-3">
+              <Button size="lg" onClick={() => void connectWithGoogle()} disabled={starting}>
+                {starting ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <KeyRound aria-hidden="true" />}
+                Connect with Google
+              </Button>
+              {error && (
+                <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
+                  <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  {error}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => setMode('link')}
+                className="text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground"
+              >
+                Or paste a link (public stats only)
+              </button>
+            </div>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   )
@@ -431,11 +526,13 @@ function ChannelRow({
   others,
   featureList,
   act,
+  googleReady,
 }: {
   channel: Channel
   others: Channel[]
   featureList: Feature[]
   act: Act
+  googleReady: boolean
 }) {
   const [renaming, setRenaming] = useState(false)
   const off = featureList.filter((feature) => channel.features[feature.key] === false)
@@ -463,7 +560,13 @@ function ChannelRow({
         )}
         <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
           {channel.accounts.map((account) => (
-            <AccountLine key={account.id} account={account} />
+            <AccountLine
+              key={account.id}
+              account={account}
+              channel={channel}
+              act={act}
+              googleReady={googleReady}
+            />
           ))}
         </ul>
         {off.length > 0 && (
@@ -638,7 +741,17 @@ function accountName(account: Account) {
   return `${PLATFORM_LABELS[account.platform]} ${account.handle ?? account.platform_id ?? ''}`.trim()
 }
 
-function AccountLine({ account }: { account: Account }) {
+function AccountLine({
+  account,
+  channel,
+  act,
+  googleReady,
+}: {
+  account: Account
+  channel: Channel
+  act: Act
+  googleReady: boolean
+}) {
   const label = account.handle ?? account.platform_id ?? account.url ?? ''
   const platform = PLATFORM_LABELS[account.platform]
   const isArchived = account.archived_at !== null
@@ -660,6 +773,28 @@ function AccountLine({ account }: { account: Account }) {
         </a>
       ) : (
         <span className="text-muted-foreground">{label}</span>
+      )}
+      {googleReady && account.platform === 'youtube' && account.platform_id !== null && account.google?.connected === false && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              onClick={() =>
+                act(async () => {
+                  const { url } = await api.connectGoogle(channel.id)
+                  window.location.assign(url)
+                }, 'Opening Google…')
+              }
+              className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Google not connected
+            </button>
+          </TooltipTrigger>
+          <TooltipContent className="flex-col items-start">
+            <span>{STUDIO_MISSING}</span>
+            <span>Click to connect Google.</span>
+          </TooltipContent>
+        </Tooltip>
       )}
       {account.google?.connected && (
         <span className={account.google.needs_reconnect ? 'text-destructive' : 'text-muted-foreground'}>

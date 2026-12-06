@@ -29,6 +29,8 @@ class FakeGoogle:
     def __init__(self):
         self.calls: list[tuple[str, str]] = []
         self.owned = CHANNEL
+        self.details: dict = {}  # snippet and brandingSettings of the picked channel
+        self.no_channel = False
         self.scope = SCOPE
         self.refresh_token: str | None = "refresh-1"
         self.refresh_fails = False
@@ -57,7 +59,9 @@ class FakeGoogle:
             return b"{}"
         assert token, "every other call is signed in"
         if url.startswith(google.CHANNELS_URL):
-            return json.dumps({"items": [{"id": self.owned}]}).encode()
+            if self.no_channel:
+                return json.dumps({}).encode()
+            return json.dumps({"items": [{"id": self.owned, **self.details}]}).encode()
         if url.startswith(google.ANALYTICS_URL):
             query = parse_qs(parsed.query)
             assert query["metrics"] == ["averageViewDuration,subscribersGained"]
@@ -180,12 +184,12 @@ def test_connect_asks_for_the_two_read_only_scopes_with_state_and_pkce(client, t
 
 
 def test_connect_without_setup_says_what_to_add(tmp_path):
-    app = create_app(settings_for(tmp_path, secret_key=""))
+    app = create_app(settings_for(tmp_path, google_client_id="", google_client_secret=""))
     with TestClient(app, base_url="http://localhost") as client:
         seed(tmp_path)
         response = client.post("/api/channels/1/google/connect")
     assert response.status_code == 400
-    assert "VIEWFLARE_SECRET_KEY" in response.json()["detail"]["message"]
+    assert "Settings" in response.json()["detail"]["message"]
 
 
 def test_connect_needs_a_youtube_account(client, tmp_path):
@@ -259,8 +263,14 @@ def test_refusing_on_the_consent_screen_stores_nothing(client, fake_google, tmp_
     url = client.post(f"/api/channels/{channel}/google/connect").json()["url"]
     state = parse_qs(urlparse(url).query)["state"][0]
     response = client.get("/api/google/callback", params={"state": state, "error": "access_denied"})
-    assert response.headers["location"] == "/#/settings?google=denied"
+    assert response.headers["location"] == "/#/settings?google=blocked"
     assert rows(tmp_path, "SELECT * FROM google_oauth_states") == []
+
+
+def test_other_google_errors_end_as_denied(client, fake_google, tmp_path):
+    seed(tmp_path)
+    response = client.get("/api/google/callback", params={"error": "server_error"})
+    assert response.headers["location"] == "/#/settings?google=denied"
 
 
 def test_callback_text_from_the_address_never_reaches_the_page(client, fake_google, tmp_path):
@@ -465,3 +475,132 @@ def test_tokens_are_revoked_when_the_scopes_are_incomplete(client, fake_google, 
     fake_google.scope = google.SCOPES[0]
     sign_in(client, channel)
     assert ("POST", "revoke") in fake_google.calls
+
+
+# --- adding a channel with Google ---------------------------------------------------------
+
+PICKED = {
+    "snippet": {
+        "title": "Picked Channel",
+        "description": "About it",
+        "customUrl": "@picked",
+        "thumbnails": {"high": {"url": "https://img.example/a.jpg"}},
+    },
+    "brandingSettings": {"image": {"bannerExternalUrl": "https://img.example/b.jpg"}},
+}
+
+
+def sign_in_new(client) -> str:
+    url = client.post("/api/google/connect").json()["url"]
+    state = parse_qs(urlparse(url).query)["state"][0]
+    response = client.get("/api/google/callback", params={"state": state, "code": "good-code"})
+    assert response.status_code == 303
+    return response.headers["location"]
+
+
+def test_the_new_channel_state_remembers_its_intent(client, tmp_path):
+    seed(tmp_path)
+    channel, _ = 1, 1
+    new_url = client.post("/api/google/connect").json()["url"]
+    old_url = client.post(f"/api/channels/{channel}/google/connect").json()["url"]
+    found = {
+        row["intent"]: row["account_id"]
+        for row in rows(tmp_path, "SELECT intent, account_id FROM google_oauth_states")
+    }
+    assert found == {"new": None, "account": 1}
+    assert parse_qs(urlparse(new_url).query)["code_challenge_method"] == ["S256"]
+    assert old_url != new_url
+
+
+def test_google_pick_creates_the_channel_account_and_connection(client, fake_google, tmp_path):
+    fake_google.owned = "UCpicked"
+    fake_google.details = PICKED
+    assert sign_in_new(client) == "/#/settings?google=added"
+    channel = rows(tmp_path, "SELECT * FROM channels")[0]
+    assert (channel["name"], channel["description"]) == ("Picked Channel", "About it")
+    assert channel["avatar_url"] == "https://img.example/a.jpg"
+    assert channel["banner_url"] == "https://img.example/b.jpg"
+    account = rows(tmp_path, "SELECT * FROM accounts")[0]
+    assert (account["platform_id"], account["handle"]) == ("UCpicked", "@picked")
+    assert account["url"] == "https://www.youtube.com/@picked"
+    assert rows(tmp_path, "SELECT account_id FROM google_connections")[0][0] == account["id"]
+    assert rows(tmp_path, "SELECT * FROM google_oauth_states") == []  # single use
+
+
+def test_google_pick_matches_an_existing_account_by_id(client, fake_google, tmp_path):
+    channel, account = seed(tmp_path)  # CHANNEL is known, with videos
+    fake_google.owned = CHANNEL
+    fake_google.details = {"snippet": {"title": "A different name"}}
+    assert sign_in_new(client) == "/#/settings?google=connected"
+    assert len(rows(tmp_path, "SELECT * FROM channels")) == 1
+    assert len(rows(tmp_path, "SELECT * FROM accounts")) == 1
+    assert rows(tmp_path, "SELECT account_id FROM google_connections")[0][0] == account
+    assert rows(tmp_path, "SELECT COUNT(*) FROM videos")[0][0] == 2  # history kept
+    assert rows(tmp_path, "SELECT name FROM channels")[0][0] != "A different name"
+
+
+def test_google_pick_of_an_archived_channel_connects_without_restoring(
+    client, fake_google, tmp_path
+):
+    channel, account = seed(tmp_path)
+    conn = connect(tmp_path / "viewflare.db")
+    with conn:
+        conn.execute("UPDATE channels SET archived_at = '2026-01-01' WHERE id = ?", (channel,))
+    conn.close()
+    fake_google.owned = CHANNEL
+    assert sign_in_new(client) == "/#/settings?google=archived"
+    assert rows(tmp_path, "SELECT archived_at FROM channels")[0][0] == "2026-01-01"
+    assert len(rows(tmp_path, "SELECT * FROM channels")) == 1
+    assert rows(tmp_path, "SELECT account_id FROM google_connections")[0][0] == account
+
+
+def test_google_pick_reuses_an_account_without_a_channel(client, fake_google, tmp_path):
+    seed(tmp_path)
+    conn = connect(tmp_path / "viewflare.db")
+    with conn:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("UPDATE accounts SET channel_id = NULL")
+        conn.execute("DELETE FROM channels")
+    conn.close()
+    fake_google.details = PICKED
+    assert sign_in_new(client) == "/#/settings?google=added"
+    assert len(rows(tmp_path, "SELECT * FROM accounts")) == 1
+    assert rows(tmp_path, "SELECT COUNT(*) FROM videos")[0][0] == 2
+
+
+def test_a_google_account_without_a_channel_adds_nothing(client, fake_google, tmp_path):
+    fake_google.no_channel = True
+    assert sign_in_new(client) == "/#/settings?google=no_channel"
+    assert rows(tmp_path, "SELECT * FROM channels") == []
+    assert rows(tmp_path, "SELECT * FROM google_connections") == []
+    assert ("POST", "revoke") in fake_google.calls
+
+
+def test_a_refused_permission_adds_no_channel(client, fake_google, tmp_path):
+    fake_google.scope = google.SCOPES[0]
+    fake_google.details = PICKED
+    assert sign_in_new(client).endswith("google=denied")
+    assert rows(tmp_path, "SELECT * FROM channels") == []
+
+
+def test_adding_with_google_needs_google_to_be_set_up(tmp_path):
+    app = create_app(settings_for(tmp_path, google_client_id="", google_client_secret=""))
+    with TestClient(app, base_url="http://localhost") as client:
+        answer = client.post("/api/google/connect")
+    assert answer.status_code == 400 and "Settings" in answer.json()["detail"]["message"]
+
+
+def test_adding_with_google_checks_the_origin_and_host(client):
+    for headers in ({"Origin": "http://evil.example"}, {"Host": "evil.example"}):
+        assert client.post("/api/google/connect", headers=headers).status_code == 403
+
+
+def test_pending_new_channel_sign_ins_are_capped(client):
+    for _ in range(studio.MAX_PENDING_STATES + 5):
+        client.post("/api/google/connect")
+    assert rows_count(client) <= studio.MAX_PENDING_STATES
+
+
+def rows_count(client) -> int:
+    conn = connect(client.app.state.settings.db_path)
+    return conn.execute("SELECT COUNT(*) FROM google_oauth_states").fetchone()[0]

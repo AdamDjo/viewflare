@@ -15,6 +15,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   api,
   type AutoRefresh,
@@ -492,7 +493,7 @@ function Studio({
       reason={
         connected
           ? 'Google has no figure yet. It arrives 1 to 2 days after release; click rate counts from the day Google was connected.'
-          : 'Connect this channel to Google in Settings.'
+          : 'Studio stats are missing for this channel: click-through rate, watch time and subscribers gained per video. Connect Google from Settings.'
       }
     />
   )
@@ -501,10 +502,16 @@ function Studio({
 /** A figure ViewFlare can't give yet, with the reason on hover and for screen readers. */
 function Unknown({ reason }: { reason: string }) {
   return (
-    <span className="text-muted-foreground" title={reason}>
-      <span aria-hidden="true">—</span>
-      <span className="sr-only">{reason}</span>
-    </span>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        {/* Focusable, so keyboard users get the reason too; not a button: nothing happens on click. */}
+        <span tabIndex={0} className="cursor-help text-muted-foreground">
+          <span aria-hidden="true">—</span>
+          <span className="sr-only">{reason}</span>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{reason}</TooltipContent>
+    </Tooltip>
   )
 }
 

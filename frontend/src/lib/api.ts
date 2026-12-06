@@ -279,6 +279,54 @@ function videoParams(query: VideoQuery): string {
   return text ? `?${text}` : ''
 }
 
+export type ConnectionState = 'not_set_up' | 'ready' | 'error'
+
+/** `env`: set in the .env file, read-only here. `app`: saved from Settings. */
+export type ConnectionSource = 'env' | 'app' | null
+
+/** State of Google and the mailbox. Secrets never come back: only whether one is set. */
+export type Connections = {
+  google: {
+    state: ConnectionState
+    source: ConnectionSource
+    error: string | null
+    client_id: string
+    secret_set: boolean
+    /** The exact address to add as the OAuth client's authorized redirect URI. */
+    redirect_uri: string
+  }
+  /** The YouTube Data API key; its value never comes back. */
+  youtube: { state: ConnectionState; source: ConnectionSource; error: string | null; key_set: boolean }
+  /** Active channels with a YouTube account, and whether each is signed in to Google. */
+  channels: { id: number; name: string; connected: boolean; needs_reconnect: boolean }[]
+  /** Progress of the setup assistant. */
+  setup: {
+    steps: { id: 'apis' | 'youtube' | 'google' | 'channels'; done: boolean }[]
+    done: number
+    total: number
+    /** True on a first launch: the assistant opens by itself. */
+    nothing_set_up: boolean
+    minutes: number
+  }
+  mailbox: {
+    state: ConnectionState
+    source: ConnectionSource
+    error: string | null
+    user: string
+    host: string
+    port: number
+    password_set: boolean
+    /** A password saved from Settings: leaving the field empty keeps it. */
+    stored_password: boolean
+  }
+}
+
+export function toApiError(caught: unknown): ApiError {
+  return caught instanceof ApiError ? caught : new ApiError(caught instanceof Error ? caught.message : String(caught))
+}
+
+export type MailboxLogin = { user: string; password: string; host: string; port: number }
+
 /** An error the API ties to one form field, or to the whole request when `field` is null. */
 export class ApiError extends Error {
   field: string | null
@@ -294,13 +342,19 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (await response.json()) as T
 }
 
-async function sendJson<T>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body: unknown): Promise<T> {
+async function sendJson<T>(
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  path: string,
+  body: unknown,
+  /** Send `body` (a string) as it is, instead of encoding it as JSON. */
+  rawText = false,
+): Promise<T> {
   let response: Response
   try {
     response = await fetch(`/api${path}`, {
       method,
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: rawText ? (body as string) : JSON.stringify(body),
     })
   } catch {
     throw new ApiError("Can't reach the ViewFlare API. Check that it is running, then try again.")
@@ -333,6 +387,8 @@ export const api = {
   /** Start Google sign-in for a channel: the address to send the browser to. */
   connectGoogle: (channelId: number) => sendJson<{ url: string }>('POST', `/channels/${channelId}/google/connect`, {}),
   /** Forget a channel's Google connection and the Studio figures it fetched. */
+  /** Start Google sign-in to add a channel: the address to send the browser to. */
+  connectGoogleNew: () => sendJson<{ url: string }>('POST', '/google/connect', {}),
   disconnectGoogle: (channelId: number) => sendJson<{ connected: false }>('DELETE', `/channels/${channelId}/google`, {}),
   updateAccount: (id: number, update: AccountUpdate) => sendJson<Account>('PATCH', `/accounts/${id}`, update),
   /** Comments to answer; reading them spends no API quota. */
@@ -341,6 +397,21 @@ export const api = {
   changes: (signal?: AbortSignal) => getJson<ChangeList>('/changes', signal),
   /** Stored videos; reading them spends no API quota. */
   videos: (query: VideoQuery, signal?: AbortSignal) => getJson<VideoList>(`/videos${videoParams(query)}`, signal),
+  connections: (signal?: AbortSignal) => getJson<Connections>('/connections', signal),
+  /** Save the Google OAuth client from its two values. */
+  saveGoogleClient: (client_id: string, client_secret: string) =>
+    sendJson<Connections>('PUT', '/connections/google', { client_id, client_secret }),
+  /** Save the Google OAuth client from the text of the file downloaded from Google. */
+  saveGoogleFile: (text: string) => sendJson<Connections>('POST', '/connections/google/file', text, true),
+  forgetGoogle: () => sendJson<Connections>('DELETE', '/connections/google', {}),
+  /** Sign in to the mailbox read-only to test it, and save it when that works. */
+  saveMailbox: (login: MailboxLogin) => sendJson<Connections>('POST', '/connections/mailbox', login),
+  /** Test a YouTube key with one cheap call, and save it when it works. */
+  saveYouTubeKey: (api_key: string) => sendJson<Connections>('PUT', '/connections/youtube', { api_key }),
+  forgetYouTubeKey: () => sendJson<Connections>('DELETE', '/connections/youtube', {}),
+  /** Step 1 of the assistant: the user turned the Google APIs on. */
+  apisEnabled: () => sendJson<Connections>('POST', '/connections/setup/apis', {}),
+  forgetMailbox: () => sendJson<Connections>('DELETE', '/connections/mailbox', {}),
   /** Fetch every video's stats from YouTube now. */
   refreshVideos: () => sendJson<VideoList>('POST', '/videos/refresh', {}),
 }

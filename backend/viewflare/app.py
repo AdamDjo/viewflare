@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import sqlite3
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -12,7 +14,9 @@ from typing import Annotated, Literal
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import RedirectResponse
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
@@ -20,6 +24,8 @@ from viewflare import (
     __version__,
     changes,
     comments,
+    connections,
+    emails,
     features,
     history,
     overview,
@@ -31,7 +37,9 @@ from viewflare import (
 from viewflare.config import LOOPBACK_HOSTS, Settings, load_settings
 from viewflare.db import connect, init_db
 from viewflare.links import LinkError, parse_instagram, parse_tiktok, parse_youtube
+from viewflare.vault import VaultError, load_or_create_key
 
+KEY_TEST_COOLDOWN_SECONDS = 3
 PLATFORM_LABELS = {"youtube": "YouTube", "tiktok": "TikTok", "instagram": "Instagram"}
 
 
@@ -72,6 +80,28 @@ class FeatureUpdate(BaseModel):
     """Switch features on (True) or off (False) for a channel. Omitted features stay."""
 
     features: dict[str, bool]
+
+
+class GoogleClient(BaseModel):
+    """The OAuth client pasted in the Google form."""
+
+    client_id: str = Field(max_length=connections.MAX_VALUE_CHARS)
+    client_secret: str = Field(max_length=connections.MAX_VALUE_CHARS, repr=False)
+
+
+class MailboxLogin(BaseModel):
+    """What the mailbox form sends. A blank password keeps the one already saved."""
+
+    user: str = Field(max_length=254)
+    password: str = Field(default="", max_length=512, repr=False)
+    host: str = Field(default="", max_length=253)
+    port: int = connections.DEFAULT_IMAP_PORT
+
+
+class YouTubeKey(BaseModel):
+    """The YouTube Data API key pasted in the assistant."""
+
+    api_key: str = Field(max_length=connections.MAX_VALUE_CHARS, repr=False)
 
 
 class AccountUpdate(BaseModel):
@@ -231,12 +261,13 @@ def _video_channels(conn: sqlite3.Connection) -> list[dict]:
 
 def _auto_refresh_status(conn: sqlite3.Connection, settings: Settings) -> dict:
     """Whether stats refresh on their own, how the last automatic run went, and the next one."""
+    settings = connections.effective(conn, settings)
     enabled = settings.auto_refresh and bool(settings.youtube_api_key)
     off_reason = None
     if not settings.auto_refresh:
         off_reason = "VIEWFLARE_AUTO_REFRESH is off in the .env file."
     elif not settings.youtube_api_key:
-        off_reason = "Add YOUTUBE_API_KEY to the .env file, then restart ViewFlare."
+        off_reason = "Add your YouTube key in Settings, under Connections."
     return {
         "enabled": enabled,
         "off_reason": off_reason,
@@ -330,12 +361,20 @@ WEB_DIR = Path(__file__).parent / "web"
 
 def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> FastAPI:
     settings = settings or load_settings()
+    if not settings.secret_key:
+        # No key in .env: keep one in a file next to the database, created on first start.
+        try:
+            key = load_or_create_key(settings.db_path.parent)
+        except VaultError as exc:
+            raise SystemExit(f"ViewFlare cannot start: {exc}") from None
+        settings = dataclasses.replace(settings, secret_key=key)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         init_db(settings.db_path)
         refresher = None
-        if settings.auto_refresh and (settings.youtube_api_key or settings.imap_configured):
+        if settings.auto_refresh:
+            # Always started: Google and the mailbox can be set up in Settings later on.
             refresher = scheduler.AutoRefresh(settings.db_path, settings.youtube_api_key, settings)
             refresher.start()
         try:
@@ -354,6 +393,20 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     )
     app.state.settings = settings
 
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, exc: RequestValidationError):
+        """Same answer as FastAPI's, minus the submitted values: a form may hold a password."""
+        if not request.url.path.startswith("/api/connections"):
+            return await request_validation_exception_handler(request, exc)
+        errors = [
+            {"loc": e.get("loc"), "msg": e.get("msg"), "type": e.get("type")} for e in exc.errors()
+        ]
+        return JSONResponse({"detail": errors}, status_code=422)
+
+    def current(conn: sqlite3.Connection) -> Settings:
+        """The settings now: `.env` values, else the ones saved in Settings > Connections."""
+        return connections.effective(conn, settings)
+
     def same_site_only(request: Request) -> None:
         """Refuse changes that come from another web page, or through a rebound host name.
 
@@ -363,6 +416,8 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         host = request.headers.get("host", "")
         if settings.is_local_only and host.rsplit(":", 1)[0].strip("[]") not in LOOPBACK_HOSTS:
             raise _bad_request(None, "ViewFlare only answers on this computer.", status=403)
+        if request.headers.get("sec-fetch-site") == "cross-site":
+            raise _bad_request(None, "This request came from another web page.", status=403)
         origin = request.headers.get("origin")
         if origin is not None and urlparse(origin).netloc != host:
             raise _bad_request(None, "This request came from another web page.", status=403)
@@ -509,7 +564,19 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             ):
                 raise _bad_request(None, "This channel no longer exists.", status=404)
             try:
-                return {"url": studio.begin_connect(conn, settings, channel_id)}
+                return {"url": studio.begin_connect(conn, current(conn), channel_id)}
+            except studio.StudioError as exc:
+                raise _bad_request(None, str(exc), status=400) from exc
+        finally:
+            conn.close()
+
+    @api.post("/google/connect", dependencies=[Depends(same_site_only)])
+    def google_connect_new() -> dict[str, str]:
+        """Start Google sign-in to add a channel: Google's user picks which one."""
+        conn = connect(settings.db_path)
+        try:
+            try:
+                return {"url": studio.begin_connect_new(conn, current(conn))}
             except studio.StudioError as exc:
                 raise _bad_request(None, str(exc), status=400) from exc
         finally:
@@ -529,7 +596,6 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     def google_callback(state: str = "", code: str = "", error: str = "") -> RedirectResponse:
         """Where Google sends the browser back. Always ends on Settings with a fixed outcome
         word, so no text from the address ever reaches the page."""
-        outcome = "connected"
         conn = connect(settings.db_path)
         try:
             if error or not code or not state:
@@ -537,18 +603,209 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 if state:
                     with conn:
                         conn.execute("DELETE FROM google_oauth_states WHERE state = ?", (state,))
-                outcome = "denied"
+                # Google answers access_denied both when the user says no and when the project
+                # is still in Testing: say so, as the second is the common one at setup.
+                outcome = "blocked" if error == "access_denied" else "denied"
             else:
                 try:
-                    studio.finish_connect(conn, settings, state, code)
+                    outcome = studio.finish_connect(conn, current(conn), state, code)
                     # Connected all the same if this fails; the next refresh retries.
                     with contextlib.suppress(Exception):
-                        studio.sync_all(conn, settings, force=True)
+                        studio.sync_all(conn, current(conn), force=True)
                 except studio.StudioError as exc:
                     outcome = exc.code
         finally:
             conn.close()
         return RedirectResponse(f"/#/settings?google={outcome}", status_code=303)
+
+    # --- Settings > Connections ----------------------------------------------------------
+
+    def _connections(conn: sqlite3.Connection) -> dict:
+        return connections.status(conn, settings)
+
+    def _not_from_env(source: str | None) -> None:
+        if source == "env":
+            raise _bad_request(None, "This is set in the .env file: change it there.", status=409)
+
+    def local_changes_only(request: Request) -> None:
+        """Secrets are only entered on this computer: ViewFlare has no login to protect them."""
+        same_site_only(request)
+        if not settings.is_local_only:
+            raise _bad_request(
+                None, "Set this up on the computer running ViewFlare, or in .env.", status=403
+            )
+
+    @api.get("/connections", dependencies=[Depends(same_site_only)])
+    def get_connections() -> dict:
+        """State and non-secret fields of Google and the mailbox. Never a secret."""
+        conn = connect(settings.db_path)
+        try:
+            return _connections(conn)
+        finally:
+            conn.close()
+
+    def _save_google(client_id: str, client_secret: str) -> dict:
+        _not_from_env(connections.google_source(settings))
+        conn = connect(settings.db_path)
+        try:
+            values = {"google_client_id": client_id, "google_client_secret": client_secret}
+            connections.save(conn, settings, values)
+            return _connections(conn)
+        finally:
+            conn.close()
+
+    @api.put("/connections/google", dependencies=[Depends(local_changes_only)])
+    def put_google(client: GoogleClient) -> dict:
+        """Save the Google OAuth client pasted in the form."""
+        try:
+            client_id, client_secret = connections.clean_google(
+                client.client_id, client.client_secret
+            )
+        except connections.SetupError as exc:
+            raise _bad_request("client_id", str(exc)) from exc
+        return _save_google(client_id, client_secret)
+
+    @api.post("/connections/google/file", dependencies=[Depends(local_changes_only)])
+    async def post_google_file(request: Request) -> dict:
+        """Save the client file downloaded from Google (the raw JSON is the request body)."""
+        limit = connections.MAX_CLIENT_FILE_BYTES
+        too_big = "This file is too big to be the one Google gave you."
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > limit:
+            raise _bad_request(None, too_big, 413)
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > limit:
+                raise _bad_request(None, too_big, 413)
+        try:
+            client_id, client_secret = connections.parse_client_file(bytes(body))
+        except connections.SetupError as exc:
+            raise _bad_request(None, str(exc)) from exc
+        return _save_google(client_id, client_secret)
+
+    @api.delete("/connections/google", dependencies=[Depends(local_changes_only)])
+    def delete_google() -> dict:
+        """Forget the Google client saved in the app. Channels must be connected again."""
+        _not_from_env(connections.google_source(settings))
+        conn = connect(settings.db_path)
+        try:
+            connections.forget(conn, connections.GOOGLE_KEYS)
+            return _connections(conn)
+        finally:
+            conn.close()
+
+    # When a key was last tested: one test every few seconds at most.
+    last_key_test = [float("-inf")]
+
+    @api.put("/connections/youtube", dependencies=[Depends(local_changes_only)])
+    def put_youtube(key: YouTubeKey) -> dict:
+        """Test a YouTube Data API key with one cheap call (one quota unit), save it if it works."""
+        _not_from_env("env" if settings.youtube_api_key else None)
+        try:
+            api_key = connections.clean_api_key(key.api_key)
+        except connections.SetupError as exc:
+            raise _bad_request("api_key", str(exc)) from exc
+        now = time.monotonic()
+        if now - last_key_test[0] < KEY_TEST_COOLDOWN_SECONDS:
+            raise _bad_request("api_key", "Wait a few seconds, then try again.", status=429)
+        last_key_test[0] = now
+        conn = connect(settings.db_path)
+        try:
+            if videos.quota_used(conn) >= videos.DAILY_QUOTA:
+                raise _bad_request(
+                    "api_key", "The YouTube quota of today is used up. Try again tomorrow.", 429
+                )
+            videos.record_usage(conn, 1)  # a failed call costs quota too
+            try:
+                youtube.check_key(api_key)
+            except youtube.YouTubeError as exc:
+                raise _bad_request("api_key", str(exc), status=400) from exc
+            try:
+                connections.save(conn, settings, {"youtube_api_key": api_key})
+            except connections.SetupError as exc:
+                raise _bad_request("api_key", str(exc), status=400) from exc
+            return _connections(conn)
+        finally:
+            conn.close()
+
+    @api.delete("/connections/youtube", dependencies=[Depends(local_changes_only)])
+    def delete_youtube() -> dict:
+        """Forget the YouTube key saved in the app."""
+        _not_from_env("env" if settings.youtube_api_key else None)
+        conn = connect(settings.db_path)
+        try:
+            connections.forget(conn, connections.YOUTUBE_KEYS)
+            return _connections(conn)
+        finally:
+            conn.close()
+
+    @api.post("/connections/setup/apis", dependencies=[Depends(local_changes_only)])
+    def post_apis_enabled() -> dict:
+        """The user says the three Google APIs are turned on (step 1 of the assistant)."""
+        conn = connect(settings.db_path)
+        try:
+            connections.save(conn, settings, {connections.APIS_FLAG: "1"})
+            return _connections(conn)
+        finally:
+            conn.close()
+
+    @api.post("/connections/mailbox", dependencies=[Depends(local_changes_only)])
+    def post_mailbox(login: MailboxLogin) -> dict:
+        """Test the mailbox (sign in, open INBOX read-only) and save it when that works."""
+        _not_from_env(connections.imap_source(settings))
+        conn = connect(settings.db_path)
+        try:
+            try:
+                user, host, port = connections.clean_mailbox(login.user, login.host, login.port)
+            except connections.SetupError as exc:
+                raise _bad_request("user", str(exc)) from exc
+            stored = connections.read_stored(conn, settings)
+            # A saved password is only reused for the server and account it was saved for.
+            same_target = (
+                stored.get("imap_host"),
+                stored.get("imap_port"),
+                stored.get("imap_user"),
+            ) == (
+                host,
+                str(port),
+                user,
+            )
+            password = login.password or (stored.get("imap_password", "") if same_target else "")
+            if not password:
+                raise _bad_request("password", "Enter the password of the mailbox.")
+            try:
+                emails.check_mailbox(host, port, user, password)
+            except emails.EmailError as exc:
+                raise _bad_request(None, str(exc), status=400) from exc
+            connections.save(
+                conn,
+                settings,
+                {
+                    "imap_host": host,
+                    "imap_port": str(port),
+                    "imap_user": user,
+                    "imap_password": password,
+                },
+            )
+            with conn:  # read the mailbox again soon, and drop an old error
+                conn.execute("DELETE FROM job_runs WHERE job = ?", (emails.JOB,))
+            return _connections(conn)
+        finally:
+            conn.close()
+
+    @api.delete("/connections/mailbox", dependencies=[Depends(local_changes_only)])
+    def delete_mailbox() -> dict:
+        """Forget the mailbox saved in the app."""
+        _not_from_env(connections.imap_source(settings))
+        conn = connect(settings.db_path)
+        try:
+            connections.forget(conn, connections.IMAP_KEYS)
+            with conn:
+                conn.execute("DELETE FROM job_runs WHERE job = ?", (emails.JOB,))
+            return _connections(conn)
+        finally:
+            conn.close()
 
     @api.post("/channels", status_code=201)
     def create_channel(new: NewChannel) -> dict:
@@ -575,20 +832,20 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
         yt = None
         if yt_ref:
-            if not settings.youtube_api_key:
-                raise _bad_request(
-                    "youtube_url",
-                    "Add a YouTube Data API key as YOUTUBE_API_KEY in the .env file, "
-                    "then restart ViewFlare.",
-                    status=400,
-                )
             conn = connect(settings.db_path)
             try:
+                api_key = current(conn).youtube_api_key
+                if not api_key:
+                    raise _bad_request(
+                        "youtube_url",
+                        "Add your YouTube key in Settings, under Connections.",
+                        status=400,
+                    )
                 videos.record_usage(conn, 1)
             finally:
                 conn.close()
             try:
-                yt = youtube.fetch_channel(yt_ref, settings.youtube_api_key)
+                yt = youtube.fetch_channel(yt_ref, api_key)
             except youtube.YouTubeError as exc:
                 raise _bad_request("youtube_url", str(exc), status=502) from exc
             if yt is None:
@@ -710,21 +967,19 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     @api.post("/videos/refresh")
     def refresh_videos() -> dict:
         """Fetch every video's public stats from YouTube now, then list the newest."""
-        if not settings.youtube_api_key:
-            raise _bad_request(
-                None,
-                "Add a YouTube Data API key as YOUTUBE_API_KEY in the .env file, "
-                "then restart ViewFlare.",
-                status=400,
-            )
         conn = connect(settings.db_path)
         try:
+            api_key = current(conn).youtube_api_key
+            if not api_key:
+                raise _bad_request(
+                    None, "Add your YouTube key in Settings, under Connections.", status=400
+                )
             try:
-                videos.refresh_youtube_videos(conn, settings.youtube_api_key)
+                videos.refresh_youtube_videos(conn, api_key)
             except videos.RefreshRunning as exc:
                 raise _bad_request(None, str(exc), status=409) from exc
-            studio.sync_all(conn, settings, force=True)  # errors are kept on the connection
-            comments.sync_all(conn, settings.youtube_api_key)  # errors are kept on the account
+            studio.sync_all(conn, current(conn), force=True)  # errors are kept on the connection
+            comments.sync_all(conn, api_key)  # errors are kept on the account
             return _list_videos(conn, VideoQuery(), settings)
         finally:
             conn.close()

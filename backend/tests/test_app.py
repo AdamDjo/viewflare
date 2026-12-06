@@ -199,7 +199,7 @@ def test_youtube_link_needs_api_key(tmp_path, youtube_calls):
     with make_client(tmp_path) as client:
         response = client.post("/api/channels", json={"youtube_url": "@lorehunter"})
     assert response.status_code == 400
-    assert "YOUTUBE_API_KEY" in response.json()["detail"]["message"]
+    assert "Settings" in response.json()["detail"]["message"]
     assert youtube_calls == []
 
 

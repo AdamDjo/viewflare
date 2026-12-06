@@ -51,34 +51,23 @@ def recipients(raw_headers: bytes) -> set[str]:
     return {address.lower() for _, address in getaddresses(values) if address}
 
 
-def count_unread(settings: Settings, aliases: set[str], client_class=None) -> Counter:
-    """Unread emails per alias (lowercase). Raises EmailError, never with a secret in it."""
-    counts: Counter = Counter()
+@contextlib.contextmanager
+def _mailbox(host: str, port: int, user: str, password: str, client_class=None):
+    """A signed-in connection with INBOX opened read-only (EXAMINE: flags cannot change).
+
+    Raises EmailError, never with a secret in it. Always signs out.
+    """
     client = None
     client_class = client_class or imaplib.IMAP4_SSL
     try:
         client = client_class(
-            settings.imap_host,
-            settings.imap_port,
-            ssl_context=ssl.create_default_context(),
-            timeout=TIMEOUT_SECONDS,
+            host, port, ssl_context=ssl.create_default_context(), timeout=TIMEOUT_SECONDS
         )
-        client.login(settings.imap_user, settings.imap_password)
-        status, _ = client.select(MAILBOX, readonly=True)  # EXAMINE: flags cannot change
+        client.login(user, password)
+        status, _ = client.select(MAILBOX, readonly=True)
         if status != "OK":
             raise EmailError("The mailbox could not be opened.")
-        status, found = client.uid("SEARCH", None, "UNSEEN", "UNDELETED")
-        if status != "OK":
-            raise EmailError("The mailbox could not be searched.")
-        uids = (found[0] or b"").split()
-        for start in range(0, len(uids), BATCH):
-            batch = b",".join(uids[start : start + BATCH])
-            status, parts = client.uid("FETCH", batch, HEADERS)
-            if status != "OK":
-                raise EmailError("The emails could not be read.")
-            for part in parts:
-                if isinstance(part, tuple):
-                    counts.update(recipients(part[1]) & aliases)
+        yield client
     except EmailError:
         raise
     except imaplib.IMAP4.error as exc:
@@ -95,6 +84,36 @@ def count_unread(settings: Settings, aliases: set[str], client_class=None) -> Co
         if client is not None:
             with contextlib.suppress(imaplib.IMAP4.error, OSError):
                 client.logout()
+
+
+def check_mailbox(host: str, port: int, user: str, password: str, client_class=None) -> None:
+    """Sign in and open INBOX read-only, nothing more. Raises EmailError when it fails."""
+    with _mailbox(host, port, user, password, client_class):
+        pass
+
+
+def count_unread(settings: Settings, aliases: set[str], client_class=None) -> Counter:
+    """Unread emails per alias (lowercase). Raises EmailError, never with a secret in it."""
+    counts: Counter = Counter()
+    with _mailbox(
+        settings.imap_host,
+        settings.imap_port,
+        settings.imap_user,
+        settings.imap_password,
+        client_class,
+    ) as client:
+        status, found = client.uid("SEARCH", None, "UNSEEN", "UNDELETED")
+        if status != "OK":
+            raise EmailError("The mailbox could not be searched.")
+        uids = (found[0] or b"").split()
+        for start in range(0, len(uids), BATCH):
+            batch = b",".join(uids[start : start + BATCH])
+            status, parts = client.uid("FETCH", batch, HEADERS)
+            if status != "OK":
+                raise EmailError("The emails could not be read.")
+            for part in parts:
+                if isinstance(part, tuple):
+                    counts.update(recipients(part[1]) & aliases)
     return counts
 
 

@@ -450,7 +450,7 @@ def test_the_app_refreshes_on_its_own_when_enabled(tmp_path, fake_youtube, monke
 
 @pytest.mark.parametrize(
     ("api_key", "auto", "reason"),
-    [("test-key", False, "VIEWFLARE_AUTO_REFRESH"), ("", True, "YOUTUBE_API_KEY")],
+    [("test-key", False, "VIEWFLARE_AUTO_REFRESH"), ("", True, "Settings")],
 )
 def test_the_page_says_why_automatic_refresh_is_off(tmp_path, fake_youtube, api_key, auto, reason):
     settings = Settings(
