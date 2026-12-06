@@ -1,0 +1,86 @@
+"""Optional features that can be turned on or off for each channel.
+
+REGISTRY is the single list of feature keys. A feature added later (launch alert, Discord
+summary, insights...) adds one entry here, and every job that runs it asks `is_enabled`
+before doing any work or calling any API for a channel.
+
+Only choices are stored, in `channel_features`; a feature nobody switched is on, so
+existing channels behave as before.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Feature:
+    key: str
+    label: str
+    description: str
+
+
+REGISTRY: dict[str, Feature] = {
+    feature.key: feature
+    for feature in (
+        Feature(
+            "video_stats",
+            "Update video numbers",
+            "Get views, likes and comments from YouTube every hour.",
+        ),
+        Feature(
+            "stats_history",
+            "Keep the history",
+            "Save the numbers at each update to show gains and trends.",
+        ),
+    )
+}
+
+
+def enabled_for(conn: sqlite3.Connection, channel_id: int) -> dict[str, bool]:
+    """Every feature of the registry with its state for one channel."""
+    return enabled_for_many(conn, [channel_id])[channel_id]
+
+
+def enabled_for_many(
+    conn: sqlite3.Connection, channel_ids: list[int]
+) -> dict[int, dict[str, bool]]:
+    """Feature states of several channels in one query."""
+    states = {channel_id: dict.fromkeys(REGISTRY, True) for channel_id in channel_ids}
+    marks = ",".join("?" * len(channel_ids)) or "NULL"
+    for row in conn.execute(
+        f"SELECT channel_id, feature, enabled FROM channel_features WHERE channel_id IN ({marks})",
+        channel_ids,
+    ):
+        if row["feature"] in REGISTRY:  # a key dropped from the registry is ignored
+            states[row["channel_id"]][row["feature"]] = bool(row["enabled"])
+    return states
+
+
+def is_enabled(conn: sqlite3.Connection, channel_id: int, key: str) -> bool:
+    return enabled_for(conn, channel_id)[REGISTRY[key].key]
+
+
+def disabled_channels(conn: sqlite3.Connection, key: str) -> set[int]:
+    """IDs of the channels where a feature is switched off."""
+    if key not in REGISTRY:  # an unknown key is a bug: fail loudly
+        raise KeyError(key)
+    return {
+        row["channel_id"]
+        for row in conn.execute(
+            "SELECT channel_id FROM channel_features WHERE feature = ? AND enabled = 0", (key,)
+        )
+    }
+
+
+def set_enabled(conn: sqlite3.Connection, channel_id: int, changes: dict[str, bool]) -> None:
+    """Switch features on or off for a channel. Runs in the caller's transaction."""
+    unknown = sorted(set(changes) - set(REGISTRY))
+    if unknown:
+        raise KeyError(unknown[0])
+    conn.executemany(
+        "INSERT INTO channel_features (channel_id, feature, enabled) VALUES (?, ?, ?) "
+        "ON CONFLICT (channel_id, feature) DO UPDATE SET enabled = excluded.enabled",
+        [(channel_id, key, int(value)) for key, value in changes.items()],
+    )

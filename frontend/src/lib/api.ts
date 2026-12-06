@@ -25,7 +25,12 @@ export type Channel = {
   /** When the channel was archived; null while it is active. */
   archived_at: string | null
   accounts: Account[]
+  /** Optional features of the channel, by key; a feature nobody switched is on. */
+  features: Record<string, boolean>
 }
+
+/** An optional feature a channel can switch on or off. */
+export type Feature = { key: string; label: string; description: string }
 
 /** Fields of a channel that Settings can change. Omitted fields stay as they are. */
 export type ChannelUpdate = { name?: string; archived?: boolean }
@@ -238,6 +243,11 @@ export const api = {
   overview: (signal?: AbortSignal) => getJson<Overview>('/overview', signal),
   createChannel: (channel: NewChannel) => sendJson<Channel>('POST', '/channels', channel),
   updateChannel: (id: number, update: ChannelUpdate) => sendJson<Channel>('PATCH', `/channels/${id}`, update),
+  /** Every optional feature, as the API knows them. */
+  features: (signal?: AbortSignal) => getJson<Feature[]>('/features', signal),
+  /** Switch features on or off for a channel; returns the state of all of them. */
+  updateFeatures: (id: number, features: Record<string, boolean>) =>
+    sendJson<Record<string, boolean>>('PATCH', `/channels/${id}/features`, { features }),
   updateAccount: (id: number, update: AccountUpdate) => sendJson<Account>('PATCH', `/accounts/${id}`, update),
   /** Stored videos; reading them spends no API quota. */
   videos: (query: VideoQuery, signal?: AbortSignal) => getJson<VideoList>(`/videos${videoParams(query)}`, signal),

@@ -13,7 +13,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from viewflare import __version__, history, overview, scheduler, videos, youtube
+from viewflare import __version__, features, history, overview, scheduler, videos, youtube
 from viewflare.config import Settings, load_settings
 from viewflare.db import connect, init_db
 from viewflare.links import LinkError, parse_instagram, parse_tiktok, parse_youtube
@@ -52,6 +52,12 @@ class ChannelUpdate(BaseModel):
 
     name: str | None = None
     archived: bool | None = None
+
+
+class FeatureUpdate(BaseModel):
+    """Switch features on (True) or off (False) for a channel. Omitted features stay."""
+
+    features: dict[str, bool]
 
 
 class AccountUpdate(BaseModel):
@@ -96,6 +102,8 @@ def _list_channels(
         ):
             account = dict(row)
             by_id[account.pop("channel_id")]["accounts"].append(account)
+        for channel_id, states in features.enabled_for_many(conn, list(by_id)).items():
+            by_id[channel_id]["features"] = states
     return channels
 
 
@@ -355,6 +363,47 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                         (update.archived, channel_id),
                     )
             return _list_channels(conn, channel_id, include_archived=True)[0]
+        finally:
+            conn.close()
+
+    @api.get("/features")
+    def list_features() -> list[dict]:
+        """Every optional feature a channel can switch on or off."""
+        return [
+            {"key": f.key, "label": f.label, "description": f.description}
+            for f in features.REGISTRY.values()
+        ]
+
+    @api.get("/channels/{channel_id}/features")
+    def get_channel_features(channel_id: int) -> dict[str, bool]:
+        """Which features are on for a channel. A feature nobody switched is on."""
+        conn = connect(settings.db_path)
+        try:
+            if (
+                conn.execute("SELECT 1 FROM channels WHERE id = ?", (channel_id,)).fetchone()
+                is None
+            ):
+                raise _bad_request(None, "This channel no longer exists.", status=404)
+            return features.enabled_for(conn, channel_id)
+        finally:
+            conn.close()
+
+    @api.patch("/channels/{channel_id}/features")
+    def update_channel_features(channel_id: int, update: FeatureUpdate) -> dict[str, bool]:
+        """Switch features on or off for a channel; returns the state of all of them."""
+        unknown = sorted(set(update.features) - set(features.REGISTRY))
+        if unknown:
+            raise _bad_request("features", f"Unknown feature: {unknown[0]}.")
+        conn = connect(settings.db_path)
+        try:
+            with conn:
+                if (
+                    conn.execute("SELECT 1 FROM channels WHERE id = ?", (channel_id,)).fetchone()
+                    is None
+                ):
+                    raise _bad_request(None, "This channel no longer exists.", status=404)
+                features.set_enabled(conn, channel_id, update.features)
+            return features.enabled_for(conn, channel_id)
         finally:
             conn.close()
 
