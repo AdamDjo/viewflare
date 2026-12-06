@@ -91,6 +91,7 @@ def test_channels_lists_active_channels_only(tmp_path):
                 "studio_metrics": True,
                 "comments_to_answer": True,
                 "unread_emails": True,
+                "discord_summary": True,
                 "change_log": True,
             },
         }

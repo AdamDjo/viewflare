@@ -38,6 +38,9 @@ class Settings:
     imap_user: str = ""
     imap_password: str = field(default="", repr=False)
 
+    # The user's own Discord webhook for the daily summary. Secret: the URL holds a token.
+    discord_webhook_url: str = field(default="", repr=False)
+
     @property
     def imap_configured(self) -> bool:
         return bool(self.imap_host and self.imap_user and self.imap_password)
@@ -114,4 +117,5 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
         imap_port=imap_port,
         imap_user=_get(env, "IMAP_USER", ""),
         imap_password=_get(env, "IMAP_PASSWORD", ""),
+        discord_webhook_url=_get(env, "DISCORD_WEBHOOK_URL", ""),
     )
