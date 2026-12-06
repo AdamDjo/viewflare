@@ -180,12 +180,12 @@ def test_connect_asks_for_the_two_read_only_scopes_with_state_and_pkce(client, t
 
 
 def test_connect_without_setup_says_what_to_add(tmp_path):
-    app = create_app(settings_for(tmp_path, secret_key=""))
+    app = create_app(settings_for(tmp_path, google_client_id="", google_client_secret=""))
     with TestClient(app, base_url="http://localhost") as client:
         seed(tmp_path)
         response = client.post("/api/channels/1/google/connect")
     assert response.status_code == 400
-    assert "VIEWFLARE_SECRET_KEY" in response.json()["detail"]["message"]
+    assert "Settings" in response.json()["detail"]["message"]
 
 
 def test_connect_needs_a_youtube_account(client, tmp_path):

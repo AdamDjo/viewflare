@@ -15,6 +15,7 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 
+import { ConnectionsSection } from '@/components/connections'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import {
@@ -65,6 +66,13 @@ export function SettingsPage() {
     } else {
       setFailure(GOOGLE_OUTCOMES[outcome] ?? GOOGLE_OUTCOMES.failed)
     }
+  }, [])
+
+  /** Show a small confirmation that fades after a few seconds. */
+  const say = useCallback((text: string) => {
+    setNotice(text)
+    clearTimeout(noticeTimer.current)
+    noticeTimer.current = setTimeout(() => setNotice(''), 5000)
   }, [])
 
   /** Run one change, then reload the list quietly and say what happened. */
@@ -170,6 +178,7 @@ export function SettingsPage() {
           </ul>
         </section>
       )}
+      <ConnectionsSection notify={say} />
     </div>
   )
 }
