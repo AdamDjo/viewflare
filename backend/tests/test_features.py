@@ -34,6 +34,7 @@ def test_migration_adds_the_table_and_keeps_existing_channels_on(tmp_path):
         "video_stats": True,
         "stats_history": True,
         "studio_metrics": True,
+        "comments_to_answer": True,
     }
     conn.close()
 
@@ -61,7 +62,12 @@ def test_everything_is_on_by_default(tmp_path):
         channel_id = add_channel(tmp_path, "Lore", LORE)
         state = client.get(f"/api/channels/{channel_id}/features").json()
         listed = client.get("/api/channels").json()
-    assert state == {"video_stats": True, "stats_history": True, "studio_metrics": True}
+    assert state == {
+        "video_stats": True,
+        "stats_history": True,
+        "studio_metrics": True,
+        "comments_to_answer": True,
+    }
     assert listed[0]["features"] == state
 
 
@@ -72,13 +78,23 @@ def test_switch_a_feature_off_and_on(tmp_path):
         off = client.patch(
             f"/api/channels/{lore}/features", json={"features": {"video_stats": False}}
         )
-        assert off.json() == {"video_stats": False, "stats_history": True, "studio_metrics": True}
+        assert off.json() == {
+            "video_stats": False,
+            "stats_history": True,
+            "studio_metrics": True,
+            "comments_to_answer": True,
+        }
         assert client.get(f"/api/channels/{raid}/features").json()["video_stats"] is True
         assert client.get("/api/channels").json()[0]["features"]["video_stats"] is False
         on = client.patch(
             f"/api/channels/{lore}/features", json={"features": {"video_stats": True}}
         )
-        assert on.json() == {"video_stats": True, "stats_history": True, "studio_metrics": True}
+        assert on.json() == {
+            "video_stats": True,
+            "stats_history": True,
+            "studio_metrics": True,
+            "comments_to_answer": True,
+        }
 
 
 def test_switches_survive_a_rename(tmp_path):

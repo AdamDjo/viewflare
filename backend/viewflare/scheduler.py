@@ -13,7 +13,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from viewflare import studio, videos
+from viewflare import comments, studio, videos
 from viewflare.config import Settings
 from viewflare.db import connect
 
@@ -93,6 +93,10 @@ def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None =
             if studio_errors:
                 ok = False
                 message += f" Studio metrics failed: {studio_errors[0]}"
+        comment_errors = comments.sync_all(conn, api_key)
+        if comment_errors:
+            ok = False
+            message += f" Comments failed: {comment_errors[0]}"
     except videos.RefreshRunning:
         # Someone clicked "Refresh videos": put the record back and try again at the next tick.
         with conn:

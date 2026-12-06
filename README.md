@@ -8,6 +8,7 @@
 
 - **Group by channel**: each channel is a group with its YouTube, TikTok, Instagram accounts and a contact email. Paste a link and ViewFlare fetches the name, avatar, banner and videos. Rename, move or archive anytime without losing history.
 - **Every video, every number**: release date, views, likes, comments, plus YouTube Studio metrics (click-through rate, watch time, subscribers gained).
+- **Comments to answer**: the comments of your recent videos that you have not replied to, questions first, each with a link to reply on YouTube. ViewFlare never replies itself.
 - **History**: hourly snapshots, so you can see what is growing and compare video launches.
 - **Inbox count**: unread emails per channel alias (IMAP).
 - **Grow**: launch alerts, a daily summary on Discord, traffic sources, retention, best time to post, fans and collabs.

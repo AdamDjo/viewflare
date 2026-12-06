@@ -210,3 +210,72 @@ def fetch_videos(
             break
     videos.sort(key=lambda video: video.published_at, reverse=True)
     return videos
+
+
+# Comments: one quota unit per call. A video costs one call (its newest threads, one page).
+COMMENT_THREADS_URL = "https://www.googleapis.com/youtube/v3/commentThreads"
+COMMENT_PAGE_SIZE = 100
+MAX_COMMENT_CHARS = 500
+
+
+@dataclass(frozen=True)
+class CommentThread:
+    """A top-level comment and what the API tells about the replies under it."""
+
+    comment_id: str
+    author: str
+    author_channel_id: str | None
+    text: str
+    published_at: str
+    likes: int
+    reply_total: int
+    # Channel IDs of the replies the API sent along; it may send only some of them.
+    reply_authors: tuple[str | None, ...]
+
+
+def fetch_comment_threads(
+    video_id: str,
+    api_key: str,
+    spend: Callable[[int], None] = lambda units: None,
+) -> list[CommentThread]:
+    """The newest comment threads of a video: one page, one quota unit. Read-only.
+
+    Comments turned off, or a video that is gone, give an empty list.
+    """
+    params = {
+        "part": "snippet,replies",
+        "videoId": video_id,
+        "order": "time",
+        "textFormat": "plainText",
+        "maxResults": COMMENT_PAGE_SIZE,
+    }
+    spend(1)
+    try:
+        data = get_json(f"{COMMENT_THREADS_URL}?{urlencode(params)}", api_key)
+    except YouTubeError as exc:
+        if exc.status == 404 or (exc.status == 403 and "disabled comments" in str(exc).lower()):
+            return []
+        raise
+    threads = []
+    for item in data.get("items") or []:
+        top = item.get("snippet", {}).get("topLevelComment", {})
+        snippet = top.get("snippet", {})
+        if not top.get("id") or not snippet.get("publishedAt"):
+            continue
+        replies = item.get("replies", {}).get("comments") or []
+        threads.append(
+            CommentThread(
+                comment_id=top["id"],
+                author=snippet.get("authorDisplayName", ""),
+                author_channel_id=(snippet.get("authorChannelId") or {}).get("value"),
+                text=(snippet.get("textDisplay") or "")[:MAX_COMMENT_CHARS],
+                published_at=snippet["publishedAt"],
+                likes=int(snippet.get("likeCount") or 0),
+                reply_total=int(item.get("snippet", {}).get("totalReplyCount") or 0),
+                reply_authors=tuple(
+                    ((reply.get("snippet", {}).get("authorChannelId")) or {}).get("value")
+                    for reply in replies
+                ),
+            )
+        )
+    return threads
