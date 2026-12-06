@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -79,7 +80,6 @@ export function SettingsPage() {
 
   const tabs: { id: Tab; label: string }[] = [
     { id: 'channels', label: 'Channels' },
-    { id: 'add', label: 'Add a channel' },
     ...(archived.length > 0 ? [{ id: 'archived' as Tab, label: `Archived (${archived.length})` }] : []),
   ]
   // The archived tab disappears once its last channel is restored.
@@ -87,7 +87,21 @@ export function SettingsPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <TabBar tabs={tabs} current={current} onChange={setTab} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {tabs.length > 1 ? (
+          <TabBar tabs={tabs} current={current} onChange={setTab} />
+        ) : (
+          <h2 className="text-lg font-semibold">Channels</h2>
+        )}
+        <AddChannelDialog
+          onAdded={(name) => {
+            reload()
+            setNotice(`${name} added.`)
+            clearTimeout(noticeTimer.current)
+            noticeTimer.current = setTimeout(() => setNotice(''), 4000)
+          }}
+        />
+      </div>
       <p
         role="status"
         className={cn(
@@ -104,11 +118,6 @@ export function SettingsPage() {
           {failure}
         </p>
       )}
-      {current === 'add' && (
-        <div role="tabpanel" id="panel-add" aria-labelledby="tab-add">
-          <AddChannelForm onAdded={reload} />
-        </div>
-      )}
       {current === 'channels' && (
         <section role="tabpanel" id="panel-channels" aria-labelledby="tab-channels" className="flex flex-col gap-4">
           <h2 ref={headingRef} tabIndex={-1} className="sr-only outline-none">
@@ -117,7 +126,7 @@ export function SettingsPage() {
           {state.status === 'loading' && <ChannelsSkeleton />}
           {state.status === 'error' && <LoadError onRetry={reload} />}
           {state.status === 'success' && active.length === 0 && (
-            <p className="text-muted-foreground">No channel yet. Use the "Add a channel" tab to add the first one.</p>
+            <p className="text-muted-foreground">No channel yet. Use "Add a channel" to add the first one.</p>
           )}
           {active.length > 0 && (
             <ul className="flex flex-col">
@@ -150,7 +159,7 @@ export function SettingsPage() {
   )
 }
 
-type Tab = 'channels' | 'add' | 'archived'
+type Tab = 'channels' | 'archived'
 
 function TabBar({
   tabs,
@@ -171,7 +180,7 @@ function TabBar({
   }
 
   return (
-    <div role="tablist" aria-label="Settings sections" className="-mb-2 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border">
+    <div role="tablist" aria-label="Settings sections" className="flex gap-1 overflow-x-auto overflow-y-hidden">
       {tabs.map((item, index) => {
         const selected = item.id === current
         return (
@@ -202,11 +211,32 @@ function TabBar({
 
 type Act = (change: () => Promise<unknown>, done: string) => Promise<boolean>
 
-function AddChannelForm({ onAdded }: { onAdded: () => void }) {
+function AddChannelDialog({ onAdded }: { onAdded: (name: string) => void }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button>
+          <Plus aria-hidden="true" />
+          Add a channel
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <AddChannelForm
+          onAdded={(name) => {
+            setOpen(false)
+            onAdded(name)
+          }}
+        />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function AddChannelForm({ onAdded }: { onAdded: (name: string) => void }) {
   const [form, setForm] = useState<NewChannel>(EMPTY_FORM)
   const [error, setError] = useState<ApiError | null>(null)
   const [saving, setSaving] = useState(false)
-  const [added, setAdded] = useState<string | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
 
   const update = (field: keyof NewChannel) => (value: string) => setForm((current) => ({ ...current, [field]: value }))
@@ -216,12 +246,10 @@ function AddChannelForm({ onAdded }: { onAdded: () => void }) {
     event.preventDefault()
     setSaving(true)
     setError(null)
-    setAdded(null)
     try {
       const channel = await api.createChannel(form)
       setForm(EMPTY_FORM)
-      setAdded(channel.name)
-      onAdded()
+      onAdded(channel.name)
     } catch (caught) {
       const failure = caught instanceof ApiError ? caught : new ApiError(String(caught))
       setError(failure)
@@ -233,16 +261,14 @@ function AddChannelForm({ onAdded }: { onAdded: () => void }) {
   }
 
   return (
-    <section aria-labelledby="add-channel-title" className="rounded-lg border border-border bg-card">
-      <div className="flex flex-col gap-2 p-6 pb-0 sm:p-8 sm:pb-0">
-        <h2 id="add-channel-title" className="text-lg font-semibold">
-          Add a channel
-        </h2>
-        <p className="max-w-[60ch] text-pretty text-muted-foreground">
+    <div>
+      <div className="flex flex-col gap-2 p-6 pb-0 pr-12 sm:p-8 sm:pb-0 sm:pr-14">
+        <DialogTitle className="text-lg font-semibold">Add a channel</DialogTitle>
+        <DialogDescription className="max-w-[60ch] text-pretty text-muted-foreground">
           Paste the links of the accounts you publish under. ViewFlare reads the name, avatar, banner
           and description from YouTube. TikTok and Instagram links are kept and shown until those
           platforms are connected.
-        </p>
+        </DialogDescription>
       </div>
 
       <form ref={formRef} onSubmit={submit} noValidate className="flex flex-col gap-5 p-6 sm:p-8">
@@ -306,12 +332,9 @@ function AddChannelForm({ onAdded }: { onAdded: () => void }) {
             {saving ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Plus aria-hidden="true" />}
             {saving ? 'Adding…' : 'Add channel'}
           </Button>
-          <p role="status" className="text-sm text-muted-foreground">
-            {added ? `${added} added.` : ''}
-          </p>
         </div>
       </form>
-    </section>
+    </div>
   )
 }
 
