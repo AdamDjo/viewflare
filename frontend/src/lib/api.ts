@@ -218,6 +218,32 @@ export type CommentChannel = {
 
 export type CommentList = { channels: CommentChannel[] }
 
+/** Click-through rate before and after a change, over the same number of days on each side. */
+export type ChangeCtr = {
+  /** `no_studio`: the channel has no Studio metrics; `not_enough_data`: a side has no days yet. */
+  status: 'ok' | 'not_enough_data' | 'no_studio'
+  before: number | null
+  after: number | null
+  days: number
+}
+
+/** A title or thumbnail change seen by the hourly update. For a thumbnail, the values are image addresses. */
+export type VideoChange = {
+  id: number
+  field: 'title' | 'thumbnail'
+  old_value: string
+  new_value: string
+  detected_at: string
+  video_title: string
+  video_url: string
+  ctr: ChangeCtr
+}
+
+/** A channel with its latest changes; channels without any are left out. */
+export type ChangeChannel = { id: number; name: string; changes: VideoChange[] }
+
+export type ChangeList = { channels: ChangeChannel[] }
+
 export type VideoSort = 'published' | 'views' | 'views_24h' | 'likes' | 'comments'
 
 /** Filters, sort and page of the Videos table. Omitted fields use the API's defaults. */
@@ -311,6 +337,8 @@ export const api = {
   updateAccount: (id: number, update: AccountUpdate) => sendJson<Account>('PATCH', `/accounts/${id}`, update),
   /** Comments to answer; reading them spends no API quota. */
   comments: (signal?: AbortSignal) => getJson<CommentList>('/comments', signal),
+  /** Latest title and thumbnail changes; reading them spends no API quota. */
+  changes: (signal?: AbortSignal) => getJson<ChangeList>('/changes', signal),
   /** Stored videos; reading them spends no API quota. */
   videos: (query: VideoQuery, signal?: AbortSignal) => getJson<VideoList>(`/videos${videoParams(query)}`, signal),
   /** Fetch every video's stats from YouTube now. */
