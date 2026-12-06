@@ -14,7 +14,7 @@ import json
 import sqlite3
 from datetime import UTC, datetime
 
-from viewflare import emails
+from viewflare import builtin_client, emails
 from viewflare.config import DEFAULT_IMAP_PORT, Settings
 from viewflare.vault import Vault, VaultError
 
@@ -132,6 +132,20 @@ def effective(conn: sqlite3.Connection, settings: Settings) -> Settings:
             changes["imap_port"] = int(stored.get("imap_port", DEFAULT_IMAP_PORT))
         except ValueError:
             changes["imap_port"] = DEFAULT_IMAP_PORT
+    if (
+        "google_client_id" not in changes
+        and google_source(settings) is None
+        and settings.is_local_only
+        and (builtin := builtin_client.credentials())
+    ):
+        # Nobody brought a client: use the one that ships with ViewFlare. Its loopback
+        # redirect only works when the app runs on this computer.
+        changes.update(
+            google_client_id=builtin[0],
+            google_client_secret=builtin[1],
+            google_redirect_uri=builtin_client.loopback_redirect(settings.host, settings.port),
+            google_builtin=True,
+        )
     return dataclasses.replace(settings, **changes) if changes else settings
 
 
@@ -173,7 +187,9 @@ def status(conn: sqlite3.Connection, base: Settings) -> dict:
     lost = _unreadable_secrets(conn, base)
     youtube_from = "env" if base.youtube_api_key else ("app" if now.youtube_api_key else None)
     youtube_lost = bool(lost and not youtube_from and "youtube_api_key" in lost)
-    google_from = google_source(base) or ("app" if now.google_configured else None)
+    google_from = google_source(base) or (
+        ("builtin" if now.google_builtin else "app") if now.google_configured else None
+    )
     google_error = _google_problem(conn) if google_from else None
     if lost and not google_from and "google_client_secret" in lost:
         google_error = LOST_MESSAGE
@@ -181,9 +197,13 @@ def status(conn: sqlite3.Connection, base: Settings) -> dict:
         "state": "error" if google_error else ("ready" if google_from else "not_set_up"),
         "source": google_from,
         "error": google_error,
-        "client_id": now.google_client_id,
-        "secret_set": bool(now.google_client_secret),
+        # The built-in client is not "yours": the form for your own client stays empty.
+        "client_id": "" if now.google_builtin else now.google_client_id,
+        "secret_set": bool(now.google_client_secret) and not now.google_builtin,
         "redirect_uri": base.google_redirect_uri,
+        # The built-in client is filled in and usable on this computer: the assistant then
+        # skips the Google Cloud steps and keeps "your own client" as an advanced option.
+        "builtin_available": bool(builtin_client.credentials() and base.is_local_only),
     }
 
     imap_from = imap_source(base) or ("app" if now.imap_configured else None)
@@ -248,22 +268,31 @@ def _setup(
 ) -> dict:
     """Progress of the setup assistant. Step 1 cannot be seen by the app, so the user says it
     is done; a working key or client proves it as well."""
-    steps = [
-        {"id": "apis", "done": bool(stored.get(APIS_FLAG) or youtube_from or google_from)},
-        {"id": "youtube", "done": bool(youtube_from)},
-        {"id": "google", "done": bool(google_from)},
-        # Every channel needs its own sign-in once the Google client is ready.
-        {
-            "id": "channels",
-            "done": bool(google_from and channels and all(c["connected"] for c in channels)),
-        },
-    ]
+    if google_from == "builtin":
+        # Nothing to create at Google: the user's own key, then one sign-in per channel.
+        steps = [
+            {"id": "youtube", "done": bool(youtube_from)},
+            {"id": "channels", "done": bool(channels and all(c["connected"] for c in channels))},
+        ]
+        minutes = 3
+    else:
+        steps = [
+            {"id": "apis", "done": bool(stored.get(APIS_FLAG) or youtube_from or google_from)},
+            {"id": "youtube", "done": bool(youtube_from)},
+            {"id": "google", "done": bool(google_from)},
+            # Every channel needs its own sign-in once the Google client is ready.
+            {
+                "id": "channels",
+                "done": bool(google_from and channels and all(c["connected"] for c in channels)),
+            },
+        ]
+        minutes = 8
     return {
         "steps": steps,
         "done": sum(step["done"] for step in steps),
         "total": len(steps),
         "nothing_set_up": not any(step["done"] for step in steps),
-        "minutes": 8,
+        "minutes": minutes,
     }
 
 

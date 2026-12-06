@@ -281,8 +281,8 @@ function videoParams(query: VideoQuery): string {
 
 export type ConnectionState = 'not_set_up' | 'ready' | 'error'
 
-/** `env`: set in the .env file, read-only here. `app`: saved from Settings. */
-export type ConnectionSource = 'env' | 'app' | null
+/** `env`: set in the .env file, read-only here. `app`: saved from Settings. `builtin`: the client that ships with ViewFlare. */
+export type ConnectionSource = 'env' | 'app' | 'builtin' | null
 
 /** State of Google and the mailbox. Secrets never come back: only whether one is set. */
 export type Connections = {
@@ -294,6 +294,8 @@ export type Connections = {
     secret_set: boolean
     /** The exact address to add as the OAuth client's authorized redirect URI. */
     redirect_uri: string
+    /** ViewFlare ships its own Google sign-in client: no Google Cloud setup needed. */
+    builtin_available: boolean
   }
   /** The YouTube Data API key; its value never comes back. */
   youtube: { state: ConnectionState; source: ConnectionSource; error: string | null; key_set: boolean }
@@ -301,6 +303,7 @@ export type Connections = {
   channels: { id: number; name: string; connected: boolean; needs_reconnect: boolean }[]
   /** Progress of the setup assistant. */
   setup: {
+    /** With the built-in client the steps are just `youtube` and `channels`. */
     steps: { id: 'apis' | 'youtube' | 'google' | 'channels'; done: boolean }[]
     done: number
     total: number

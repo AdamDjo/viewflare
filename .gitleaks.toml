@@ -1,0 +1,9 @@
+# Secret scanner settings. The only file allowed to hold a Google client ID and "secret" is
+# the built-in Desktop-app client: Google documents that an installed app's secret is not
+# confidential (see backend/viewflare/builtin_client.py). Everything else is scanned as usual.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public built-in Google Desktop-app client"
+paths = ['''backend/viewflare/builtin_client\.py''']

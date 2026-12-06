@@ -731,3 +731,109 @@ def test_last_step_is_not_done_before_google_is_set_up(client):
 def test_the_state_never_holds_a_token(client):
     add_channel(client.app.state.settings.db_path.parent.parent, "A", "UC1", connected=True)
     assert "refresh" not in client.get("/api/connections").text
+
+
+# --- The built-in Google client (Desktop app, loopback redirect) --------------------------
+
+BUILTIN_ID = "999-builtin.apps.googleusercontent.com"
+BUILTIN_SECRET = "b" * 24  # built at runtime: no literal secret in the repository
+
+
+def db_with_key(tmp_path):
+    path = tmp_path / "data" / "viewflare.db"
+    init_db(path)
+    return connect(path)
+
+
+@pytest.fixture
+def builtin(monkeypatch):
+    from viewflare import builtin_client
+
+    monkeypatch.setattr(builtin_client, "CLIENT_ID", BUILTIN_ID)
+    monkeypatch.setattr(builtin_client, "CLIENT_SECRET", BUILTIN_SECRET)
+
+
+def test_builtin_client_is_empty_in_the_repository():
+    from viewflare import builtin_client
+
+    # A real value must only appear in a release commit, never by accident.
+    assert builtin_client.credentials() is None or builtin_client.CLIENT_ID.endswith(
+        ".apps.googleusercontent.com"
+    )
+
+
+def test_without_a_builtin_client_the_app_falls_back(tmp_path):
+    conn = db_with_key(tmp_path)
+    status = connections.status(conn, Settings(secret_key=ENV_KEY))
+    assert status["google"]["state"] == "not_set_up"
+    assert status["google"]["builtin_available"] is False
+    assert [s["id"] for s in status["setup"]["steps"]] == ["apis", "youtube", "google", "channels"]
+
+
+def test_builtin_client_is_used_when_nobody_brought_one(tmp_path, builtin):
+    conn = db_with_key(tmp_path)
+    base = Settings(secret_key=ENV_KEY, port=8123)
+    now = connections.effective(conn, base)
+    assert (now.google_client_id, now.google_client_secret) == (BUILTIN_ID, BUILTIN_SECRET)
+    assert now.google_builtin and now.google_configured
+    assert now.google_redirect_uri == "http://127.0.0.1:8123/api/google/callback"
+    status = connections.status(conn, base)
+    assert status["google"]["source"] == "builtin" and status["google"]["state"] == "ready"
+    assert status["google"]["builtin_available"] is True
+    assert status["google"]["client_id"] == ""  # the form for your own client stays empty
+    assert [s["id"] for s in status["setup"]["steps"]] == ["youtube", "channels"]
+
+
+def test_own_client_in_the_app_beats_the_builtin_one(tmp_path, builtin):
+    conn = db_with_key(tmp_path)
+    base = Settings(secret_key=ENV_KEY)
+    connections.save(
+        conn, base, {"google_client_id": CLIENT_ID, "google_client_secret": CLIENT_SECRET}
+    )
+    now = connections.effective(conn, base)
+    assert now.google_client_id == CLIENT_ID and not now.google_builtin
+    assert now.google_redirect_uri == base.google_redirect_uri
+    assert connections.status(conn, base)["google"]["source"] == "app"
+
+
+def test_own_client_in_env_beats_everything(tmp_path, builtin):
+    conn = db_with_key(tmp_path)
+    base = Settings(
+        secret_key=ENV_KEY, google_client_id=CLIENT_ID, google_client_secret=CLIENT_SECRET
+    )
+    now = connections.effective(conn, base)
+    assert now.google_client_id == CLIENT_ID and not now.google_builtin
+    assert connections.status(conn, base)["google"]["source"] == "env"
+
+
+def test_builtin_client_is_never_used_on_a_server(tmp_path, builtin):
+    conn = db_with_key(tmp_path)
+    base = Settings(secret_key=ENV_KEY, host="0.0.0.0")
+    assert not connections.effective(conn, base).google_configured
+    assert connections.status(conn, base)["google"]["builtin_available"] is False
+
+
+def test_loopback_redirect_follows_the_real_port_and_host():
+    from viewflare.builtin_client import loopback_redirect
+
+    assert loopback_redirect("127.0.0.1", 8000) == "http://127.0.0.1:8000/api/google/callback"
+    assert loopback_redirect("localhost", 51234) == "http://127.0.0.1:51234/api/google/callback"
+    assert loopback_redirect("::1", 9) == "http://[::1]:9/api/google/callback"
+
+
+def test_sign_in_url_uses_pkce_loopback_and_read_only_scopes(tmp_path, builtin):
+    from urllib.parse import parse_qs, urlparse
+
+    from viewflare import studio
+
+    conn = db_with_key(tmp_path)
+    url = studio.begin_connect_new(conn, connections.effective(conn, Settings(secret_key=ENV_KEY)))
+    query = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+    assert query["client_id"] == BUILTIN_ID
+    assert query["redirect_uri"].startswith("http://127.0.0.1:8000/")
+    assert query["code_challenge_method"] == "S256" and query["code_challenge"]
+    assert set(query["scope"].split()) == {
+        "https://www.googleapis.com/auth/yt-analytics.readonly",
+        "https://www.googleapis.com/auth/youtube.readonly",
+    }
+    assert "client_secret" not in url
