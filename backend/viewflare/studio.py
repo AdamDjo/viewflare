@@ -49,8 +49,7 @@ def _iso(moment: datetime) -> str:
 def _require_configured(settings: Settings) -> Vault:
     if not settings.google_configured:
         raise StudioError(
-            "Google sign-in is not set up. Add GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and "
-            "VIEWFLARE_SECRET_KEY to the .env file, then restart ViewFlare."
+            "Google sign-in is not set up. Set up Google in Settings, under Connections."
         )
     return Vault(settings.secret_key)
 

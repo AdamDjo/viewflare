@@ -1,0 +1,554 @@
+import { useCallback, useId, useRef, useState, type DragEvent, type FormEvent } from 'react'
+import { Check, Copy, Ellipsis, ExternalLink, FileJson, LoaderCircle, Pencil, Trash2, TriangleAlert } from 'lucide-react'
+
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
+import { api, ApiError, type ConnectionSource, type Connections, type ConnectionState } from '@/lib/api'
+import { useRequest } from '@/lib/use-request'
+import { cn } from '@/lib/utils'
+
+/** The mail server for an address, guessed from its domain (the API makes the same guess). */
+const IMAP_HOSTS: Record<string, string> = {
+  'gmail.com': 'imap.gmail.com',
+  'googlemail.com': 'imap.gmail.com',
+  'outlook.com': 'outlook.office365.com',
+  'hotmail.com': 'outlook.office365.com',
+  'live.com': 'outlook.office365.com',
+  'office365.com': 'outlook.office365.com',
+  'yahoo.com': 'imap.mail.yahoo.com',
+  'icloud.com': 'imap.mail.me.com',
+  'me.com': 'imap.mail.me.com',
+  'hostinger.com': 'imap.hostinger.com',
+}
+
+function guessImapHost(address: string): string {
+  const domain = address.trim().toLowerCase().split('@').pop() ?? ''
+  if (!address.includes('@') || !domain.includes('.')) return ''
+  return IMAP_HOSTS[domain] ?? `imap.${domain}`
+}
+
+const STATE_LABELS: Record<ConnectionState, string> = {
+  not_set_up: 'Not set up',
+  ready: 'Ready',
+  error: 'Error',
+}
+
+type Which = 'google' | 'mailbox'
+
+/** Settings > Connections: one row for Google, one for the mailbox. */
+export function ConnectionsSection({ notify }: { notify: (text: string) => void }) {
+  const { state, refresh } = useRequest(useCallback((signal: AbortSignal) => api.connections(signal), []))
+  const [open, setOpen] = useState<Which | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
+
+  async function forget(which: Which) {
+    setFailure(null)
+    try {
+      await (which === 'google' ? api.forgetGoogle() : api.forgetMailbox())
+      notify(which === 'google' ? 'Google client removed.' : 'Mailbox removed.')
+      refresh()
+    } catch (caught) {
+      setFailure(caught instanceof Error ? caught.message : String(caught))
+    }
+  }
+
+  return (
+    <section aria-labelledby="connections-heading" className="flex flex-col gap-2">
+      <h2 id="connections-heading" className="text-lg font-semibold">
+        Connections
+      </h2>
+      {failure && (
+        <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          {failure}
+        </p>
+      )}
+      {state.status === 'loading' && <Skeleton className="h-24 w-full" />}
+      {state.status === 'error' && (
+        <p className="text-sm text-destructive">The connections could not be loaded.</p>
+      )}
+      {state.status === 'success' && (
+        <>
+          <ul className="flex flex-col divide-y divide-border border-y border-border">
+            <ConnectionRow
+              name="Google"
+              detail="Studio metrics: click-through rate, watch time, subscribers"
+              info={state.data.google}
+              onOpen={() => setOpen('google')}
+              onForget={() => forget('google')}
+            />
+            <ConnectionRow
+              name="Mailbox"
+              detail={
+                state.data.mailbox.state === 'not_set_up'
+                  ? 'Unread emails per channel'
+                  : `${state.data.mailbox.user} on ${state.data.mailbox.host}`
+              }
+              info={state.data.mailbox}
+              onOpen={() => setOpen('mailbox')}
+              onForget={() => forget('mailbox')}
+            />
+          </ul>
+          <GoogleDialog
+            key={`google-${open === 'google'}`}
+            open={open === 'google'}
+            data={state.data}
+            onClose={() => setOpen(null)}
+            onSaved={() => {
+              setOpen(null)
+              notify('Google is set up. Connect each channel from its "…" menu.')
+              refresh()
+            }}
+          />
+          <MailboxDialog
+            key={`mailbox-${open === 'mailbox'}`}
+            open={open === 'mailbox'}
+            data={state.data}
+            onClose={() => setOpen(null)}
+            onSaved={() => {
+              setOpen(null)
+              notify('Mailbox connected.')
+              refresh()
+            }}
+          />
+        </>
+      )}
+    </section>
+  )
+}
+
+function ConnectionRow({
+  name,
+  detail,
+  info,
+  onOpen,
+  onForget,
+}: {
+  name: string
+  detail: string
+  info: { state: ConnectionState; source: ConnectionSource; error: string | null }
+  onOpen: () => void
+  onForget: () => void
+}) {
+  return (
+    <li className="flex items-center gap-3 py-3">
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="font-medium">{name}</span>
+          <StateBadge state={info.state} />
+          {info.source === 'env' && (
+            <span className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
+              set in .env
+            </span>
+          )}
+        </p>
+        <p className="truncate text-sm text-muted-foreground">{detail}</p>
+        {info.error && <p className="text-sm text-destructive">{info.error}</p>}
+      </div>
+      {info.state === 'not_set_up' ? (
+        <Button onClick={onOpen}>Set up</Button>
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" className="size-8" aria-label={`Actions for ${name}`}>
+              <Ellipsis aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={onOpen}>
+              <Pencil aria-hidden="true" />
+              {info.source === 'env' ? 'Show' : 'Change'}
+            </DropdownMenuItem>
+            {info.source === 'app' && (
+              <DropdownMenuItem onSelect={onForget}>
+                <Trash2 aria-hidden="true" />
+                Remove
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </li>
+  )
+}
+
+function StateBadge({ state }: { state: ConnectionState }) {
+  return (
+    <span
+      className={cn(
+        'rounded-full px-2 py-0.5 text-xs font-medium',
+        state === 'ready' && 'bg-primary/15 text-foreground',
+        state === 'error' && 'bg-destructive/15 text-destructive',
+        state === 'not_set_up' && 'border border-border text-muted-foreground',
+      )}
+    >
+      {STATE_LABELS[state]}
+    </span>
+  )
+}
+
+function TextField({
+  label,
+  hint,
+  error,
+  ...props
+}: { label: string; hint?: string; error?: string } & React.ComponentProps<typeof Input>) {
+  const id = useId()
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-sm font-medium">
+        {label}
+      </label>
+      <Input id={id} className="h-9" aria-invalid={error ? true : undefined} spellCheck={false} {...props} />
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      {hint && <p className="text-sm text-muted-foreground">{hint}</p>}
+    </div>
+  )
+}
+
+function DialogHeader({ title, help }: { title: string; help: string }) {
+  return (
+    <div className="flex flex-col gap-2 p-6 pb-0 pr-12 sm:p-8 sm:pb-0 sm:pr-14">
+      <DialogTitle className="text-lg font-semibold">{title}</DialogTitle>
+      <DialogDescription className="max-w-[60ch] text-pretty text-muted-foreground">{help}</DialogDescription>
+    </div>
+  )
+}
+
+function ErrorLine({ message }: { message: string | null }) {
+  if (!message) return null
+  return (
+    <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
+      <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+      {message}
+    </p>
+  )
+}
+
+function failureOf(caught: unknown): ApiError {
+  return caught instanceof ApiError ? caught : new ApiError(caught instanceof Error ? caught.message : String(caught))
+}
+
+const GOOGLE_LINKS = {
+  apis: [
+    ['YouTube Analytics API', 'https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com'],
+    ['YouTube Reporting API', 'https://console.cloud.google.com/apis/library/youtubereporting.googleapis.com'],
+  ],
+  consent: 'https://console.cloud.google.com/auth/audience',
+  credentials: 'https://console.cloud.google.com/apis/credentials',
+} as const
+
+function ExternalLinkText({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex items-center gap-1 font-medium underline underline-offset-2"
+    >
+      {children}
+      <ExternalLink className="size-3.5" aria-hidden="true" />
+    </a>
+  )
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      // Not allowed here: the address stays selectable in the box next to the button.
+    }
+  }
+  return (
+    <Button type="button" variant="outline" size="sm" onClick={copy}>
+      {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+      {copied ? 'Copied' : 'Copy'}
+    </Button>
+  )
+}
+
+const MAX_FILE_BYTES = 16 * 1024
+
+function GoogleDialog({
+  open,
+  data,
+  onClose,
+  onSaved,
+}: {
+  open: boolean
+  data: Connections
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const google = data.google
+  const readOnly = google.source === 'env'
+  const [clientId, setClientId] = useState(google.client_id)
+  const [secret, setSecret] = useState('')
+  const [error, setError] = useState<ApiError | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  async function run(save: () => Promise<unknown>) {
+    setSaving(true)
+    setError(null)
+    try {
+      await save()
+      onSaved()
+    } catch (caught) {
+      setError(failureOf(caught))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function takeFile(file: File | undefined) {
+    if (!file) return
+    if (file.size > MAX_FILE_BYTES) {
+      setError(new ApiError('This file is too big to be the one Google gave you.'))
+      return
+    }
+    const text = await file.text()
+    await run(() => api.saveGoogleFile(text))
+  }
+
+  function drop(event: DragEvent) {
+    event.preventDefault()
+    setDragging(false)
+    void takeFile(event.dataTransfer.files[0])
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    void run(() => api.saveGoogleClient(clientId, secret))
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent>
+        <DialogHeader
+          title="Set up Google"
+          help="ViewFlare reads your Studio metrics with your own Google project. Read-only."
+        />
+        <div className="flex flex-col gap-5 p-6 sm:p-8">
+          {readOnly ? (
+            <p className="text-sm">
+              Google is set in the <code>.env</code> file (client ID {google.client_id}). Change it there, then
+              restart ViewFlare.
+            </p>
+          ) : (
+            <>
+              <ol className="flex list-decimal flex-col gap-3 pl-5 text-sm marker:font-medium">
+                <li>
+                  In Google Cloud, create or pick a project and turn on{' '}
+                  <ExternalLinkText href={GOOGLE_LINKS.apis[0][1]}>{GOOGLE_LINKS.apis[0][0]}</ExternalLinkText> and{' '}
+                  <ExternalLinkText href={GOOGLE_LINKS.apis[1][1]}>{GOOGLE_LINKS.apis[1][0]}</ExternalLinkText>.
+                </li>
+                <li>
+                  Open the <ExternalLinkText href={GOOGLE_LINKS.consent}>consent screen</ExternalLinkText> and publish
+                  the app (status "In production"). Otherwise Google drops the connection after 7 days.
+                </li>
+                <li>
+                  Open <ExternalLinkText href={GOOGLE_LINKS.credentials}>Credentials</ExternalLinkText>, create an
+                  OAuth client of type "Web application", and add this redirect address:
+                  <span className="mt-2 flex items-center gap-2">
+                    <code className="min-w-0 flex-1 overflow-x-auto rounded-md border border-border bg-muted px-2 py-1.5 text-xs whitespace-nowrap">
+                      {google.redirect_uri}
+                    </code>
+                    <CopyButton text={google.redirect_uri} />
+                  </span>
+                </li>
+                <li>Download the JSON file Google offers, and drop it here.</li>
+              </ol>
+
+              <label
+                htmlFor="google-file"
+                onDragOver={(event) => {
+                  event.preventDefault()
+                  setDragging(true)
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={drop}
+                className={cn(
+                  'flex cursor-pointer flex-col items-center gap-1 rounded-md border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground',
+                  'focus-within:ring-2 focus-within:ring-ring hover:bg-muted',
+                  dragging && 'bg-muted',
+                )}
+              >
+                {saving ? (
+                  <LoaderCircle className="size-5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <FileJson className="size-5" aria-hidden="true" />
+                )}
+                <span>Drop client_secret_….json here, or click to choose it</span>
+                <input
+                  ref={fileRef}
+                  id="google-file"
+                  type="file"
+                  accept=".json,application/json"
+                  className="sr-only"
+                  onChange={(event) => {
+                    void takeFile(event.target.files?.[0])
+                    event.target.value = ''
+                  }}
+                />
+              </label>
+
+              <details className="text-sm" open={error?.field === 'client_id'}>
+                <summary className="cursor-pointer font-medium">Or paste the two values</summary>
+                <form onSubmit={submit} className="mt-3 flex flex-col gap-4" noValidate>
+                  <TextField
+                    label="Client ID"
+                    name="client_id"
+                    autoComplete="off"
+                    value={clientId}
+                    onChange={(event) => setClientId(event.target.value)}
+                    error={error?.field === 'client_id' ? error.message : undefined}
+                  />
+                  <TextField
+                    label="Client secret"
+                    name="client_secret"
+                    type="password"
+                    autoComplete="off"
+                    placeholder={google.secret_set ? 'Saved. Type a new one to replace it.' : undefined}
+                    value={secret}
+                    onChange={(event) => setSecret(event.target.value)}
+                  />
+                  <div>
+                    <Button type="submit" disabled={saving || !clientId || !secret}>
+                      Save
+                    </Button>
+                  </div>
+                </form>
+              </details>
+              <ErrorLine message={error && error.field !== 'client_id' ? error.message : null} />
+            </>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function MailboxDialog({
+  open,
+  data,
+  onClose,
+  onSaved,
+}: {
+  open: boolean
+  data: Connections
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const mailbox = data.mailbox
+  const readOnly = mailbox.source === 'env'
+  const [user, setUser] = useState(mailbox.user)
+  const [password, setPassword] = useState('')
+  const [host, setHost] = useState(mailbox.host)
+  const [hostEdited, setHostEdited] = useState(Boolean(mailbox.host))
+  const [port, setPort] = useState(String(mailbox.port || 993))
+  const [error, setError] = useState<ApiError | null>(null)
+  const [testing, setTesting] = useState(false)
+  const shownHost = hostEdited ? host : guessImapHost(user)
+  const canKeepPassword = mailbox.stored_password
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setTesting(true)
+    setError(null)
+    try {
+      await api.saveMailbox({ user, password, host: shownHost, port: Number(port) || 993 })
+      onSaved()
+    } catch (caught) {
+      setError(failureOf(caught))
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent>
+        <DialogHeader
+          title="Set up the mailbox"
+          help="The mailbox that receives your channel addresses. ViewFlare only reads it and never marks an email as read."
+        />
+        {readOnly ? (
+          <p className="p-6 text-sm sm:p-8">
+            The mailbox ({mailbox.user} on {mailbox.host}) is set in the <code>.env</code> file. Change it there, then
+            restart ViewFlare.
+          </p>
+        ) : (
+          <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-5 p-6 sm:p-8">
+            <TextField
+              label="Email address"
+              name="username"
+              type="email"
+              autoComplete="username"
+              placeholder="you@example.com"
+              value={user}
+              onChange={(event) => setUser(event.target.value)}
+              error={error?.field === 'user' ? error.message : undefined}
+            />
+            <TextField
+              label="Password"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              placeholder={canKeepPassword ? 'Saved. Leave empty to keep it.' : undefined}
+              hint="Gmail and Outlook need an app password."
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              error={error?.field === 'password' ? error.message : undefined}
+            />
+            <details className="text-sm" open={Boolean(error && !error.field && !shownHost)}>
+              <summary className="cursor-pointer font-medium">Advanced</summary>
+              <div className="mt-3 grid gap-4 sm:grid-cols-[1fr_6rem]">
+                <TextField
+                  label="IMAP server"
+                  name="imap_host"
+                  autoComplete="off"
+                  placeholder="imap.example.com"
+                  value={shownHost}
+                  onChange={(event) => {
+                    setHost(event.target.value)
+                    setHostEdited(true)
+                  }}
+                />
+                <TextField
+                  label="Port"
+                  name="imap_port"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={port}
+                  onChange={(event) => setPort(event.target.value)}
+                />
+              </div>
+            </details>
+            <ErrorLine message={error && error.field !== 'user' && error.field !== 'password' ? error.message : null} />
+            <div className="flex items-center gap-3 border-t border-border pt-5">
+              <Button type="submit" size="lg" disabled={testing || !user || (!password && !canKeepPassword)}>
+                {testing && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+                {testing ? 'Testing…' : 'Test connection'}
+              </Button>
+              <p className="text-sm text-muted-foreground">Saved only if the test works.</p>
+            </div>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
