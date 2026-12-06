@@ -11,7 +11,8 @@ export default defineConfig({
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
   server: {
-    proxy: { '/api': 'http://127.0.0.1:8000' },
+    // Keep the browser's Host header: the API refuses changes whose Origin and Host differ.
+    proxy: { '/api': { target: 'http://127.0.0.1:8000', changeOrigin: false } },
   },
   build: {
     outDir: '../backend/viewflare/web',
