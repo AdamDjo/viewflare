@@ -11,7 +11,7 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 from statistics import median
 
-from viewflare import comments, emails, features, history
+from viewflare import comments, emails, features, history, launches
 from viewflare.history import DAY, HOUR
 
 WEEK = 7 * DAY
@@ -313,14 +313,21 @@ def _today(
     auto_refresh: dict,
     now: int,
     to_answer: tuple[int, int] = (0, 0),
+    alerts: dict[int, launches.Launch] | None = None,
 ) -> list[dict]:
-    """At most TODAY_LIMIT things worth acting on, most urgent first; one line per video."""
+    """At most TODAY_LIMIT things worth acting on, most urgent first; one line per video.
+
+    A launch below usual comes right after the problems: the sooner the title and thumbnail
+    are checked, the more it helps."""
+    alerts = alerts or {}
+    alerted = [v for v in videos if v.id in alerts]
     rising = sorted((v for v in videos if v.rising), key=lambda v: -(v.views_24h or 0))
     sinking = sorted(
         (
             v
             for v in videos
             if not v.rising
+            and v.id not in alerts
             and v.score is not None
             and v.score <= SINKING_SCORE
             and SINKING_MIN_AGE <= now - v.published < SINKING_MAX_AGE
@@ -328,18 +335,34 @@ def _today(
         ),
         key=lambda v: v.score,
     )
-    listed = {v.id for v in rising + sinking}
-    launches = sorted(
+    listed = {v.id for v in rising + sinking + alerted}
+    new = sorted(
         (v for v in videos if v.id not in listed and 0 <= now - v.published < LAUNCH_AGE),
         key=lambda v: -v.published,
     )
     urgent, mild = _problems(accounts, auto_refresh)
     items = list(urgent)
-    for kind, found in (("rising", rising), ("sinking", sinking), ("launch", launches)):
+    items += [_launch_item(v, alerts[v.id], names) for v in alerted if not alerts[v.id].above]
+    items += [_video_item("rising", video, names, now) for video in rising]
+    items += [_launch_item(v, alerts[v.id], names) for v in alerted if alerts[v.id].above]
+    for kind, found in (("sinking", sinking), ("launch", new)):
         items += [_video_item(kind, video, names, now) for video in found]
     if to_answer[0]:
         items.append(_comments_item(*to_answer))
     return (items + mild)[:TODAY_LIMIT]
+
+
+def _launch_item(video: Video, launch: launches.Launch, names: dict[int, str]) -> dict:
+    words = launches.describe(launch, video)
+    return {
+        "kind": words["kind"],
+        "title": words["title"],
+        "detail": words["detail"],
+        "channel": names[video.channel_id],
+        "thumbnail_url": video.thumbnail_url,
+        "href": video.url,
+        "action": words["action"],
+    }
 
 
 def _comments_item(total: int, questions: int) -> dict:
@@ -521,6 +544,14 @@ def build(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> dict:
         "next_run_at": auto_refresh["next_run_at"],
         "youtube_accounts": len(accounts),
         "kpis": _kpis(videos, len(channels), now),
-        "today": _today(videos, accounts, names, auto_refresh, now, comments.counts(conn)),
+        "today": _today(
+            videos,
+            accounts,
+            names,
+            auto_refresh,
+            now,
+            comments.counts(conn),
+            launches.find(videos, now, features.disabled_channels(conn, launches.FEATURE)),
+        ),
         "channels": cards,
     }

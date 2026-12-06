@@ -1,5 +1,5 @@
 import { useCallback, useState, type ReactNode } from 'react'
-import { Flame, MessageSquareText, Plus, RotateCw, ShieldCheck, Sparkles, TrendingDown, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { Flame, MessageSquareText, Plus, Rocket, RotateCw, ShieldCheck, Sparkles, TrendingDown, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { Area, AreaChart, ResponsiveContainer, YAxis } from 'recharts'
 
 import { Button } from '@/components/ui/button'
@@ -141,6 +141,8 @@ const KINDS: Record<TodayItem['kind'], { icon: LucideIcon; tone: string }> = {
   rising: { icon: Flame, tone: 'bg-rising/12 text-rising' },
   sinking: { icon: TrendingDown, tone: 'bg-destructive/10 text-destructive' },
   launch: { icon: Sparkles, tone: 'bg-pop/25 text-foreground' },
+  launch_above: { icon: Rocket, tone: 'bg-rising/12 text-rising' },
+  launch_below: { icon: TrendingDown, tone: 'bg-destructive/10 text-destructive' },
   comments: { icon: MessageSquareText, tone: 'bg-muted text-foreground' },
   problem: { icon: TriangleAlert, tone: 'bg-warning/12 text-warning' },
 }
@@ -191,7 +193,7 @@ function Today({ data }: { data: Overview }) {
               </a>
               <Button
                 asChild
-                variant={item.kind === 'rising' ? 'default' : 'outline'}
+                variant={item.kind === 'rising' || item.kind === 'launch_above' ? 'default' : 'outline'}
                 className="col-start-2 justify-self-start min-[761px]:col-start-auto"
               >
                 <a href={item.action.href} {...external(item.action.href)}>
