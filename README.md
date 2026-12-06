@@ -60,7 +60,7 @@ Connect a channel to Google to get click-through rate, average view duration and
 Open **Settings > Connections > Google > Set up**. The window lists the steps with direct links:
 
 1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), enable the **YouTube Analytics API** and the **YouTube Reporting API**.
-2. In **Google Auth Platform > Branding**, click Get started and fill the short form, picking **External** as the audience (Internal only exists for Google Workspace). Then open **Audience** and click **Publish app**, so the status is "In production". A project left in *Testing* makes Google drop the connection after 7 days.
+2. In **Google Auth Platform > Branding**, click Get started and fill the short form, picking **External** as the audience (Internal only exists for Google Workspace). Then open **Audience** and click **Publish app**, so the status is "In production" (do not skip it: in *Testing*, Google blocks the sign-in with "Access blocked", error 403, and drops connections after 7 days). When you connect a channel, Google shows "Google hasn't verified this app": click **Advanced**, then **Go to** your project name. This is expected for your own project.
 3. In **Clients**, create a client of type *Web application* and add the redirect address shown in the window (with a Copy button) as an **authorized redirect URI**.
 4. Download the JSON file Google offers and drop it in the window (or paste the client ID and secret).
 This is done once for the whole Google project. Then, for each channel, open its "..." menu and choose **Connect Google**. Sign in with the Google account that owns the channel (for a brand channel, pick it on Google's account screen).

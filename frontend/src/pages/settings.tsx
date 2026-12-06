@@ -185,6 +185,8 @@ export function SettingsPage() {
 
 /** What each outcome word of the Google callback says. Fixed text: nothing from the address. */
 const GOOGLE_OUTCOMES: Record<string, string> = {
+  blocked:
+    'Google blocked the sign-in: your Google project is still in Testing. Open Google Auth Platform > Audience and click Publish app, then try again.',
   denied: 'Google was not connected: both read-only permissions are needed.',
   wrong_channel: 'That Google account does not own this YouTube channel. Pick the right account, then connect again.',
   expired: 'The sign-in link expired. Choose Connect Google again.',

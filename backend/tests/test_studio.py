@@ -259,8 +259,14 @@ def test_refusing_on_the_consent_screen_stores_nothing(client, fake_google, tmp_
     url = client.post(f"/api/channels/{channel}/google/connect").json()["url"]
     state = parse_qs(urlparse(url).query)["state"][0]
     response = client.get("/api/google/callback", params={"state": state, "error": "access_denied"})
-    assert response.headers["location"] == "/#/settings?google=denied"
+    assert response.headers["location"] == "/#/settings?google=blocked"
     assert rows(tmp_path, "SELECT * FROM google_oauth_states") == []
+
+
+def test_other_google_errors_end_as_denied(client, fake_google, tmp_path):
+    seed(tmp_path)
+    response = client.get("/api/google/callback", params={"error": "server_error"})
+    assert response.headers["location"] == "/#/settings?google=denied"
 
 
 def test_callback_text_from_the_address_never_reaches_the_page(client, fake_google, tmp_path):

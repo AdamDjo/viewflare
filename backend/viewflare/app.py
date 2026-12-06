@@ -592,7 +592,9 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 if state:
                     with conn:
                         conn.execute("DELETE FROM google_oauth_states WHERE state = ?", (state,))
-                outcome = "denied"
+                # Google answers access_denied both when the user says no and when the project
+                # is still in Testing: say so, as the second is the common one at setup.
+                outcome = "blocked" if error == "access_denied" else "denied"
             else:
                 try:
                     studio.finish_connect(conn, current(conn), state, code)

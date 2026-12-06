@@ -381,12 +381,19 @@ export function GoogleSetup({ data, onSaved }: { data: Connections; onSaved: () 
                   In <ExternalLinkText href={GOOGLE_LINKS.branding}>Google Auth Platform</ExternalLinkText>, click Get
                   started and fill the short form (App Information, Audience, Contact Information, Finish). Pick{' '}
                   <strong>External</strong> as the audience: Internal only exists for Google Workspace organizations.
-                  Then open{' '}
+                </li>
+                <li>
+                  <strong>Do not skip this one.</strong> Open{' '}
                   <ExternalLinkText href={GOOGLE_LINKS.consent}>Audience</ExternalLinkText> and click{' '}
-                  <strong>Publish app</strong>, so the status is "In production". Otherwise Google drops the
-                  connection after 7 days.
+                  <strong>Publish app</strong>, so the status says "In production". While it says "Testing", Google
+                  blocks the sign-in ("Access blocked", error 403), and it drops the connection after 7 days.
                   <span className="mt-2 block max-w-sm">
                     <ConsentPicture />
+                  </span>
+                  <span className="mt-2 block text-muted-foreground">
+                    When you connect a channel, Google then shows "Google hasn't verified this app". This is expected
+                    for your own project: click <strong>Advanced</strong>, then <strong>Go to</strong> your project
+                    name.
                   </span>
                 </li>
                 <li>
