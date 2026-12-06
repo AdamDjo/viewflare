@@ -50,7 +50,15 @@ def test_env_example_lists_every_setting():
         "IMAP_PORT=",
         "IMAP_USER=",
         "IMAP_PASSWORD=",
+        "DISCORD_WEBHOOK_URL=",
     ]
+
+
+def test_discord_webhook_is_read_and_stays_out_of_repr():
+    url = "https://discord.com/api/webhooks/1/" + "t" * 40
+    settings = load_settings({"DISCORD_WEBHOOK_URL": url})
+    assert settings.discord_webhook_url == url
+    assert url not in repr(settings)
 
 
 def test_imap_is_read_and_its_password_stays_out_of_repr():

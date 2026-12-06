@@ -321,7 +321,20 @@ export type Connections = {
     /** A password saved from Settings: leaving the field empty keeps it. */
     stored_password: boolean
   }
+  /** The daily summary on Discord. The webhook URL never comes back: only whether one is set. */
+  discord: {
+    state: ConnectionState
+    source: ConnectionSource
+    error: string | null
+    /** HH:MM on the clock of the computer running ViewFlare. */
+    time: string
+    url_set: boolean
+    last_sent_at: string | null
+  }
 }
+
+/** Today's summary, the same text Discord gets. */
+export type Summary = { text: string }
 
 export function toApiError(caught: unknown): ApiError {
   return caught instanceof ApiError ? caught : new ApiError(caught instanceof Error ? caught.message : String(caught))
@@ -414,6 +427,13 @@ export const api = {
   /** Step 1 of the assistant: the user turned the Google APIs on. */
   apisEnabled: () => sendJson<Connections>('POST', '/connections/setup/apis', {}),
   forgetMailbox: () => sendJson<Connections>('DELETE', '/connections/mailbox', {}),
+  /** Save the webhook (blank keeps the saved one) and the time of the summary. Sends nothing. */
+  saveDiscord: (webhook_url: string, time: string) =>
+    sendJson<Connections>('PUT', '/connections/discord', { webhook_url, time }),
+  forgetDiscord: () => sendJson<Connections>('DELETE', '/connections/discord', {}),
+  /** Send today's summary now, marked as a test, to the typed webhook or the saved one. */
+  testDiscord: (webhook_url = '') => sendJson<{ sent: boolean }>('POST', '/connections/discord/test', { webhook_url }),
+  summary: (signal?: AbortSignal) => getJson<Summary>('/summary', signal),
   /** Fetch every video's stats from YouTube now. */
   refreshVideos: () => sendJson<VideoList>('POST', '/videos/refresh', {}),
 }

@@ -14,17 +14,18 @@ import json
 import sqlite3
 from datetime import UTC, datetime
 
-from viewflare import emails
+from viewflare import discord, emails
 from viewflare.config import DEFAULT_IMAP_PORT, Settings
 from viewflare.vault import Vault, VaultError
 
-SECRET_KEYS = {"google_client_secret", "imap_password", "youtube_api_key"}
+SECRET_KEYS = {"google_client_secret", "imap_password", "youtube_api_key", "discord_webhook_url"}
 GOOGLE_KEYS = ("google_client_id", "google_client_secret")
 IMAP_KEYS = ("imap_host", "imap_port", "imap_user", "imap_password")
 YOUTUBE_KEYS = ("youtube_api_key",)
+DISCORD_KEYS = ("discord_webhook_url", "discord_time")
 # Set once the user says the Google Cloud APIs are turned on (step 1 of the assistant).
 APIS_FLAG = "setup_apis_enabled"
-KEYS = (*GOOGLE_KEYS, *IMAP_KEYS, *YOUTUBE_KEYS, APIS_FLAG)
+KEYS = (*GOOGLE_KEYS, *IMAP_KEYS, *YOUTUBE_KEYS, *DISCORD_KEYS, APIS_FLAG)
 
 # Google's client file is a few hundred bytes; anything bigger is not it.
 MAX_CLIENT_FILE_BYTES = 16 * 1024
@@ -122,6 +123,8 @@ def effective(conn: sqlite3.Connection, settings: Settings) -> Settings:
     changes: dict[str, object] = {}
     if not settings.youtube_api_key and stored.get("youtube_api_key"):
         changes["youtube_api_key"] = stored["youtube_api_key"]
+    if not settings.discord_webhook_url and stored.get("discord_webhook_url"):
+        changes["discord_webhook_url"] = stored["discord_webhook_url"]
     if google_source(settings) is None and all(key in stored for key in GOOGLE_KEYS):
         changes.update({key: stored[key] for key in GOOGLE_KEYS})
     if imap_source(settings) is None and all(
@@ -212,8 +215,36 @@ def status(conn: sqlite3.Connection, base: Settings) -> dict:
         "google": google,
         "mailbox": mailbox,
         "youtube": youtube,
+        "discord": _discord(conn, base, now, stored, lost),
         "channels": channels,
         "setup": _setup(stored, youtube_from, google_from, channels),
+    }
+
+
+def summary_time(stored: dict[str, str]) -> str:
+    """When the daily summary is sent, as HH:MM on the clock of this computer."""
+    return stored.get("discord_time") or discord.DEFAULT_TIME
+
+
+def _discord(
+    conn: sqlite3.Connection,
+    base: Settings,
+    now: Settings,
+    stored: dict[str, str],
+    lost: set[str],
+) -> dict:
+    source = "env" if base.discord_webhook_url else ("app" if now.discord_webhook_url else None)
+    run = discord.last_run(conn) if source else None
+    error = run["message"] if run and run["finished_at"] and not run["ok"] else None
+    if not source and "discord_webhook_url" in lost:
+        error = LOST_MESSAGE
+    return {
+        "state": "error" if error else ("ready" if source else "not_set_up"),
+        "source": source,
+        "error": error,
+        "time": summary_time(stored),
+        "url_set": bool(now.discord_webhook_url),
+        "last_sent_at": run["finished_at"] if run and run["ok"] else None,
     }
 
 
