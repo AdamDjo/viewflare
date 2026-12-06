@@ -64,7 +64,8 @@ def is_enabled(conn: sqlite3.Connection, channel_id: int, key: str) -> bool:
 
 def disabled_channels(conn: sqlite3.Connection, key: str) -> set[int]:
     """IDs of the channels where a feature is switched off."""
-    REGISTRY[key]  # an unknown key is a bug: fail loudly
+    if key not in REGISTRY:  # an unknown key is a bug: fail loudly
+        raise KeyError(key)
     return {
         row["channel_id"]
         for row in conn.execute(
