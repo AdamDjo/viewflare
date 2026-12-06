@@ -44,6 +44,11 @@ REGISTRY: dict[str, Feature] = {
             "Comments to answer",
             "List the comments you have not replied to yet, with questions first.",
         ),
+        Feature(
+            "unread_emails",
+            "Unread emails",
+            "Count the unread emails sent to the channel's email address.",
+        ),
     )
 }
 

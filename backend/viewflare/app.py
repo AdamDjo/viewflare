@@ -334,7 +334,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         init_db(settings.db_path)
         refresher = None
-        if settings.auto_refresh and settings.youtube_api_key:
+        if settings.auto_refresh and (settings.youtube_api_key or settings.imap_configured):
             refresher = scheduler.AutoRefresh(settings.db_path, settings.youtube_api_key, settings)
             refresher.start()
         try:
