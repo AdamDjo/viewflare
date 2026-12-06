@@ -29,6 +29,8 @@ class Settings:
     google_client_id: str = ""
     google_client_secret: str = field(default="", repr=False)
     google_redirect_uri: str = ""
+    # True when the built-in Desktop-app client is in use (set by `connections.effective`).
+    google_builtin: bool = False
     # Fernet key that encrypts the Google tokens stored in the database.
     secret_key: str = field(default="", repr=False)
 

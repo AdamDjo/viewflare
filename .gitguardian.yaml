@@ -1,0 +1,5 @@
+# See .gitleaks.toml: the built-in Google Desktop-app client is public by design.
+version: 2
+secret:
+  ignored_paths:
+    - backend/viewflare/builtin_client.py

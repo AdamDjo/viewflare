@@ -1,0 +1,8 @@
+:root { color-scheme: light dark; }
+body { font: 16px/1.6 system-ui, sans-serif; max-width: 42rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+h1 { font-size: 1.75rem; margin-bottom: 0.25rem; }
+h2 { font-size: 1.2rem; margin-top: 2rem; }
+nav { display: flex; gap: 1rem; margin-bottom: 2rem; }
+footer { margin-top: 3rem; font-size: 0.9rem; opacity: 0.75; }
+a { color: #1a5fd0; }
+@media (prefers-color-scheme: dark) { a { color: #8ab4f8; } }

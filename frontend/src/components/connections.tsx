@@ -184,6 +184,11 @@ function ConnectionRow({
               set in .env
             </span>
           )}
+          {info.source === 'builtin' && (
+            <span className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
+              built in
+            </span>
+          )}
         </p>
         <p className="truncate text-sm text-muted-foreground">{detail}</p>
         {info.error && <p className="text-sm text-destructive">{info.error}</p>}
@@ -200,7 +205,7 @@ function ConnectionRow({
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={onOpen}>
               <Pencil aria-hidden="true" />
-              {info.source === 'env' ? 'Show' : 'Change'}
+              {info.source === 'env' ? 'Show' : info.source === 'builtin' ? 'Use your own client' : 'Change'}
             </DropdownMenuItem>
             {info.source === 'app' && (
               <DropdownMenuItem onSelect={onForget}>
@@ -494,8 +499,12 @@ function GoogleDialog({
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent>
         <DialogHeader
-          title="Set up Google"
-          help="ViewFlare reads your Studio metrics with your own Google project. Read-only."
+          title={data.google.builtin_available ? 'Use your own Google client (advanced)' : 'Set up Google'}
+          help={
+            data.google.builtin_available
+              ? 'Only for a server, or if you prefer your own Google project. Read-only.'
+              : 'ViewFlare reads your Studio metrics with your own Google project. Read-only.'
+          }
         />
         <div className="p-6 sm:p-8">
           <GoogleSetup data={data} onSaved={onSaved} />

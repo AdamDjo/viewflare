@@ -49,7 +49,8 @@ def _iso(moment: datetime) -> str:
 def _require_configured(settings: Settings) -> Vault:
     if not settings.google_configured:
         raise StudioError(
-            "Google sign-in is not set up. Set up Google in Settings, under Connections."
+            "Google sign-in is not available. Add your own Google client in Settings, "
+            "under Connections."
         )
     return Vault(settings.secret_key)
 

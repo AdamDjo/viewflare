@@ -43,11 +43,10 @@ The API answers on http://127.0.0.1:8000/api (interactive docs at `/api/docs`). 
 
 ### Setup assistant
 
-On the first launch, ViewFlare opens a step-by-step assistant (about 8 minutes). You can reopen it from **Settings > Connections > Setup assistant**. Everybody uses their own Google project: ViewFlare never ships or shares a key.
+On the first launch, ViewFlare opens a step-by-step assistant (about 3 minutes). You can reopen it from **Settings > Connections > Setup assistant**.
 
-1. **Create your Google project and turn on YouTube**: one button opens Google Cloud with the YouTube Data, Analytics and Reporting APIs ready to enable.
-2. **Your YouTube key**: create an API key on the Credentials page and paste it. ViewFlare tests it with one call (one quota unit) and stores it encrypted. `YOUTUBE_API_KEY` in `.env` still wins.
-3. **Google sign-in**: see below.
+1. **Your YouTube key**: one button turns on the YouTube Data API in your own Google project; create an API key on the Credentials page and paste it. ViewFlare tests it with one call (one quota unit) and stores it encrypted. `YOUTUBE_API_KEY` in `.env` still wins. The key is yours, so nobody shares your daily quota.
+2. **Connect your channels**: click **Connect with Google** and pick your channel. No Google Cloud project, consent screen or JSON file is needed: ViewFlare ships a read-only sign-in client.
 
 With a YouTube API key, ViewFlare refreshes video stats every hour while it runs (less often for libraries too large for the daily quota) and keeps their history: hour by hour for the last 7 days and each video's first week, then one point a day. Set `VIEWFLARE_AUTO_REFRESH=off` to refresh only by hand.
 
@@ -55,15 +54,18 @@ With a YouTube API key, ViewFlare refreshes video stats every hour while it runs
 
 ### Google sign-in (Studio metrics)
 
-Connect a channel to Google to get click-through rate, average view duration and subscribers gained for each video. ViewFlare only asks for two read-only permissions (`yt-analytics.readonly` and `youtube.readonly`) and stores the tokens encrypted.
+Connect a channel to Google to get click-through rate, average view duration and subscribers gained for each video. ViewFlare only asks for two read-only permissions (`yt-analytics.readonly` and `youtube.readonly`, the second one only to know which channel you picked) and stores the tokens encrypted. Public stats never use this sign-in: they use your own YouTube key. See the [privacy policy](https://viewflare.olad.io/privacy).
 
-Open **Settings > Connections > Google > Set up**. The window lists the steps with direct links:
+**Built-in client (default).** ViewFlare ships one Google sign-in client of type *Desktop app*, the type Google documents for installed apps. It signs in through `http://127.0.0.1:<port>/api/google/callback` on the port ViewFlare really listens on (any port works), with PKCE. Google says the secret of such a client is not confidential, so it is committed in `backend/viewflare/builtin_client.py`. It is only used when ViewFlare runs on this computer. If a release has no built-in client yet, the assistant asks for your own client instead (below).
+
+**Your own client (advanced, e.g. a server).** A client from **Settings > Connections > Google** or from `.env` always wins over the built-in one:
 
 1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), enable the **YouTube Analytics API** and the **YouTube Reporting API**.
-2. In **Google Auth Platform > Branding**, click Get started and fill the short form, picking **External** as the audience (Internal only exists for Google Workspace). Then open **Audience** and click **Publish app**, so the status is "In production" (do not skip it: in *Testing*, Google blocks the sign-in with "Access blocked", error 403, and drops connections after 7 days). When you connect a channel, Google shows "Google hasn't verified this app": click **Advanced**, then **Go to** your project name. This is expected for your own project.
+2. In **Google Auth Platform > Branding**, click Get started and fill the short form, picking **External** as the audience (Internal only exists for Google Workspace). Then open **Audience** and click **Publish app**, so the status is "In production" (in *Testing*, Google blocks the sign-in with "Access blocked", error 403, and drops connections after 7 days). Google then shows "Google hasn't verified this app": click **Advanced**, then **Go to** your project name.
 3. In **Clients**, create a client of type *Web application* and add the redirect address shown in the window (with a Copy button) as an **authorized redirect URI**.
 4. Download the JSON file Google offers and drop it in the window (or paste the client ID and secret).
-This is done once for the whole Google project. Then, to add a channel, click **Add a channel > Connect with Google**, sign in and pick the channel on Google's screen: it is added (name, avatar, banner, description) and connected in one go. A channel already in ViewFlare is recognised by its YouTube ID and just gets connected, with its history kept; an archived one is connected but not restored. To connect a channel added earlier by link, open its "..." menu and choose **Connect Google**. For a brand channel, pick it on Google's account screen.
+
+To add a channel, click **Add a channel > Connect with Google**, sign in and pick the channel on Google's screen: it is added (name, avatar, banner, description) and connected in one go. A channel already in ViewFlare is recognised by its YouTube ID and just gets connected, with its history kept; an archived one is connected but not restored. To connect a channel added earlier by link, open its "..." menu and choose **Connect Google**. For a brand channel, pick it on Google's account screen.
 
 The client secret and the Google tokens are stored encrypted in the database. The encryption key is created on first start in `data/secret.key` (outside Git, private to your user): back it up, because without it channels have to be connected again (it sits next to the database, so a backup of `data/` holds both). On Windows the file inherits the folder permissions. A `VIEWFLARE_SECRET_KEY` in `.env` replaces that file.
 
@@ -100,3 +102,14 @@ cd frontend && npm run lint && npm run build
 ## License
 
 [GNU AGPL-3.0](LICENSE). You can use, modify and share ViewFlare freely. If you run a modified version as a service for others, you must publish your source code.
+
+## Maintainer setup (one time)
+
+Only the maintainer does this, once, for the built-in Google client and the public site.
+
+1. **Google Cloud**, project `viewflare`: enable the YouTube Analytics API, YouTube Reporting API (and YouTube Data API for testing).
+2. **Auth Platform > Branding**: app name ViewFlare, home page `https://viewflare.olad.io`, privacy policy `https://viewflare.olad.io/privacy`, authorized domain `olad.io`.
+3. **Domain**: verify `olad.io` in [Google Search Console](https://search.google.com/search-console) (add the DNS TXT record at Cloudflare). In Cloudflare DNS add a `CNAME` record `viewflare` to `adamdjo.github.io` (DNS only, grey cloud). In the GitHub repository, **Settings > Pages**: source *GitHub Actions*, custom domain `viewflare.olad.io`, tick *Enforce HTTPS*. The workflow `.github/workflows/pages.yml` publishes `site/` when it changes on `main`.
+4. **Auth Platform > Data access**: add the scopes `yt-analytics.readonly` and `youtube.readonly`. **Audience**: *External*, then **Publish app** (status "In production").
+5. **Clients > Create client**, type **Desktop app**, name `ViewFlare`. Copy the client ID and secret into `CLIENT_ID` and `CLIENT_SECRET` in `backend/viewflare/builtin_client.py`, and commit. The file is allowed in `.gitleaks.toml` and `.gitguardian.yaml`; it is the only place for them.
+6. **Before 100 users**: until verified, Google caps the app at 100 users and shows "Google hasn't verified this app". In **Auth Platform > Verification Center**, submit the app for verification (sensitive scopes: a short video of the sign-in, the justification for each scope, links to the home page and privacy policy).
