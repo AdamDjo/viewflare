@@ -30,6 +30,7 @@ from viewflare import (
     features,
     history,
     overview,
+    retention,
     scheduler,
     studio,
     videos,
@@ -1040,6 +1041,20 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         finally:
             conn.close()
 
+    @api.get("/retention")
+    def list_retention(
+        video_id: Annotated[list[int], Query(max_length=200)] = [],  # noqa: B006
+    ) -> dict:
+        """The retention curves of the given videos, with their channels' state.
+
+        Reads the database only: it never calls Google.
+        """
+        conn = connect(settings.db_path)
+        try:
+            return {"channels": retention.list_curves(conn, video_id)}
+        finally:
+            conn.close()
+
     @api.get("/comments")
     def list_comments() -> dict:
         """The comments to answer of every active channel, questions first.
@@ -1093,6 +1108,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 raise _bad_request(None, str(exc), status=409) from exc
             studio.sync_all(conn, current(conn), force=True)  # errors are kept on the connection
             comments.sync_all(conn, api_key)  # errors are kept on the account
+            retention.sync_all(conn, current(conn), force=True)  # errors kept per account
             return _list_videos(conn, VideoQuery(), settings)
         finally:
             conn.close()

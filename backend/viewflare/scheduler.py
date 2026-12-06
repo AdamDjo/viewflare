@@ -13,7 +13,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from viewflare import comments, connections, discord, emails, studio, videos
+from viewflare import comments, connections, discord, emails, retention, studio, videos
 from viewflare.config import Settings
 from viewflare.db import connect
 
@@ -97,6 +97,11 @@ def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None =
         if comment_errors:
             ok = False
             message += f" Comments failed: {comment_errors[0]}"
+        if settings is not None and settings.google_configured:
+            retention_errors = retention.sync_all(conn, settings)
+            if retention_errors:
+                ok = False
+                message += f" Retention curves failed: {retention_errors[0]}"
     except videos.RefreshRunning:
         # Someone clicked "Refresh videos": put the record back and try again at the next tick.
         with conn:

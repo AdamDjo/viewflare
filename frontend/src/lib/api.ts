@@ -102,6 +102,33 @@ export type StudioFigures = {
   subscribers_gained: number | null
 }
 
+/** Where viewers leave a video: Google's audience retention curve, with its biggest drop. */
+export type RetentionCurve = {
+  /** [share of the video elapsed, share of the starting audience still watching], 0 to 1. */
+  points: [number, number][]
+  /** The largest fall between two points, its first and last 3% left out; null if none. */
+  biggest_drop: { at: number; fall: number } | null
+  /** Google's rank against videos of a similar length, 0 to 1; 0.5 is typical. */
+  relative: number | null
+  duration_seconds: number | null
+}
+
+/** A channel's state for retention curves, and the curves of the videos asked for. */
+export type RetentionChannel = {
+  id: number
+  name: string
+  /** The "Studio metrics" feature of the channel, in Settings. */
+  enabled: boolean
+  connected: boolean
+  needs_reconnect: boolean
+  synced_at: string | null
+  error: string | null
+  /** By video ID. Null: fetched, but Google has no curve yet. Missing: not fetched yet. */
+  videos: Record<string, RetentionCurve | null>
+}
+
+export type RetentionList = { channels: RetentionChannel[] }
+
 /** The hourly refresh ViewFlare runs on its own. */
 export type AutoRefresh = {
   enabled: boolean
@@ -406,6 +433,9 @@ export const api = {
   connectGoogleNew: () => sendJson<{ url: string }>('POST', '/google/connect', {}),
   disconnectGoogle: (channelId: number) => sendJson<{ connected: false }>('DELETE', `/channels/${channelId}/google`, {}),
   updateAccount: (id: number, update: AccountUpdate) => sendJson<Account>('PATCH', `/accounts/${id}`, update),
+  /** Retention curves of the given videos; reading them spends no API quota. */
+  retention: (videoIds: number[], signal?: AbortSignal) =>
+    getJson<RetentionList>(`/retention?${videoIds.map((id) => `video_id=${id}`).join('&')}`, signal),
   /** Comments to answer; reading them spends no API quota. */
   comments: (signal?: AbortSignal) => getJson<CommentList>('/comments', signal),
   /** Latest title and thumbnail changes; reading them spends no API quota. */

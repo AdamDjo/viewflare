@@ -28,6 +28,7 @@ import {
 } from '@/lib/api'
 import { useRequest } from '@/lib/use-request'
 import { ApiError } from '@/pages/overview'
+import { RetentionCurves } from '@/pages/retention'
 import { ChangeLog } from '@/pages/change-log'
 
 const numbers = new Intl.NumberFormat('en')
@@ -115,6 +116,7 @@ export function VideosPage() {
       <VideoTable list={list} query={query} onSort={(sort, order) => update({ sort, order })} />
       <Pager list={list} onPage={(page) => setQuery((current) => ({ ...current, page }))} />
       <ChangeLog />
+      <RetentionCurves videos={list.videos} />
       {list.total > 0 && (
         <Disclosure summary="How Last 24h, Trend, Rising and Score work">
           <HistoryNotes />
