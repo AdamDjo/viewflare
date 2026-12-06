@@ -127,7 +127,7 @@ function ChannelSplit({ channel, videos, showName }: { channel: TrafficChannel; 
                     <span className="truncate text-foreground" title={video.title}>
                       {video.title}
                     </span>
-                    {sources ? (
+                    {sources?.length ? (
                       <>
                         <SplitBar sources={sources} />
                         <span className="tabular-nums">{topSources(sources)}</span>

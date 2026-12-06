@@ -102,16 +102,19 @@ def fetch(token: str, start_date: str, end_date: str, video: str | None) -> list
 
 
 def _store(conn: sqlite3.Connection, account_id: int, video: str, rows: list) -> None:
+    """Replace the split of a video (or the channel). An empty answer keeps the stored
+    split: Google sometimes answers nothing for a while, and that must not erase it."""
     with conn:
-        conn.execute(
-            "DELETE FROM traffic_views WHERE account_id = ? AND video_platform_id = ?",
-            (account_id, video),
-        )
-        conn.executemany(
-            "INSERT INTO traffic_views (account_id, video_platform_id, source, views) "
-            "VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET views = views + excluded.views",
-            [(account_id, video, code, views) for code, views in rows],
-        )
+        if rows:
+            conn.execute(
+                "DELETE FROM traffic_views WHERE account_id = ? AND video_platform_id = ?",
+                (account_id, video),
+            )
+            conn.executemany(
+                "INSERT INTO traffic_views (account_id, video_platform_id, source, views) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET views = views + excluded.views",
+                [(account_id, video, code, views) for code, views in rows],
+            )
         conn.execute(
             "INSERT INTO traffic_fetches (account_id, video_platform_id, fetched_at) "
             "VALUES (?, ?, ?) ON CONFLICT (account_id, video_platform_id) "
@@ -156,10 +159,24 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
     end = (_now() - timedelta(days=1)).date().isoformat()
     token = studio._access_token(conn, settings, vault, row)
     if oldest[:10] <= end:
-        _store(conn, account_id, CHANNEL, fetch(token, oldest[:10], end, None))
+        _store(conn, account_id, CHANNEL, fetch(token, _start(oldest), end, None))
     for video in _due_videos(conn, account_id, end):
-        rows = fetch(token, video["published_at"][:10], end, video["platform_id"])
+        try:
+            rows = fetch(token, _start(video["published_at"]), end, video["platform_id"])
+        except google.GoogleError as exc:
+            if exc.needs_reconnect:
+                raise
+            # One video Google refuses (made private, moved) must not block the others:
+            # it is tried again at its next turn, like a fetched one.
+            log.warning("Traffic sources of one video failed: %s", exc)
+            rows = []
         _store(conn, account_id, video["platform_id"], rows)
+
+
+def _start(published_at: str) -> str:
+    """The first day to ask for. Google counts days in Pacific time, behind UTC: start a day
+    early so the views of the release day are never cut off."""
+    return (datetime.fromisoformat(published_at[:10]) - timedelta(days=1)).date().isoformat()
 
 
 def _record(conn: sqlite3.Connection, account_id: int, error: str | None) -> None:

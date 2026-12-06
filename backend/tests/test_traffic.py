@@ -47,7 +47,9 @@ def test_sync_fetches_the_channel_and_each_video(client, fake_google, tmp_path):
     assert filters[0] is None  # the whole channel first
     assert sorted(filters[1:]) == ["video==v1", "video==v2"]
     assert all(query["metrics"] == ["views"] for query in fake_google.traffic_queries)
-    assert fake_google.traffic_queries[0]["startDate"] == ["2026-11-01"]
+    assert fake_google.traffic_queries[0]["startDate"] == [
+        "2026-10-31"
+    ]  # a day early: Pacific time
 
     body = client.get("/api/traffic").json()["channels"][0]
     assert body["connected"] and body["enabled"] and body["synced_at"]
@@ -144,3 +146,35 @@ def test_disconnecting_google_deletes_the_traffic_rows(client, fake_google, tmp_
     client.delete(f"/api/channels/{channel}/google")
     for table in ("traffic_views", "traffic_fetches", "traffic_syncs"):
         assert rows(tmp_path, f"SELECT * FROM {table}") == []
+
+
+def test_one_refused_video_does_not_block_the_others(client, fake_google, tmp_path):
+    channel, _ = seed(tmp_path)
+    sign_in(client, channel)
+    answer = fake_google.__call__
+
+    def refuse_v1(method, url, **kwargs):
+        if "video%3D%3Dv1" in url:
+            raise google.GoogleError("Google error 403: forbidden", 403)
+        return answer(method, url, **kwargs)
+
+    google.send = refuse_v1
+    try:
+        assert _sync(tmp_path) == []
+    finally:
+        google.send = fake_google
+    assert {r["video_platform_id"] for r in rows(tmp_path, "SELECT * FROM traffic_fetches")} == {
+        "",
+        "v1",
+        "v2",
+    }
+    assert rows(tmp_path, "SELECT * FROM traffic_views WHERE video_platform_id = 'v2'")
+
+
+def test_an_empty_answer_keeps_the_stored_split(client, fake_google, tmp_path):
+    channel, _ = seed(tmp_path)
+    sign_in(client, channel)
+    _sync(tmp_path)
+    fake_google.traffic_rows = []
+    _sync(tmp_path, force=True)
+    assert client.get("/api/traffic").json()["channels"][0]["total"]
