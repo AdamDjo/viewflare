@@ -13,7 +13,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from viewflare import comments, connections, discord, emails, studio, videos
+from viewflare import comments, connections, discord, emails, studio, traffic, videos
 from viewflare.config import Settings
 from viewflare.db import connect
 
@@ -93,6 +93,10 @@ def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None =
             if studio_errors:
                 ok = False
                 message += f" Studio metrics failed: {studio_errors[0]}"
+            traffic_errors = traffic.sync_all(conn, settings)
+            if traffic_errors:
+                ok = False
+                message += f" Traffic sources failed: {traffic_errors[0]}"
         comment_errors = comments.sync_all(conn, api_key)
         if comment_errors:
             ok = False

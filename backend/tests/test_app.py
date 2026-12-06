@@ -89,6 +89,7 @@ def test_channels_lists_active_channels_only(tmp_path):
                 "video_stats": True,
                 "stats_history": True,
                 "studio_metrics": True,
+                "traffic_sources": True,
                 "comments_to_answer": True,
                 "unread_emails": True,
                 "discord_summary": True,

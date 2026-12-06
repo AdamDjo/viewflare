@@ -40,6 +40,12 @@ REGISTRY: dict[str, Feature] = {
             "Get click-through rate, watch time and new subscribers per video, via Google.",
         ),
         Feature(
+            "traffic_sources",
+            "Traffic sources",
+            "See where views come from (search, suggested videos, Shorts feed...) per video "
+            "and per channel, via Google.",
+        ),
+        Feature(
             "comments_to_answer",
             "Comments to answer",
             "List the comments you have not replied to yet, with questions first.",
