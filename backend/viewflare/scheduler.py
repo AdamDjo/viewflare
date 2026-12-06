@@ -13,7 +13,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from viewflare import comments, emails, studio, videos
+from viewflare import comments, connections, emails, studio, videos
 from viewflare.config import Settings
 from viewflare.db import connect
 
@@ -148,14 +148,13 @@ class AutoRefresh:
         conn = connect(self.db_path)
         try:
             now = datetime.now(UTC)
-            if self.api_key and next_run_at(conn, now) <= now:
-                run_once(conn, self.api_key, self.settings)
-            if (
-                self.settings is not None
-                and self.settings.imap_configured
-                and emails.is_due(conn, now)
-            ):
-                emails.run_once(conn, self.settings)
+            # Google and the mailbox may have been set up in Settings since the last tick.
+            settings = connections.effective(conn, self.settings) if self.settings else None
+            api_key = (settings.youtube_api_key if settings else "") or self.api_key
+            if api_key and next_run_at(conn, now) <= now:
+                run_once(conn, api_key, settings)
+            if settings is not None and settings.imap_configured and emails.is_due(conn, now):
+                emails.run_once(conn, settings)
         finally:
             conn.close()
 

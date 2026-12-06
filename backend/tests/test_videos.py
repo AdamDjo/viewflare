@@ -265,7 +265,7 @@ def test_refresh_needs_an_api_key(tmp_path, fake_youtube):
     with make_client(tmp_path, api_key="") as client:
         response = client.post("/api/videos/refresh")
     assert response.status_code == 400
-    assert "YOUTUBE_API_KEY" in response.json()["detail"]["message"]
+    assert "Settings" in response.json()["detail"]["message"]
     assert fake_youtube.calls == []
 
 
