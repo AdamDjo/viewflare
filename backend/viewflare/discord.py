@@ -20,6 +20,7 @@ import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from viewflare import __version__, features, history
@@ -37,9 +38,14 @@ TIMEOUT_SECONDS = 15
 MAX_CHARS = 2000
 GROWING_LIMIT = 3
 
-WEBHOOK = re.compile(
-    r"https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api(?:/v\d+)?/webhooks/\d+/[\w-]+"
-)
+# The only hosts a summary is ever sent to. The URL is rebuilt from these constants and the
+# checked ID and token, never sent as typed.
+HOSTS = {
+    host: host
+    for base in ("discord.com", "discordapp.com")
+    for host in (base, f"ptb.{base}", f"canary.{base}")
+}
+WEBHOOK_PATH = re.compile(r"/api(?:/v\d+)?/webhooks/(\d{1,25})/([A-Za-z0-9_-]{1,100})")
 TIME = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 
 log = logging.getLogger(__name__)
@@ -54,13 +60,40 @@ class SetupError(ValueError):
 
 
 def clean_webhook(url: str) -> str:
-    url = url.strip()
-    if not WEBHOOK.fullmatch(url):
-        raise SetupError(
-            "Paste the webhook URL copied from Discord. It starts with "
-            "https://discord.com/api/webhooks/."
-        )
-    return url
+    """The webhook URL rebuilt from its checked parts: https, a Discord host, the ID and the
+    token. Raises SetupError for anything else."""
+    refused = SetupError(
+        "Paste the webhook URL copied from Discord. It starts with "
+        "https://discord.com/api/webhooks/."
+    )
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError:
+        raise refused from None
+    host = HOSTS.get((parts.hostname or "").lower())
+    path = WEBHOOK_PATH.fullmatch(parts.path)
+    if (
+        parts.scheme != "https"
+        or host is None
+        or port is not None
+        or parts.username is not None
+        or parts.password is not None
+        or parts.query
+        or parts.fragment
+        or path is None
+    ):
+        raise refused
+    webhook_id, token = path.groups()
+    return f"https://{host}/api/webhooks/{webhook_id}/{token}"
+
+
+def is_webhook(url: str) -> bool:
+    try:
+        clean_webhook(url)
+    except SetupError:
+        return False
+    return True
 
 
 def clean_time(text: str) -> str:

@@ -106,16 +106,16 @@ def channels(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "url",
+    ("url", "host"),
     [
-        WEBHOOK,
-        f"https://discordapp.com/api/webhooks/1/{TOKEN}",
-        f"https://ptb.discord.com/api/v10/webhooks/1/{TOKEN}",
-        f"  {WEBHOOK}  ",
+        (WEBHOOK, "discord.com"),
+        (f"https://discordapp.com/api/webhooks/123456789/{TOKEN}", "discordapp.com"),
+        (f"https://PTB.discord.com/api/v10/webhooks/123456789/{TOKEN}", "ptb.discord.com"),
+        (f"  {WEBHOOK}  ", "discord.com"),
     ],
 )
-def test_discord_webhooks_are_accepted(url):
-    assert discord.clean_webhook(url) == url.strip()
+def test_discord_webhooks_are_rebuilt_from_their_checked_parts(url, host):
+    assert discord.clean_webhook(url) == f"https://{host}/api/webhooks/123456789/{TOKEN}"
 
 
 @pytest.mark.parametrize(
@@ -125,7 +125,16 @@ def test_discord_webhooks_are_accepted(url):
         f"http://discord.com/api/webhooks/1/{TOKEN}",
         f"https://evil.example/api/webhooks/1/{TOKEN}",
         f"https://discord.com.evil.example/api/webhooks/1/{TOKEN}",
+        f"https://evil.discord.com/api/webhooks/1/{TOKEN}",
         f"https://evil.example/?https://discord.com/api/webhooks/1/{TOKEN}",
+        f"https://evil.example#https://discord.com/api/webhooks/1/{TOKEN}",
+        f"https://discord.com@evil.example/api/webhooks/1/{TOKEN}",
+        f"https://user:pw@discord.com/api/webhooks/1/{TOKEN}",
+        f"https://discord.com:8443/api/webhooks/1/{TOKEN}",
+        f"https://discord.com:bad/api/webhooks/1/{TOKEN}",
+        f"https://discord.com/api/webhooks/1/{TOKEN}?wait=true",
+        f"https://discord.com/api/webhooks/1/{TOKEN}/../../x",
+        f"https://127.0.0.1/api/webhooks/1/{TOKEN}",
         "https://discord.com/channels/1/2",
     ],
 )

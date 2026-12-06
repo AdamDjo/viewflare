@@ -1,9 +1,9 @@
 import { useCallback, useState, type FormEvent } from 'react'
 import { LoaderCircle, Send } from 'lucide-react'
 
-import { DialogHeader, ErrorLine, TextField } from '@/components/connections'
+import { ErrorLine, TextField } from '@/components/connections'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, ApiError, toApiError, type Connections } from '@/lib/api'
 import { useRequest } from '@/lib/use-request'
@@ -60,59 +60,65 @@ export function DiscordDialog({
           title="Set up Discord"
           help="Each morning, ViewFlare posts a short summary in a channel of your Discord server."
         />
-        <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-5 p-6 sm:p-8">
-          {fromEnv ? (
-            <p className="text-sm">
-              The webhook is set in the <code>.env</code> file. Change it there, then restart ViewFlare.
-            </p>
-          ) : (
-            <TextField
-              label="Webhook URL"
-              name="webhook_url"
-              type="password"
-              autoComplete="off"
-              placeholder={canUseSaved ? 'Saved. Paste a new one to replace it.' : 'https://discord.com/api/webhooks/…'}
-              hint="In Discord: Server Settings › Integrations › Webhooks › New Webhook › Copy Webhook URL."
-              value={url}
-              onChange={(event) => setUrl(event.target.value)}
-              error={error?.field === 'webhook_url' ? error.message : undefined}
+        <DialogBody asChild>
+          <form method="post" onSubmit={submit} noValidate>
+            {fromEnv ? (
+              <p className="text-sm">
+                The webhook is set in the <code>.env</code> file. Change it there, then restart ViewFlare.
+              </p>
+            ) : (
+              <TextField
+                label="Webhook URL"
+                name="webhook_url"
+                type="password"
+                autoComplete="off"
+                placeholder={
+                  canUseSaved ? 'Saved. Paste a new one to replace it.' : 'https://discord.com/api/webhooks/…'
+                }
+                hint="In Discord: Server Settings › Integrations › Webhooks › New Webhook › Copy Webhook URL."
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+                error={error?.field === 'webhook_url' ? error.message : undefined}
+              />
+            )}
+            <div className="sm:max-w-40">
+              <TextField
+                label="Send at"
+                name="time"
+                type="time"
+                required
+                hint="This computer's clock."
+                value={time}
+                onChange={(event) => setTime(event.target.value)}
+                error={error?.field === 'time' ? error.message : undefined}
+              />
+            </div>
+            <SummaryPreview />
+            <ErrorLine
+              message={error && error.field !== 'webhook_url' && error.field !== 'time' ? error.message : null}
             />
-          )}
-          <div className="sm:max-w-40">
-            <TextField
-              label="Send at"
-              name="time"
-              type="time"
-              required
-              hint="This computer's clock."
-              value={time}
-              onChange={(event) => setTime(event.target.value)}
-              error={error?.field === 'time' ? error.message : undefined}
-            />
-          </div>
-          <SummaryPreview />
-          <ErrorLine message={error && error.field !== 'webhook_url' && error.field !== 'time' ? error.message : null} />
-          <div className="flex flex-wrap items-center gap-3 border-t border-border pt-5">
-            <Button type="submit" size="lg" disabled={busy !== null || !time || (!url.trim() && !canUseSaved)}>
-              {busy === 'save' && <LoaderCircle className="animate-spin" aria-hidden="true" />}
-              Save
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="lg"
-              disabled={busy !== null || (!url.trim() && !canUseSaved)}
-              onClick={() => void test()}
-            >
-              {busy === 'test' ? (
-                <LoaderCircle className="animate-spin" aria-hidden="true" />
-              ) : (
-                <Send aria-hidden="true" />
-              )}
-              Send a test
-            </Button>
-          </div>
-        </form>
+            <DialogFooter>
+              <Button type="submit" size="lg" disabled={busy !== null || !time || (!url.trim() && !canUseSaved)}>
+                {busy === 'save' && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+                Save
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                disabled={busy !== null || (!url.trim() && !canUseSaved)}
+                onClick={() => void test()}
+              >
+                {busy === 'test' ? (
+                  <LoaderCircle className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Send aria-hidden="true" />
+                )}
+                Send a test
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogBody>
       </DialogContent>
     </Dialog>
   )

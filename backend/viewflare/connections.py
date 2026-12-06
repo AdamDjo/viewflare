@@ -238,7 +238,7 @@ def _discord(
     error = run["message"] if run and run["finished_at"] and not run["ok"] else None
     if not source and "discord_webhook_url" in lost:
         error = LOST_MESSAGE
-    if source == "env" and not discord.WEBHOOK.fullmatch(base.discord_webhook_url):
+    if source == "env" and not discord.is_webhook(base.discord_webhook_url):
         error = "DISCORD_WEBHOOK_URL in .env is not a Discord webhook URL."
     return {
         "state": "error" if error else ("ready" if source else "not_set_up"),
