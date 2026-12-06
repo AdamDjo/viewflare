@@ -30,6 +30,7 @@ FEATURE = "studio_metrics"
 RECENT = timedelta(days=30)  # videos younger than this are fetched at every sync
 OLD_EVERY = timedelta(days=7)  # older curves barely move: once a week is enough
 MAX_VIDEOS_PER_SYNC = 100
+VIDEO_ERRORS = {400, 404}  # Google refuses this one video only
 EDGE = 0.03  # share of the video ignored at each end when looking for the biggest drop
 
 log = logging.getLogger(__name__)
@@ -84,7 +85,7 @@ def fetch(token: str, start_date: str, end_date: str, video: str) -> list[list[f
             )
         except (TypeError, ValueError):
             continue  # one odd row must not hide the others
-    return sorted(points)
+    return sorted(points, key=lambda point: point[0])
 
 
 def _store(conn: sqlite3.Connection, account_id: int, video: str, points: list) -> None:
@@ -141,9 +142,11 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
         try:
             points = fetch(token, _start(video["published_at"]), end, video["platform_id"])
         except google.GoogleError as exc:
-            if exc.needs_reconnect:
+            if exc.status not in VIDEO_ERRORS:
+                # Quota, rate limit, outage, lost connection: stop here, store nothing, and
+                # let the account show the error and try again at the next sync.
                 raise
-            # One video Google refuses (made private, moved) must not block the others:
+            # One video Google refuses (made private, deleted) must not block the others:
             # it is tried again at its next turn, like a fetched one.
             log.warning("Retention curve of one video failed: %s", exc)
             points = []

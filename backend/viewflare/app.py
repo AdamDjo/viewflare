@@ -1108,7 +1108,6 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 raise _bad_request(None, str(exc), status=409) from exc
             studio.sync_all(conn, current(conn), force=True)  # errors are kept on the connection
             comments.sync_all(conn, api_key)  # errors are kept on the account
-            retention.sync_all(conn, current(conn), force=True)  # errors kept per account
             return _list_videos(conn, VideoQuery(), settings)
         finally:
             conn.close()

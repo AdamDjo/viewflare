@@ -28,7 +28,7 @@ CURVE = [
 @pytest.fixture
 def retention_google(fake_google, monkeypatch):
     """Answers the retention queries; every other call goes to the Studio fake."""
-    state = {"queries": [], "curves": {"v1": CURVE, "v2": []}, "refuse": set()}
+    state = {"queries": [], "curves": {"v1": CURVE, "v2": []}, "refuse": {}}
 
     def send(method, url, *, token=None, form=None, body=None) -> bytes:
         query = parse_qs(urlparse(url).query)
@@ -38,7 +38,7 @@ def retention_google(fake_google, monkeypatch):
             state["queries"].append(query)
             video = query["filters"][0].removeprefix("video==")
             if video in state["refuse"]:
-                raise google.GoogleError("Google error 403: forbidden", 403, "forbidden")
+                raise google.GoogleError(*state["refuse"][video])
             return json.dumps({"rows": state["curves"][video]}).encode()
         return fake_google(method, url, token=token, form=form, body=body)
 
@@ -130,7 +130,7 @@ def test_old_videos_are_fetched_again_after_a_week(client, retention_google, tmp
 def test_a_refused_video_does_not_stop_the_others(client, retention_google, tmp_path):
     channel, _ = seed(tmp_path)
     sign_in(client, channel)
-    retention_google["refuse"].add("v2")
+    retention_google["refuse"]["v2"] = ("Google error 404: notFound", 404, "notFound")
     assert _sync(tmp_path) == []
     stored = {
         r[0]: r[1] for r in rows(tmp_path, "SELECT video_platform_id, points FROM retention_curves")
@@ -155,3 +155,15 @@ def test_without_google_the_channel_says_so(client, tmp_path):
     body = client.get("/api/retention", params={"video_id": ids["v1"]}).json()["channels"][0]
     assert body["connected"] is False and body["videos"] == {}
     assert client.get("/api/retention").json() == {"channels": []}
+
+
+def test_a_quota_error_stops_the_sync_and_is_shown(client, retention_google, tmp_path):
+    channel, _ = seed(tmp_path)
+    sign_in(client, channel)
+    for video in ("v1", "v2"):
+        retention_google["refuse"][video] = ("Google error 403: quotaExceeded", 403, "quota")
+    assert _sync(tmp_path) == ["Google error 403: quotaExceeded"]
+    assert rows(tmp_path, "SELECT * FROM retention_curves") == []  # tried again next time
+    ids = _video_ids(tmp_path)
+    body = client.get("/api/retention", params={"video_id": ids["v1"]}).json()["channels"][0]
+    assert body["error"] == "Google error 403: quotaExceeded"

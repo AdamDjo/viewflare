@@ -1,8 +1,8 @@
-import { useCallback, useId } from 'react'
+import { useCallback, useId, useState } from 'react'
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 import { Area, AreaChart, ReferenceDot, ReferenceLine, ResponsiveContainer, XAxis, YAxis } from 'recharts'
 
-import { api, type RetentionChannel, type RetentionCurve, type Video } from '@/lib/api'
+import { api, type RetentionChannel, type RetentionCurve, type RetentionList, type Video } from '@/lib/api'
 import { useRequest } from '@/lib/use-request'
 
 // Same rhythm as the videos: the hourly update may have brought new curves.
@@ -149,8 +149,11 @@ export function RetentionCurves({ videos }: { videos: Video[] }) {
     [ids],
   )
   const { state } = useRequest(load, RELOAD_MS)
-  if (videos.length === 0 || state.status !== 'success') return null
-  const channels = state.data.channels
+  // A failed reload keeps the last curves, so an open section never folds away by itself.
+  const [last, setLast] = useState<RetentionList | null>(null)
+  if (state.status === 'success' && state.data !== last) setLast(state.data)
+  if (videos.length === 0 || last === null) return null
+  const channels = last.channels
   if (channels.length === 0) return null
   return (
     <details className="group text-sm text-muted-foreground">
