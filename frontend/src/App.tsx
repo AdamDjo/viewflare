@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 
 import { ApiStatus } from '@/components/api-status'
 import { AppSidebar } from '@/components/app-sidebar'
+import { SetupAssistant } from '@/components/setup-assistant'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useRoute } from '@/lib/routes'
@@ -35,6 +36,7 @@ export default function App() {
       >
         Skip to content
       </a>
+      <SetupAssistant />
       <SidebarProvider>
         <AppSidebar current={route} />
         <SidebarInset>

@@ -59,6 +59,34 @@ def get_json(url: str, api_key: str) -> dict:
         raise YouTubeError("The YouTube API sent a reply that is not JSON.") from None
 
 
+# A channel that always exists: Google's own developer channel. Asking for its ID only costs
+# one quota unit, and only works with a key that is valid and allowed to use the YouTube API.
+TEST_CHANNEL_ID = "UC_x5XG1OV2P6uZZ5FSM9Ttw"
+
+
+def check_key(api_key: str) -> None:
+    """One cheap call to see whether a YouTube Data API key works. Raises YouTubeError.
+
+    The messages are plain and never hold the key.
+    """
+    try:
+        data = get_json(f"{API_URL}?{urlencode({'part': 'id', 'id': TEST_CHANNEL_ID})}", api_key)
+    except YouTubeError as exc:
+        if exc.status == 400:
+            raise YouTubeError(
+                "Google does not accept this key. Check that you copied all of it.", 400
+            ) from None
+        if exc.status == 403:
+            raise YouTubeError(
+                "This key is not allowed to use YouTube. Do step 1 again, or remove the "
+                "restrictions of the key.",
+                403,
+            ) from None
+        raise
+    if not data.get("items"):
+        raise YouTubeError("YouTube answered, but not as expected. Try again later.")
+
+
 def fetch_channel(ref: YouTubeRef, api_key: str) -> YouTubeChannel | None:
     """Look up a channel's public details. None when no channel matches the link."""
     params = {
