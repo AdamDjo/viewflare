@@ -33,6 +33,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { api, ApiError, type Account, type Channel, type Feature, type NewChannel, type Platform } from '@/lib/api'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
@@ -190,6 +191,10 @@ export function SettingsPage() {
     </div>
   )
 }
+
+/** Why a channel without Google has no Studio figures. */
+const STUDIO_MISSING =
+  'Studio stats are missing for this channel: click-through rate, watch time and subscribers gained per video.'
 
 /** What each outcome word of the Google callback says. Fixed text: nothing from the address. */
 const GOOGLE_OUTCOMES: Record<string, string> = {
@@ -484,7 +489,13 @@ function ChannelRow({
         )}
         <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
           {channel.accounts.map((account) => (
-            <AccountLine key={account.id} account={account} googleReady={googleReady} />
+            <AccountLine
+              key={account.id}
+              account={account}
+              channel={channel}
+              act={act}
+              googleReady={googleReady}
+            />
           ))}
         </ul>
         {off.length > 0 && (
@@ -659,7 +670,17 @@ function accountName(account: Account) {
   return `${PLATFORM_LABELS[account.platform]} ${account.handle ?? account.platform_id ?? ''}`.trim()
 }
 
-function AccountLine({ account, googleReady }: { account: Account; googleReady: boolean }) {
+function AccountLine({
+  account,
+  channel,
+  act,
+  googleReady,
+}: {
+  account: Account
+  channel: Channel
+  act: Act
+  googleReady: boolean
+}) {
   const label = account.handle ?? account.platform_id ?? account.url ?? ''
   const platform = PLATFORM_LABELS[account.platform]
   const isArchived = account.archived_at !== null
@@ -683,9 +704,26 @@ function AccountLine({ account, googleReady }: { account: Account; googleReady: 
         <span className="text-muted-foreground">{label}</span>
       )}
       {googleReady && account.platform === 'youtube' && account.platform_id !== null && account.google?.connected === false && (
-        <span className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
-          Google not connected
-        </span>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              onClick={() =>
+                act(async () => {
+                  const { url } = await api.connectGoogle(channel.id)
+                  window.location.assign(url)
+                }, 'Opening Google…')
+              }
+              className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Google not connected
+            </button>
+          </TooltipTrigger>
+          <TooltipContent className="flex-col items-start">
+            <span>{STUDIO_MISSING}</span>
+            <span>Click to connect Google.</span>
+          </TooltipContent>
+        </Tooltip>
       )}
       {account.google?.connected && (
         <span className={account.google.needs_reconnect ? 'text-destructive' : 'text-muted-foreground'}>
