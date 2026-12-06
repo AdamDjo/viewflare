@@ -16,7 +16,7 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 
-import { ConnectionsSection } from '@/components/connections'
+import { ConnectionsSection, DialogHeader } from '@/components/connections'
 import { onSetupSignal, openSetupAssistant } from '@/lib/setup-events'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
@@ -753,8 +753,6 @@ function EmailDialog({ channel, onClose, act }: { channel: Channel; onClose: () 
   const [email, setEmail] = useState(channel.email_alias ?? suggested ?? '')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const id = useId()
-
   async function submit(event: FormEvent) {
     event.preventDefault()
     const trimmed = email.trim()
@@ -774,44 +772,31 @@ function EmailDialog({ channel, onClose, act }: { channel: Channel; onClose: () 
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-md">
-        <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-          <DialogTitle className="pr-8 text-lg font-semibold">Channel email</DialogTitle>
-          <DialogDescription className="text-pretty text-muted-foreground">
-            Unread emails sent to this address are counted for {channel.name}. Leave it empty to remove it.
-          </DialogDescription>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor={id} className="text-sm font-medium">
-              Email address
-            </label>
-            <Input
-              id={id}
-              type="email"
-              autoFocus
-              autoComplete="off"
-              placeholder="channel@example.com"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={`${id}-help`}
-            />
-            {error ? (
-              <p id={`${id}-help`} role="alert" className="flex items-start gap-2 text-sm text-destructive">
-                <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                {error}
-              </p>
-            ) : (
-              <p id={`${id}-help`} className="text-sm text-muted-foreground">
-                {suggested ? 'Found in the channel description: check it, then save.' : 'YouTube does not share it, so type it once.'}
-              </p>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <Button type="submit" disabled={saving}>
+      <DialogContent>
+        <DialogHeader
+          title="Channel email"
+          help={
+            suggested
+              ? 'Found in the channel description: check it, then save.'
+              : 'YouTube does not share it, so type it once. Empty removes it.'
+          }
+        />
+        <form onSubmit={submit} noValidate className="flex flex-col gap-5 p-6 sm:p-8">
+          <Field
+            name="email_alias"
+            label="Email address"
+            type="email"
+            placeholder="channel@example.com"
+            value={email}
+            onChange={setEmail}
+            error={error ?? undefined}
+          />
+          <div className="flex flex-col gap-3 border-t border-border pt-5 sm:flex-row sm:items-center">
+            <Button type="submit" size="lg" disabled={saving}>
               {saving ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Check aria-hidden="true" />}
               Save
             </Button>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" size="lg" onClick={onClose}>
               Cancel
             </Button>
           </div>
