@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 
 import { ConnectionsSection } from '@/components/connections'
+import { onSetupSignal } from '@/lib/setup-events'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import {
@@ -49,6 +50,12 @@ export function SettingsPage() {
   const { state, reload, refresh } = useRequest(load)
   const { state: featureState } = useRequest(useCallback((signal: AbortSignal) => api.features(signal), []))
   const featureList = featureState.status === 'success' ? featureState.data : []
+  // Whether the Google client is ready: then a channel without a sign-in gets a badge.
+  const { state: connectionState, refresh: refreshConnections } = useRequest(
+    useCallback((signal: AbortSignal) => api.connections(signal), []),
+  )
+  useEffect(() => onSetupSignal('changed', refreshConnections), [refreshConnections])
+  const googleReady = connectionState.status === 'success' && connectionState.data.google.state === 'ready'
   const [notice, setNotice] = useState<string>('')
   const [failure, setFailure] = useState<string | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -160,6 +167,7 @@ export function SettingsPage() {
                   others={active.filter((c) => c.id !== channel.id)}
                   featureList={featureList}
                   act={act}
+                  googleReady={googleReady}
                 />
               ))}
             </ul>
@@ -442,11 +450,13 @@ function ChannelRow({
   others,
   featureList,
   act,
+  googleReady,
 }: {
   channel: Channel
   others: Channel[]
   featureList: Feature[]
   act: Act
+  googleReady: boolean
 }) {
   const [renaming, setRenaming] = useState(false)
   const off = featureList.filter((feature) => channel.features[feature.key] === false)
@@ -474,7 +484,7 @@ function ChannelRow({
         )}
         <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
           {channel.accounts.map((account) => (
-            <AccountLine key={account.id} account={account} />
+            <AccountLine key={account.id} account={account} googleReady={googleReady} />
           ))}
         </ul>
         {off.length > 0 && (
@@ -649,7 +659,7 @@ function accountName(account: Account) {
   return `${PLATFORM_LABELS[account.platform]} ${account.handle ?? account.platform_id ?? ''}`.trim()
 }
 
-function AccountLine({ account }: { account: Account }) {
+function AccountLine({ account, googleReady }: { account: Account; googleReady: boolean }) {
   const label = account.handle ?? account.platform_id ?? account.url ?? ''
   const platform = PLATFORM_LABELS[account.platform]
   const isArchived = account.archived_at !== null
@@ -671,6 +681,11 @@ function AccountLine({ account }: { account: Account }) {
         </a>
       ) : (
         <span className="text-muted-foreground">{label}</span>
+      )}
+      {googleReady && account.platform === 'youtube' && account.platform_id !== null && account.google?.connected === false && (
+        <span className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
+          Google not connected
+        </span>
       )}
       {account.google?.connected && (
         <span className={account.google.needs_reconnect ? 'text-destructive' : 'text-muted-foreground'}>

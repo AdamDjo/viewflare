@@ -16,7 +16,7 @@ const ENABLE_APIS_URL =
   'https://console.cloud.google.com/flows/enableapi?apiid=youtube.googleapis.com,youtubeanalytics.googleapis.com,youtubereporting.googleapis.com'
 const CREDENTIALS_URL = 'https://console.cloud.google.com/apis/credentials'
 
-type StepId = 'apis' | 'youtube' | 'google'
+type StepId = 'apis' | 'youtube' | 'google' | 'channels'
 
 /** Step by step setup of the keys. Opens by itself on a first launch, or from Settings. */
 export function SetupAssistant() {
@@ -62,6 +62,16 @@ export function SetupAssistant() {
     setShown(null)
     await load()
     announceConnectionsChanged()
+  }
+
+  async function connect(channelId: number) {
+    setFailure(null)
+    try {
+      const { url } = await api.connectGoogle(channelId)
+      window.location.assign(url)
+    } catch (caught) {
+      setFailure(toApiError(caught).message)
+    }
   }
 
   async function apisDone() {
@@ -148,6 +158,50 @@ export function SetupAssistant() {
                 onToggle={() => setShown(expanded === 'google' ? current : 'google')}
               >
                 <GoogleSetup data={data} onSaved={changed} />
+              </Step>
+              <Step
+                n={4}
+                title="Connect your channels"
+                done={setup.steps[3].done}
+                open={expanded === 'channels'}
+                onToggle={() => setShown(expanded === 'channels' ? current : 'channels')}
+              >
+                <p className="text-sm">
+                  Each channel signs in to Google once. Pick the Google account that owns it.
+                </p>
+                {data.google.state === 'not_set_up' && (
+                  <p className="text-sm text-muted-foreground">Finish step 3 first.</p>
+                )}
+                {data.channels.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    No channel yet. Add one in Settings, then come back here.
+                  </p>
+                )}
+                <ul className="flex flex-col divide-y divide-border">
+                  {data.channels.map((channel) => (
+                    <li key={channel.id} className="flex items-center gap-3 py-2">
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">{channel.name}</span>
+                      <span
+                        className={cn(
+                          'text-sm',
+                          channel.connected ? 'text-foreground' : 'text-muted-foreground',
+                          channel.needs_reconnect && 'text-destructive',
+                        )}
+                      >
+                        {channel.connected ? 'Connected' : channel.needs_reconnect ? 'Reconnect' : 'Not connected'}
+                      </span>
+                      {!channel.connected && (
+                        <Button
+                          size="sm"
+                          disabled={data.google.state === 'not_set_up'}
+                          onClick={() => void connect(channel.id)}
+                        >
+                          Connect Google
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               </Step>
             </ol>
 

@@ -297,9 +297,11 @@ export type Connections = {
   }
   /** The YouTube Data API key; its value never comes back. */
   youtube: { state: ConnectionState; source: ConnectionSource; error: string | null; key_set: boolean }
+  /** Active channels with a YouTube account, and whether each is signed in to Google. */
+  channels: { id: number; name: string; connected: boolean; needs_reconnect: boolean }[]
   /** Progress of the setup assistant. */
   setup: {
-    steps: { id: 'apis' | 'youtube' | 'google'; done: boolean }[]
+    steps: { id: 'apis' | 'youtube' | 'google' | 'channels'; done: boolean }[]
     done: number
     total: number
     /** True on a first launch: the assistant opens by itself. */

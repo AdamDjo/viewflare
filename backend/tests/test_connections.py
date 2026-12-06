@@ -583,20 +583,21 @@ def test_the_key_can_be_forgotten(client, key_check):
 
 def test_the_assistant_starts_empty_and_follows_the_steps(client, key_check):
     setup = client.get("/api/connections").json()["setup"]
-    assert setup["nothing_set_up"] and setup["done"] == 0 and setup["total"] == 3
+    assert setup["nothing_set_up"] and setup["done"] == 0 and setup["total"] == 4
     after = client.post("/api/connections/setup/apis").json()["setup"]
-    assert [s["done"] for s in after["steps"]] == [True, False, False]
+    assert [s["done"] for s in after["steps"]] == [True, False, False, False]
     assert not after["nothing_set_up"]
     client.put("/api/connections/youtube", json={"api_key": YT_KEY})
     client.post("/api/connections/google/file", content=client_file())
     final = client.get("/api/connections").json()["setup"]
-    assert final["done"] == 3 and [s["id"] for s in final["steps"]] == ["apis", "youtube", "google"]
+    assert final["done"] == 3  # no channel to connect yet
+    assert [s["id"] for s in final["steps"]] == ["apis", "youtube", "google", "channels"]
 
 
 def test_a_key_or_client_proves_step_one(client, key_check):
     client.put("/api/connections/youtube", json={"api_key": YT_KEY})
     steps = client.get("/api/connections").json()["setup"]["steps"]
-    assert [s["done"] for s in steps] == [True, True, False]
+    assert [s["done"] for s in steps] == [True, True, False, False]
 
 
 def test_steps_done_in_env_show_as_done(tmp_path):
@@ -653,3 +654,78 @@ def test_a_key_with_odd_characters_is_refused_before_any_call(client, key_check)
     for odd in ("clé-é", "a\x00b"):
         assert client.put("/api/connections/youtube", json={"api_key": odd}).status_code == 422
     assert not key_check["calls"]
+
+
+# --- the last step: connect each channel ------------------------------------------------
+
+
+def add_channel(tmp_path, name, platform_id="UC1", *, archived=False, connected=None):
+    """A channel with a YouTube account; `connected` None, False (broken) or True."""
+    conn = connect(tmp_path / "data" / "viewflare.db")
+    with conn:
+        channel = conn.execute(
+            "INSERT INTO channels (name, archived_at) VALUES (?, ?)",
+            (name, "2026-01-01" if archived else None),
+        ).lastrowid
+        account = conn.execute(
+            "INSERT INTO accounts (channel_id, platform, platform_id, handle) "
+            "VALUES (?, 'youtube', ?, '@x')",
+            (channel, platform_id),
+        ).lastrowid
+        if connected is not None:
+            conn.execute(
+                "INSERT INTO google_connections "
+                "(account_id, refresh_token, scope, needs_reconnect) "
+                "VALUES (?, 'x', 's', ?)",
+                (account, int(not connected)),
+            )
+    return channel
+
+
+def states(client):
+    body = client.get("/api/connections").json()
+    return body["channels"], body["setup"]["steps"][3]
+
+
+def test_each_channel_is_listed_with_its_state(client):
+    a = add_channel(client.app.state.settings.db_path.parent.parent, "A", "UC1", connected=True)
+    b = add_channel(client.app.state.settings.db_path.parent.parent, "B", "UC2")
+    c = add_channel(client.app.state.settings.db_path.parent.parent, "C", "UC3", connected=False)
+    channels, _ = states(client)
+    assert [(x["id"], x["connected"], x["needs_reconnect"]) for x in channels] == [
+        (a, True, False),
+        (b, False, False),
+        (c, False, True),
+    ]
+
+
+def test_archived_and_unknown_channels_are_left_out(client):
+    root = client.app.state.settings.db_path.parent.parent
+    add_channel(root, "Old", "UC1", archived=True)
+    add_channel(root, "Pending", None)
+    assert states(client)[0] == []
+
+
+def test_last_step_needs_google_and_every_channel(client):
+    root = client.app.state.settings.db_path.parent.parent
+    add_channel(root, "A", "UC1", connected=True)
+    add_channel(root, "B", "UC2")
+    client.post("/api/connections/google/file", content=client_file())
+    assert states(client)[1] == {"id": "channels", "done": False}
+    conn = connect(client.app.state.settings.db_path)
+    with conn:
+        conn.execute(
+            "INSERT INTO google_connections (account_id, refresh_token, scope) "
+            "SELECT id, 'x', 's' FROM accounts WHERE platform_id = 'UC2'"
+        )
+    assert states(client)[1] == {"id": "channels", "done": True}
+
+
+def test_last_step_is_not_done_before_google_is_set_up(client):
+    add_channel(client.app.state.settings.db_path.parent.parent, "A", "UC1", connected=True)
+    assert states(client)[1]["done"] is False
+
+
+def test_the_state_never_holds_a_token(client):
+    add_channel(client.app.state.settings.db_path.parent.parent, "A", "UC1", connected=True)
+    assert "refresh" not in client.get("/api/connections").text

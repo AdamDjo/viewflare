@@ -207,21 +207,56 @@ def status(conn: sqlite3.Connection, base: Settings) -> dict:
         "error": LOST_MESSAGE if youtube_lost else None,
         "key_set": bool(now.youtube_api_key),
     }
+    channels = channel_states(conn)
     return {
         "google": google,
         "mailbox": mailbox,
         "youtube": youtube,
-        "setup": _setup(stored, youtube_from, google_from),
+        "channels": channels,
+        "setup": _setup(stored, youtube_from, google_from, channels),
     }
 
 
-def _setup(stored: dict[str, str], youtube_from: str | None, google_from: str | None) -> dict:
+def channel_states(conn: sqlite3.Connection) -> list[dict]:
+    """Each active channel with a known YouTube account: is it connected to Google?"""
+    states: dict[int, dict] = {}
+    for row in conn.execute(
+        "SELECT channels.id, channels.name, g.account_id AS linked, g.needs_reconnect "
+        "FROM channels JOIN accounts ON accounts.channel_id = channels.id "
+        "AND accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
+        "AND accounts.archived_at IS NULL "
+        "LEFT JOIN google_connections g ON g.account_id = accounts.id "
+        "WHERE channels.archived_at IS NULL ORDER BY channels.created_at, channels.id, accounts.id"
+    ):
+        states.setdefault(
+            row["id"],
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "connected": row["linked"] is not None and not row["needs_reconnect"],
+                "needs_reconnect": bool(row["needs_reconnect"]),
+            },
+        )
+    return list(states.values())
+
+
+def _setup(
+    stored: dict[str, str],
+    youtube_from: str | None,
+    google_from: str | None,
+    channels: list[dict],
+) -> dict:
     """Progress of the setup assistant. Step 1 cannot be seen by the app, so the user says it
     is done; a working key or client proves it as well."""
     steps = [
         {"id": "apis", "done": bool(stored.get(APIS_FLAG) or youtube_from or google_from)},
         {"id": "youtube", "done": bool(youtube_from)},
         {"id": "google", "done": bool(google_from)},
+        # Every channel needs its own sign-in once the Google client is ready.
+        {
+            "id": "channels",
+            "done": bool(google_from and channels and all(c["connected"] for c in channels)),
+        },
     ]
     return {
         "steps": steps,
