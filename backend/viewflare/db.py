@@ -133,6 +133,11 @@ MIGRATIONS: list[str] = [
         message     TEXT
     );
     """,
+    # 7: the public subscriber count, read with each video refresh. NULL until then, or
+    # when the creator hides it.
+    """
+    ALTER TABLE accounts ADD COLUMN subscribers INTEGER;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

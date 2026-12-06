@@ -59,8 +59,14 @@ const DEFAULT_QUERY: Required<Omit<VideoQuery, 'channel_id'>> & { channel_id?: n
   page: 1,
 }
 
+/** The channel a link such as `#/videos?channel=2` asks for. */
+function linkedChannel(): number | undefined {
+  const id = Number(new URLSearchParams(window.location.hash.split('?')[1]).get('channel'))
+  return id > 0 ? id : undefined
+}
+
 export function VideosPage() {
-  const [query, setQuery] = useState(DEFAULT_QUERY)
+  const [query, setQuery] = useState(() => ({ ...DEFAULT_QUERY, channel_id: linkedChannel() }))
   const load = useCallback((signal: AbortSignal) => api.videos(query, signal), [query])
   const { state, reload, refresh } = useRequest(load, RELOAD_MS)
   const [refreshing, setRefreshing] = useState(false)

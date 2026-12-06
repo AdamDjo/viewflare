@@ -1,12 +1,13 @@
 import type { Route, RouteId } from '@/lib/routes'
 
 const PLANS: Partial<Record<RouteId, string>> = {
+  insights: 'What works on each channel: formats, lengths and titles compared, with the reasons behind the advice.',
   comments:
     'Comments waiting for your answer, each with a link to reply on YouTube. ViewFlare itself never replies.',
   inbox: 'Unread emails for each channel’s contact address.',
 }
 
-/** Placeholder for pages planned in the first version but not built yet. */
+/** Placeholder for pages planned but not built yet. */
 export function ComingSoonPage({ route }: { route: Route }) {
   return (
     <section

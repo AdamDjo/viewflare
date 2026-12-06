@@ -10,6 +10,7 @@
     --font-heading: 'Big Shoulders Display Variable', 'Arial Narrow', sans-serif;
     --font-sans: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
     --color-warning: var(--warning);
+    --color-pop: var(--pop);
     --color-rising: var(--rising);
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
@@ -79,6 +80,8 @@
     --chart-4: oklch(0.5 0.17 265);
     --chart-5: oklch(0.66 0.15 72);
     --radius: 0.375rem;
+    /* The accent on a page: the rail colour in light, the primary action in dark. */
+    --pop: var(--sidebar);
     --sidebar: oklch(0.845 0.155 82);
     --sidebar-foreground: oklch(0.22 0.03 265);
     --sidebar-primary: oklch(0.22 0.03 265);
@@ -92,6 +95,7 @@
 }
 
 .dark {
+    --pop: var(--primary);
     --background: oklch(0.17 0.01 265);
     --foreground: oklch(0.95 0.008 250);
     --card: oklch(0.205 0.01 265);

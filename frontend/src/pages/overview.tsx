@@ -1,47 +1,370 @@
-import { useCallback } from 'react'
-import { Plus, RotateCw, ShieldCheck, TriangleAlert } from 'lucide-react'
+import { useCallback, type ReactNode } from 'react'
+import { Flame, Plus, RotateCw, ShieldCheck, Sparkles, TrendingDown, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { Area, AreaChart, ResponsiveContainer, YAxis } from 'recharts'
 
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, type Channel } from '@/lib/api'
+import { api, type LineupChannel, type Overview, type TodayItem } from '@/lib/api'
 import { useRequest } from '@/lib/use-request'
+import { cn } from '@/lib/utils'
+
+// The page reloads this often, so automatic refreshes show up without a click.
+const RELOAD_MS = 60_000
+const numbers = new Intl.NumberFormat('en')
+const percents = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 0 })
+const scores = new Intl.NumberFormat('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto', style: 'short' })
+const LINK = 'font-bold underline decoration-pop decoration-2 underline-offset-4'
 
 export function OverviewPage() {
-  const load = useCallback((signal: AbortSignal) => api.channels(signal), [])
-  const { state, reload } = useRequest(load)
+  const load = useCallback((signal: AbortSignal) => api.overview(signal), [])
+  const { state, reload } = useRequest(load, RELOAD_MS)
 
   if (state.status === 'loading') return <BillSkeleton />
   if (state.status === 'error') return <ApiError onRetry={reload} />
-  if (state.data.length === 0) return <EmptyBill />
-  return <Bill channels={state.data} />
+  const data = state.data
+  if (data.channels.length === 0) return <EmptyBill />
+  return (
+    <div className="mx-auto flex w-full max-w-7xl flex-col">
+      <Freshness data={data} />
+      <Kpis kpis={data.kpis} />
+      <SectionHead title="Today" note="What deserves your attention, most urgent first" />
+      <Today data={data} />
+      <SectionHead title="The lineup" note="Your channels, billed by views gained this month" />
+      <div className="grid grid-cols-1 items-start gap-4 min-[761px]:grid-cols-2 min-[1151px]:grid-cols-[1.35fr_1fr_1fr]">
+        {data.channels.map((channel, index) => (
+          <ChannelCard key={channel.id} channel={channel} rank={index} />
+        ))}
+      </div>
+    </div>
+  )
 }
 
-/** Channels set like a festival lineup. Billing by momentum arrives with video stats. */
-function Bill({ channels }: { channels: Channel[] }) {
+function ago(iso: string) {
+  const minutes = Math.round((Date.parse(iso) - Date.now()) / 60_000)
+  if (Math.abs(minutes) < 60) return relative.format(minutes, 'minute')
+  if (Math.abs(minutes) < 48 * 60) return relative.format(Math.round(minutes / 60), 'hour')
+  return relative.format(Math.round(minutes / 1440), 'day')
+}
+
+function updated(data: Overview) {
+  if (data.youtube_accounts === 0) return 'No YouTube account connected yet'
+  return data.updated_at ? `Updated ${ago(data.updated_at)}` : 'Not refreshed yet'
+}
+
+/** The next refresh, when it is more than a minute away. */
+function upcoming(iso: string | null) {
+  return iso && Date.parse(iso) - Date.now() > 60_000 ? iso : null
+}
+
+function Freshness({ data }: { data: Overview }) {
+  const next = upcoming(data.next_run_at)
   return (
-    <section aria-labelledby="bill-title" className="flex flex-col gap-6">
-      <h2 id="bill-title" className="sr-only">
-        Your channels
-      </h2>
-      <ul className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
-        {channels.map((channel) => (
-          <li key={channel.id} className="font-heading text-5xl leading-none font-extrabold uppercase">
-            {channel.name}
-          </li>
-        ))}
-      </ul>
-      <p className="max-w-prose text-muted-foreground">
-        Channels move up the bill by how fast their videos grow, once video stats are collected.
-      </p>
-      <div>
-        <Button asChild variant="outline">
-          <a href="#/settings">
-            <Plus />
-            Add a channel
-          </a>
-        </Button>
-      </div>
+    <a href="#/videos" className="mb-4 flex items-center gap-2 self-end text-sm text-muted-foreground tabular-nums hover:text-foreground">
+      <span aria-hidden="true" className={cn('size-2 rounded-full', data.updated_at ? 'bg-rising' : 'bg-muted-foreground/50')} />
+      {updated(data)}
+      {next && ` · next refresh ${ago(next)}`}
+    </a>
+  )
+}
+
+function SectionHead({ title, note }: { title: string; note: string }) {
+  return (
+    <div className="mt-8 mb-3 flex flex-wrap items-baseline gap-x-3">
+      <h2 className="font-heading text-2xl font-extrabold uppercase">{title}</h2>
+      <p className="text-sm text-muted-foreground">{note}</p>
+    </div>
+  )
+}
+
+function Kpis({ kpis }: { kpis: Overview['kpis'] }) {
+  const change = kpis.views_change
+  return (
+    <section aria-label="Last 7 days" className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border min-[761px]:grid-cols-4">
+      <Kpi href="#/videos" label="Views · 7 days" value={kpis.views === null ? '—' : numbers.format(kpis.views)}>
+        {change !== null ? (
+          <>
+            <span className={cn('font-bold', change < 0 ? 'text-destructive' : 'text-rising')}>
+              {change < 0 ? '▼' : '▲'} {percents.format(Math.abs(change))}
+            </span>{' '}
+            vs previous 7 days
+          </>
+        ) : kpis.views === null ? (
+          'no history yet'
+        ) : kpis.views_complete ? (
+          'no earlier week to compare yet'
+        ) : (
+          'partial · history still filling'
+        )}
+      </Kpi>
+      <Kpi href="#/videos" label="Videos published" value={numbers.format(kpis.published)}>
+        {`${numbers.format(kpis.published_previous)} the week before · ${kpis.published_channels} of ${kpis.channels} channels`}
+      </Kpi>
+      <Kpi href="#/videos" label="Rising now" value={numbers.format(kpis.rising)}>
+        {kpis.rising === 1 ? 'video above its normal pace' : 'videos above their normal pace'}
+      </Kpi>
+      <a href="#/settings" className="bg-card px-5 py-4 hover:bg-muted">
+        <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Subscribers &amp; watch time</div>
+        <div className="py-2 text-xl font-semibold text-muted-foreground">🔒 Studio data</div>
+        <div className="text-xs text-muted-foreground">
+          Needs Google sign-in, coming later. <span className={cn(LINK, 'text-foreground')}>Settings</span>
+        </div>
+      </a>
     </section>
+  )
+}
+
+function Kpi({ href, label, value, children }: { href: string; label: string; value: string; children: ReactNode }) {
+  return (
+    <a href={href} className="bg-card px-5 py-4 hover:bg-muted">
+      <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{label}</div>
+      <div className="font-heading text-4xl font-extrabold tabular-nums">{value}</div>
+      <div className="text-xs text-muted-foreground">{children}</div>
+    </a>
+  )
+}
+
+const KINDS: Record<TodayItem['kind'], { icon: LucideIcon; tone: string }> = {
+  rising: { icon: Flame, tone: 'bg-rising/12 text-rising' },
+  sinking: { icon: TrendingDown, tone: 'bg-destructive/10 text-destructive' },
+  launch: { icon: Sparkles, tone: 'bg-pop/25 text-foreground' },
+  problem: { icon: TriangleAlert, tone: 'bg-warning/12 text-warning' },
+}
+
+/** Links inside the app stay in the tab; links to YouTube open a new one. */
+const external = (href: string) => (href.startsWith('#') ? {} : { target: '_blank', rel: 'noreferrer' })
+
+function Today({ data }: { data: Overview }) {
+  if (data.today.length === 0) {
+    return (
+      <p className="rounded-lg border bg-card p-5 text-muted-foreground">
+        <span className="font-semibold text-foreground">Nothing urgent.</span> {updated(data)}.
+      </p>
+    )
+  }
+  return (
+    <ul className="overflow-hidden rounded-lg border bg-card">
+      {data.today.map((item, index) => {
+        const { icon: Icon, tone } = KINDS[item.kind]
+        return (
+          <li
+            key={`${index}-${item.kind}-${item.href}`}
+            className="grid grid-cols-[2.25rem_1fr] items-center gap-x-3.5 gap-y-2 border-b px-4 py-3 last:border-b-0 hover:bg-muted min-[761px]:grid-cols-[2.25rem_3.5rem_1fr_auto]"
+          >
+            <span className={cn('grid size-9 place-items-center rounded-lg', tone)}>
+              <Icon className="size-4.5" aria-hidden="true" />
+            </span>
+            {item.thumbnail_url ? (
+              <img src={item.thumbnail_url} alt="" className="hidden h-8 w-14 rounded-sm object-cover min-[761px]:block" />
+            ) : (
+              <span className="hidden min-[761px]:block" />
+            )}
+            <a href={item.href} {...external(item.href)} className="min-w-0">
+              <span className="block font-semibold">{item.title}</span>
+              <span className="mt-0.5 block text-sm text-muted-foreground">
+                {item.channel && (
+                  <span className="mr-1.5 rounded-full bg-muted px-2 py-0.5 text-xs font-bold">{item.channel}</span>
+                )}
+                {item.detail}
+              </span>
+            </a>
+            <Button
+              asChild
+              variant={item.kind === 'rising' ? 'default' : 'outline'}
+              className="col-start-2 justify-self-start min-[761px]:col-start-auto"
+            >
+              <a href={item.action.href} {...external(item.action.href)}>
+                {item.action.label}
+              </a>
+            </Button>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+const BILLING = ['★ Headliner', 'Main stage', 'Opening act']
+
+function momentum(channel: LineupChannel): { text: string; tone: string } {
+  const change = channel.change === null ? '' : percents.format(Math.abs(channel.change))
+  switch (channel.momentum) {
+    case 'up':
+      return { text: `🔥 +${change} views this month`, tone: 'bg-rising/12 text-rising' }
+    case 'down':
+      return { text: `↓ −${change} views this month`, tone: 'bg-destructive/10 text-destructive' }
+    case 'steady':
+      return { text: '→ steady this month', tone: 'bg-muted text-muted-foreground' }
+    case 'new':
+      return { text: '✨ new channel', tone: 'bg-pop/25 text-foreground' }
+    case 'no_youtube':
+      return { text: 'no YouTube account', tone: 'bg-muted text-muted-foreground' }
+    default:
+      return { text: 'history still filling', tone: 'bg-muted text-muted-foreground' }
+  }
+}
+
+function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }) {
+  const head = rank === 0
+  const badge = momentum(channel)
+  const videos = `#/videos?channel=${channel.id}`
+  const subscribers = channel.subscribers
+  const star = channel.star
+  return (
+    <article
+      className={cn(
+        'flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card',
+        head && 'border-2 border-foreground shadow-[6px_6px_0_var(--pop)] min-[761px]:col-span-2 min-[1151px]:col-span-1',
+      )}
+    >
+      <div
+        className={cn(
+          'px-4 py-1.5 font-heading text-sm font-extrabold tracking-widest uppercase',
+          head ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground',
+        )}
+      >
+        {BILLING[Math.min(rank, BILLING.length - 1)]}
+      </div>
+      <a href={videos} className="flex items-center gap-3 px-4 pt-4 pb-1.5 hover:underline">
+        {channel.avatar_url ? (
+          <img src={channel.avatar_url} alt="" className="size-12 rounded-full border-2 border-foreground object-cover" />
+        ) : (
+          <span aria-hidden="true" className="grid size-12 place-items-center rounded-full border-2 border-foreground font-heading text-xl font-extrabold uppercase">
+            {channel.name.slice(0, 1)}
+          </span>
+        )}
+        <div className="min-w-0">
+          <h3 className={cn('font-heading leading-none font-extrabold break-words uppercase', head ? 'text-4xl' : 'text-2xl')}>
+            {channel.name}
+          </h3>
+          <span className={cn('mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-bold', badge.tone)}>{badge.text}</span>
+        </div>
+      </a>
+
+      {channel.momentum !== 'no_youtube' && (
+        <>
+          <Sparkline channel={channel} filled={head} />
+          <a href={videos} className="flex flex-wrap justify-between gap-x-3 px-4 pt-2 pb-2.5 text-xs text-muted-foreground tabular-nums">
+            <span>
+              Views · last 30 days{!channel.views_complete && ' (partial)'}
+              {channel.daily_views.length >= 2 && channel.daily_views.length < 30 && ` · curve: ${channel.daily_views.length} days`}
+            </span>
+            <b className="text-foreground">
+              {channel.views_30d === null ? '—' : numbers.format(channel.views_30d)} views · {channel.videos_30d}{' '}
+              {channel.videos_30d === 1 ? 'new video' : 'new videos'}
+            </b>
+          </a>
+        </>
+      )}
+
+      {star && (
+        <a
+          href={star.url}
+          target="_blank"
+          rel="noreferrer"
+          className={cn('mx-4 grid items-center gap-3 rounded-lg bg-muted p-2.5', head ? 'grid-cols-[10rem_1fr]' : 'grid-cols-[7.5rem_1fr]')}
+        >
+          {star.thumbnail_url ? <img src={star.thumbnail_url} alt="" className="aspect-video w-full rounded object-cover" /> : <span />}
+          <div className="min-w-0">
+            <div className="text-[0.6875rem] font-bold tracking-wide text-muted-foreground uppercase">{star.label}</div>
+            <div className="mt-0.5 mb-1.5 line-clamp-2 text-sm leading-snug font-semibold">{star.title}</div>
+            <div className={cn('font-heading text-2xl leading-none font-extrabold', star.score !== null && star.score >= 1 && 'text-rising')}>
+              {star.score !== null ? `×${scores.format(star.score)}` : numbers.format(star.views ?? 0)}{' '}
+              <small className="font-sans text-xs font-semibold text-muted-foreground">
+                {star.score !== null ? 'your normal' : 'views'}
+              </small>
+            </div>
+          </div>
+        </a>
+      )}
+
+      {channel.advice && (
+        <div className="mx-4 mt-3 rounded-r-lg border-l-4 border-pop bg-pop/20 px-3.5 py-3 text-sm">
+          <b className="mb-0.5 block text-[0.6875rem] tracking-wide uppercase">{channel.advice.title}</b>
+          {channel.advice.text}
+          <br />
+          <a href="#/insights" className={cn(LINK, 'mt-1.5 inline-block')}>
+            See why in Insights →
+          </a>
+        </div>
+      )}
+
+      {channel.momentum !== 'no_youtube' && channel.video_count < channel.min_videos && (
+        <a href={videos} className="mx-4 block rounded-lg border-[1.5px] border-dashed p-3.5 text-sm text-muted-foreground">
+          <b className="block text-foreground">Too early to compare.</b>
+          After {channel.min_videos} videos, ViewFlare learns this channel's normal and shows its star video and advice.
+          <Bar share={channel.video_count / channel.min_videos} tone="bg-pop" className="mt-2.5" />
+          <span className="mt-1.5 block text-xs">
+            {channel.video_count} of {channel.min_videos} videos
+          </span>
+        </a>
+      )}
+
+      {channel.momentum === 'no_youtube' ? (
+        <p className="px-4 pt-2 pb-4 text-sm text-muted-foreground">
+          Figures need a YouTube account. <a href="#/settings" className={cn(LINK, 'text-foreground')}>Settings</a>
+        </p>
+      ) : (
+        <a href="#/settings" className="grid gap-2 px-4 pt-3.5 pb-4 text-xs text-muted-foreground tabular-nums">
+          <span className="flex justify-between gap-3">
+            <span>{head ? 'Monetization · subscribers' : 'Subscribers'}</span>
+            <b className="text-foreground">
+              {subscribers === null ? 'not available yet' : `${numbers.format(subscribers)} / ${numbers.format(channel.subscribers_goal)}`}
+            </b>
+          </span>
+          <Bar share={(subscribers ?? 0) / channel.subscribers_goal} tone="bg-foreground" />
+          {head && (
+            <span className="flex justify-between gap-3">
+              <span>Watch hours (12 months)</span>
+              <b className="text-foreground">🔒 needs Studio</b>
+            </span>
+          )}
+        </a>
+      )}
+    </article>
+  )
+}
+
+function Bar({ share, tone, className }: { share: number; tone: string; className?: string }) {
+  return (
+    <span aria-hidden="true" className={cn('block h-1.5 overflow-hidden rounded-full bg-muted', className)}>
+      <span className={cn('block h-full rounded-full', tone)} style={{ width: `${Math.min(100, share * 100)}%` }} />
+    </span>
+  )
+}
+
+function Sparkline({ channel, filled }: { channel: LineupChannel; filled: boolean }) {
+  if (channel.daily_views.length < 2) {
+    return <p className="px-4 pt-2 text-xs text-muted-foreground">The daily curve appears after 2 full days of history.</p>
+  }
+  const data = channel.daily_views.map(([time, views]) => ({ time, views }))
+  const gradient = `spark-${channel.id}`
+  return (
+    <div
+      role="img"
+      aria-label={`Daily views of ${channel.name} over ${data.length} days`}
+      className={cn('px-4 pt-1', filled ? 'h-[4.5rem]' : 'h-[3.75rem]')}
+    >
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={data} margin={{ top: 3, right: 0, bottom: 1, left: 0 }}>
+          <defs>
+            <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="var(--pop)" stopOpacity={0.55} />
+              <stop offset="1" stopColor="var(--pop)" stopOpacity={0} />
+            </linearGradient>
+          </defs>
+          <YAxis hide domain={[0, 'dataMax']} />
+          <Area
+            dataKey="views"
+            type="linear"
+            stroke="var(--foreground)"
+            strokeWidth={2.5}
+            fill={filled ? `url(#${gradient})` : 'none'}
+            isAnimationActive={false}
+          />
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
   )
 }
 
