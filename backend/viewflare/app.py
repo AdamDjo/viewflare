@@ -25,6 +25,7 @@ from viewflare import (
     changes,
     comments,
     connections,
+    discord,
     emails,
     features,
     history,
@@ -115,6 +116,19 @@ class YouTubeKey(BaseModel):
     """The YouTube Data API key pasted in the assistant."""
 
     api_key: str = Field(max_length=connections.MAX_VALUE_CHARS, repr=False)
+
+
+class DiscordSetup(BaseModel):
+    """What the Discord form sends. A blank webhook URL keeps the one already saved."""
+
+    webhook_url: str = Field(default="", max_length=connections.MAX_VALUE_CHARS, repr=False)
+    time: str = Field(default=discord.DEFAULT_TIME, max_length=5)
+
+
+class DiscordTest(BaseModel):
+    """Send a test to this webhook URL, or to the saved one when blank."""
+
+    webhook_url: str = Field(default="", max_length=connections.MAX_VALUE_CHARS, repr=False)
 
 
 class AccountUpdate(BaseModel):
@@ -829,6 +843,80 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             with conn:
                 conn.execute("DELETE FROM job_runs WHERE job = ?", (emails.JOB,))
             return _connections(conn)
+        finally:
+            conn.close()
+
+    @api.put("/connections/discord", dependencies=[Depends(local_changes_only)])
+    def put_discord(setup: DiscordSetup) -> dict:
+        """Save the webhook URL and the time of the daily summary. Sends nothing."""
+        conn = connect(settings.db_path)
+        try:
+            try:
+                time_of_day = discord.clean_time(setup.time)
+            except discord.SetupError as exc:
+                raise _bad_request("time", str(exc)) from exc
+            values = {"discord_time": time_of_day}
+            if setup.webhook_url.strip():
+                _not_from_env("env" if settings.discord_webhook_url else None)
+                try:
+                    values["discord_webhook_url"] = discord.clean_webhook(setup.webhook_url)
+                except discord.SetupError as exc:
+                    raise _bad_request("webhook_url", str(exc)) from exc
+            elif not current(conn).discord_webhook_url:
+                raise _bad_request("webhook_url", "Paste the webhook URL copied from Discord.")
+            connections.save(conn, settings, values)
+            return _connections(conn)
+        finally:
+            conn.close()
+
+    @api.delete("/connections/discord", dependencies=[Depends(local_changes_only)])
+    def delete_discord() -> dict:
+        """Forget the Discord webhook saved in the app: no more daily summary."""
+        _not_from_env("env" if settings.discord_webhook_url else None)
+        conn = connect(settings.db_path)
+        try:
+            connections.forget(conn, ("discord_webhook_url",))
+            with conn:
+                conn.execute("DELETE FROM job_runs WHERE job = ?", (discord.JOB,))
+            return _connections(conn)
+        finally:
+            conn.close()
+
+    last_discord_test = [float("-inf")]
+
+    @api.post("/connections/discord/test", dependencies=[Depends(local_changes_only)])
+    def test_discord(test: DiscordTest) -> dict[str, bool]:
+        """Send today's summary now, marked as a test, to the typed or the saved webhook."""
+        conn = connect(settings.db_path)
+        try:
+            if test.webhook_url.strip():
+                try:
+                    url = discord.clean_webhook(test.webhook_url)
+                except discord.SetupError as exc:
+                    raise _bad_request("webhook_url", str(exc)) from exc
+            else:
+                url = current(conn).discord_webhook_url
+                if not url:
+                    raise _bad_request("webhook_url", "Paste the webhook URL copied from Discord.")
+            now = time.monotonic()
+            if now - last_discord_test[0] < KEY_TEST_COOLDOWN_SECONDS:
+                raise _bad_request(None, "Wait a few seconds, then try again.", status=429)
+            last_discord_test[0] = now
+            text = "*Test from ViewFlare*\n" + discord.preview(conn)["text"]
+            try:
+                discord.send(url, text[: discord.MAX_CHARS])
+            except discord.DiscordError as exc:
+                raise _bad_request(None, str(exc), status=400) from exc
+            return {"sent": True}
+        finally:
+            conn.close()
+
+    @api.get("/summary")
+    def get_summary() -> dict:
+        """Today's summary, the same one Discord gets. Reads the database only."""
+        conn = connect(settings.db_path)
+        try:
+            return discord.preview(conn)
         finally:
             conn.close()
 

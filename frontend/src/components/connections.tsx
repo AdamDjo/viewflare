@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from 'react'
-import { Check, Copy, Ellipsis, ExternalLink, FileJson, LoaderCircle, Pencil, Trash2, TriangleAlert } from 'lucide-react'
+import { Check, Copy, Ellipsis, ExternalLink, FileJson, LoaderCircle, Pencil, Send, Trash2, TriangleAlert } from 'lucide-react'
 
+import { DiscordDialog } from '@/components/discord-connection'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import {
@@ -43,7 +44,14 @@ const STATE_LABELS: Record<ConnectionState, string> = {
   error: 'Error',
 }
 
-type Which = 'google' | 'mailbox' | 'youtube'
+type Which = 'google' | 'mailbox' | 'youtube' | 'discord'
+
+const REMOVED: Record<Which, string> = {
+  google: 'Google client removed.',
+  youtube: 'YouTube key removed.',
+  mailbox: 'Mailbox removed.',
+  discord: 'Discord removed. No more daily summary.',
+}
 
 /** Settings > Connections: one row for Google, one for the mailbox. */
 export function ConnectionsSection({ notify }: { notify: (text: string) => void }) {
@@ -56,10 +64,26 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
   async function forget(which: Which) {
     setFailure(null)
     try {
-      await (which === 'google' ? api.forgetGoogle() : which === 'youtube' ? api.forgetYouTubeKey() : api.forgetMailbox())
-      notify(which === 'google' ? 'Google client removed.' : which === 'youtube' ? 'YouTube key removed.' : 'Mailbox removed.')
+      const forgets = {
+        google: api.forgetGoogle,
+        youtube: api.forgetYouTubeKey,
+        mailbox: api.forgetMailbox,
+        discord: api.forgetDiscord,
+      }
+      await forgets[which]()
+      notify(REMOVED[which])
       announceConnectionsChanged()
       refresh()
+    } catch (caught) {
+      setFailure(caught instanceof Error ? caught.message : String(caught))
+    }
+  }
+
+  async function testDiscord() {
+    setFailure(null)
+    try {
+      await api.testDiscord()
+      notify('Test sent. Look in your Discord channel.')
     } catch (caught) {
       setFailure(caught instanceof Error ? caught.message : String(caught))
     }
@@ -113,6 +137,18 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
               onOpen={() => setOpen('mailbox')}
               onForget={() => forget('mailbox')}
             />
+            <ConnectionRow
+              name="Discord"
+              detail={
+                state.data.discord.state === 'not_set_up'
+                  ? 'Morning summary in your Discord server'
+                  : `Summary every day at ${state.data.discord.time}`
+              }
+              info={state.data.discord}
+              onOpen={() => setOpen('discord')}
+              onForget={() => forget('discord')}
+              onTest={() => void testDiscord()}
+            />
           </ul>
           <Dialog open={open === 'youtube'} onOpenChange={(next) => !next && setOpen(null)}>
             <DialogContent>
@@ -154,6 +190,18 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
               refresh()
             }}
           />
+          <DiscordDialog
+            key={`discord-${open === 'discord'}`}
+            open={open === 'discord'}
+            data={state.data}
+            notify={notify}
+            onClose={() => setOpen(null)}
+            onSaved={() => {
+              setOpen(null)
+              notify('Discord summary saved.')
+              refresh()
+            }}
+          />
         </>
       )}
     </section>
@@ -166,12 +214,15 @@ function ConnectionRow({
   info,
   onOpen,
   onForget,
+  onTest,
 }: {
   name: string
   detail: string
   info: { state: ConnectionState; source: ConnectionSource; error: string | null }
   onOpen: () => void
   onForget: () => void
+  /** A "Send a test" action, for connections that send something. */
+  onTest?: () => void
 }) {
   return (
     <li className="flex items-center gap-3 py-3">
@@ -202,6 +253,12 @@ function ConnectionRow({
               <Pencil aria-hidden="true" />
               {info.source === 'env' ? 'Show' : 'Change'}
             </DropdownMenuItem>
+            {onTest && (
+              <DropdownMenuItem onSelect={onTest}>
+                <Send aria-hidden="true" />
+                Send a test
+              </DropdownMenuItem>
+            )}
             {info.source === 'app' && (
               <DropdownMenuItem onSelect={onForget}>
                 <Trash2 aria-hidden="true" />
