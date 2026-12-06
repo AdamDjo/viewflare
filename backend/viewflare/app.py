@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from viewflare import (
     __version__,
+    comments,
     features,
     history,
     overview,
@@ -668,6 +669,18 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         finally:
             conn.close()
 
+    @api.get("/comments")
+    def list_comments() -> dict:
+        """The comments to answer of every active channel, questions first.
+
+        Reads the database only: it never spends API quota.
+        """
+        conn = connect(settings.db_path)
+        try:
+            return {"channels": comments.list_by_channel(conn)}
+        finally:
+            conn.close()
+
     @api.get("/videos")
     def list_videos(query: Annotated[VideoQuery, Query()]) -> dict:
         """One page of videos of every active YouTube account, filtered and sorted.
@@ -697,6 +710,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             except videos.RefreshRunning as exc:
                 raise _bad_request(None, str(exc), status=409) from exc
             studio.sync_all(conn, settings, force=True)  # errors are kept on the connection
+            comments.sync_all(conn, settings.youtube_api_key)  # errors are kept on the account
             return _list_videos(conn, VideoQuery(), settings)
         finally:
             conn.close()

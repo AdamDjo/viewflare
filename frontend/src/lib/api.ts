@@ -130,7 +130,7 @@ export type VideoChannel = {
 
 /** One line of the Today list. */
 export type TodayItem = {
-  kind: 'rising' | 'sinking' | 'launch' | 'problem'
+  kind: 'rising' | 'sinking' | 'launch' | 'comments' | 'problem'
   title: string
   detail: string
   channel: string | null
@@ -184,6 +184,37 @@ export type Overview = {
   today: TodayItem[]
   channels: LineupChannel[]
 }
+
+/** A comment the channel owner has not replied to. */
+export type CommentToAnswer = {
+  id: string
+  author: string
+  text: string
+  published_at: string
+  likes: number
+  /** Looks like a question: a question mark, or a question word first. */
+  is_question: boolean
+  video_title: string
+  /** Opens the comment on YouTube, where the reply is written. ViewFlare never replies. */
+  url: string
+}
+
+/** A channel with its comments to answer, questions first. */
+export type CommentChannel = {
+  id: number
+  name: string
+  avatar_url: string | null
+  /** False when the channel switched "Comments to answer" off in Settings. */
+  enabled: boolean
+  synced_at: string | null
+  error: string | null
+  total: number
+  questions: number
+  /** The first of them; `total` counts all. */
+  comments: CommentToAnswer[]
+}
+
+export type CommentList = { channels: CommentChannel[] }
 
 export type VideoSort = 'published' | 'views' | 'views_24h' | 'likes' | 'comments'
 
@@ -276,6 +307,8 @@ export const api = {
   /** Forget a channel's Google connection and the Studio figures it fetched. */
   disconnectGoogle: (channelId: number) => sendJson<{ connected: false }>('DELETE', `/channels/${channelId}/google`, {}),
   updateAccount: (id: number, update: AccountUpdate) => sendJson<Account>('PATCH', `/accounts/${id}`, update),
+  /** Comments to answer; reading them spends no API quota. */
+  comments: (signal?: AbortSignal) => getJson<CommentList>('/comments', signal),
   /** Stored videos; reading them spends no API quota. */
   videos: (query: VideoQuery, signal?: AbortSignal) => getJson<VideoList>(`/videos${videoParams(query)}`, signal),
   /** Fetch every video's stats from YouTube now. */

@@ -84,7 +84,12 @@ def test_channels_lists_active_channels_only(tmp_path):
             "banner_url": None,
             "archived_at": None,
             "accounts": [],
-            "features": {"video_stats": True, "stats_history": True, "studio_metrics": True},
+            "features": {
+                "video_stats": True,
+                "stats_history": True,
+                "studio_metrics": True,
+                "comments_to_answer": True,
+            },
         }
     ]
 
