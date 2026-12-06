@@ -1,263 +1,66 @@
 """SQLite database: connection and schema migrations.
 
-The schema version is stored in `PRAGMA user_version`. Each entry of MIGRATIONS moves the
-database one version up. Never edit a migration that has shipped: add a new one.
+Each migration is one file in `viewflare/migrations/`, named `<id>_<short_name>.py`, with an
+`SQL` string. The database remembers which ones ran, by name, in `schema_migrations`; the
+missing ones are applied in name order, each in its own transaction. Never edit a migration
+that has shipped: add a new one. See CONTRIBUTING.md.
 """
 
 from __future__ import annotations
 
+import importlib
+import pkgutil
+import re
 import sqlite3
+from dataclasses import dataclass
 from pathlib import Path
 
-MIGRATIONS: list[str] = [
-    # 1: channels and the platform accounts linked to them.
-    # Accounts are identified by (platform, platform_id), never by name, so renaming a
-    # channel or moving an account to another channel keeps its history.
-    """
-    CREATE TABLE channels (
-        id          INTEGER PRIMARY KEY,
-        name        TEXT NOT NULL,
-        email_alias TEXT,
-        archived_at TEXT,
-        created_at  TEXT NOT NULL DEFAULT (datetime('now'))
-    );
+from . import migrations as migrations_package
 
-    CREATE TABLE accounts (
-        id          INTEGER PRIMARY KEY,
-        channel_id  INTEGER REFERENCES channels (id) ON DELETE SET NULL,
-        platform    TEXT NOT NULL CHECK (platform IN ('youtube', 'tiktok', 'instagram')),
-        platform_id TEXT NOT NULL,
-        url         TEXT,
-        created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-        UNIQUE (platform, platform_id)
-    );
+NAME_PATTERN = re.compile(r"^[0-9]{8}_[0-9]{4}_[a-z0-9_]+$")
 
-    CREATE INDEX accounts_channel_id ON accounts (channel_id);
-    """,
-    # 2: channel details fetched from YouTube, and accounts known only by their @handle.
-    # TikTok and Instagram accounts are stored from their link before those platforms are
-    # connected: platform_id stays NULL until the platform's API gives it.
-    """
-    ALTER TABLE channels ADD COLUMN description TEXT;
-    ALTER TABLE channels ADD COLUMN avatar_url TEXT;
-    ALTER TABLE channels ADD COLUMN banner_url TEXT;
+# The migrations that were a numbered list before they became files. A database made by that
+# code only stores a number N (`PRAGMA user_version`): it is carried over by recording the
+# first N of these names as applied. Frozen: never add to it.
+LEGACY_NAMES: tuple[str, ...] = (
+    "0001_channels",
+    "0002_youtube_details_handles",
+    "0003_archive_account",
+    "0004_videos_and_quota",
+    "0005_video_length",
+    "0006_history_and_trends",
+    "0007_subscriber_count",
+    "0008_channel_features",
+    "0009_google_studio",
+    "0010_comments_to_answer",
+    "0011_unread_emails",
+    "0012_change_log",
+    "0013_app_settings",
+    "0014_google_oauth_intent",
+)
 
-    CREATE TABLE accounts_v2 (
-        id          INTEGER PRIMARY KEY,
-        channel_id  INTEGER REFERENCES channels (id) ON DELETE SET NULL,
-        platform    TEXT NOT NULL CHECK (platform IN ('youtube', 'tiktok', 'instagram')),
-        platform_id TEXT,
-        handle      TEXT,
-        url         TEXT,
-        created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-        UNIQUE (platform, platform_id),
-        CHECK (platform_id IS NOT NULL OR handle IS NOT NULL)
-    );
-    INSERT INTO accounts_v2 (id, channel_id, platform, platform_id, url, created_at)
-        SELECT id, channel_id, platform, platform_id, url, created_at FROM accounts;
-    DROP TABLE accounts;
-    ALTER TABLE accounts_v2 RENAME TO accounts;
 
-    CREATE INDEX accounts_channel_id ON accounts (channel_id);
-    -- One pending account per handle; once connected, the platform ID is what counts.
-    CREATE UNIQUE INDEX accounts_pending_handle ON accounts (platform, handle)
-        WHERE platform_id IS NULL;
-    """,
-    # 3: archive an account on its own. An archived account keeps its channel and its
-    # history; it is only hidden from the dashboard until it is restored.
-    """
-    ALTER TABLE accounts ADD COLUMN archived_at TEXT;
-    """,
-    # 4: public stats of every video, and the API quota spent each day.
-    # Videos belong to an account, not a channel, so moving an account moves its videos.
-    # Counts are NULL when the platform hides them (likes hidden, comments turned off).
-    """
-    ALTER TABLE accounts ADD COLUMN videos_synced_at TEXT;
-    ALTER TABLE accounts ADD COLUMN videos_error TEXT;
+@dataclass(frozen=True)
+class Migration:
+    name: str
+    sql: str
 
-    CREATE TABLE videos (
-        id            INTEGER PRIMARY KEY,
-        account_id    INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
-        platform_id   TEXT NOT NULL,
-        title         TEXT NOT NULL,
-        published_at  TEXT NOT NULL,
-        thumbnail_url TEXT,
-        views         INTEGER,
-        likes         INTEGER,
-        comments      INTEGER,
-        synced_at     TEXT NOT NULL,
-        UNIQUE (account_id, platform_id)
-    );
-    CREATE INDEX videos_account_published ON videos (account_id, published_at);
 
-    -- Quota units spent per platform and per quota day (for YouTube, a Pacific time day).
-    CREATE TABLE api_usage (
-        platform TEXT NOT NULL,
-        day      TEXT NOT NULL,
-        units    INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (platform, day)
-    );
-    """,
-    # 5: video length, to tell Shorts from long videos. NULL until the next refresh.
-    """
-    ALTER TABLE videos ADD COLUMN duration_seconds INTEGER;
-    """,
-    # 6: history of every video's counters, the figures computed from it, and the record of
-    # the automatic refresh. A video that leaves its channel is first marked removed, so one
-    # odd reply or a short spell as private does not erase its history.
-    # Snapshot times are Unix seconds; the stats already stored become the first snapshot.
-    """
-    ALTER TABLE videos ADD COLUMN removed_at TEXT;
-    ALTER TABLE videos ADD COLUMN views_24h INTEGER;
-    ALTER TABLE videos ADD COLUMN rising INTEGER NOT NULL DEFAULT 0;
-    ALTER TABLE videos ADD COLUMN score REAL;
-    ALTER TABLE videos ADD COLUMN score_peers INTEGER;
+def load_migrations() -> list[Migration]:
+    """Every migration file, sorted by name. Works from the source tree and once installed."""
+    found = []
+    for module in pkgutil.iter_modules(migrations_package.__path__):
+        if module.name not in LEGACY_NAMES and not NAME_PATTERN.match(module.name):
+            raise RuntimeError(
+                f"Migration file '{module.name}' is badly named: "
+                "use <YYYYMMDD>_<HHMM>_<short_name>.py (see CONTRIBUTING.md)."
+            )
+        loaded = importlib.import_module(f"{migrations_package.__name__}.{module.name}")
+        found.append(Migration(module.name, loaded.SQL))
+    return sorted(found, key=lambda migration: migration.name)
 
-    CREATE TABLE video_snapshots (
-        video_id INTEGER NOT NULL REFERENCES videos (id) ON DELETE CASCADE,
-        taken_at INTEGER NOT NULL,
-        views    INTEGER,
-        likes    INTEGER,
-        comments INTEGER,
-        PRIMARY KEY (video_id, taken_at)
-    ) WITHOUT ROWID;
-    INSERT INTO video_snapshots (video_id, taken_at, views, likes, comments)
-        SELECT id, CAST(strftime('%s', synced_at) AS INTEGER), views, likes, comments FROM videos;
 
-    -- The latest run of each background job. `finished_at` is NULL while it runs.
-    CREATE TABLE job_runs (
-        job         TEXT PRIMARY KEY,
-        started_at  TEXT NOT NULL,
-        finished_at TEXT,
-        ok          INTEGER,
-        message     TEXT
-    );
-    """,
-    # 7: the public subscriber count, read with each video refresh. NULL until then, or
-    # when the creator hides it.
-    """
-    ALTER TABLE accounts ADD COLUMN subscribers INTEGER;
-    """,
-    # 8: features switched on or off per channel (see features.py). Only choices are stored;
-    # a feature with no row is on. Linked by channel ID, so a rename or a move keeps them.
-    """
-    CREATE TABLE channel_features (
-        channel_id INTEGER NOT NULL REFERENCES channels (id) ON DELETE CASCADE,
-        feature    TEXT NOT NULL,
-        enabled    INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-        PRIMARY KEY (channel_id, feature)
-    ) WITHOUT ROWID;
-    """,
-    # 9: Google sign-in and Studio metrics. A connection belongs to a YouTube account, so a
-    # move to another channel keeps it. Tokens are stored encrypted (see vault.py); a state
-    # row lives only between the click on "Connect" and Google's reply. Daily reach rows
-    # come from the YouTube Reporting API; the figures per video are computed from them.
-    """
-    CREATE TABLE google_connections (
-        account_id        INTEGER PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE,
-        refresh_token     TEXT NOT NULL,
-        access_token      TEXT,
-        access_expires_at INTEGER,
-        scope             TEXT NOT NULL,
-        connected_at      TEXT NOT NULL DEFAULT (datetime('now')),
-        needs_reconnect   INTEGER NOT NULL DEFAULT 0,
-        studio_synced_at  TEXT,
-        studio_error      TEXT,
-        reporting_job_id  TEXT,
-        reach_after       TEXT
-    );
-
-    CREATE TABLE google_oauth_states (
-        state         TEXT PRIMARY KEY,
-        account_id    INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
-        code_verifier TEXT NOT NULL,
-        created_at    INTEGER NOT NULL
-    );
-
-    CREATE TABLE video_reach_days (
-        account_id        INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
-        video_platform_id TEXT NOT NULL,
-        day               TEXT NOT NULL,
-        impressions       INTEGER NOT NULL,
-        clicks            REAL NOT NULL,
-        PRIMARY KEY (account_id, video_platform_id, day)
-    ) WITHOUT ROWID;
-
-    CREATE TABLE video_studio_stats (
-        video_id           INTEGER PRIMARY KEY REFERENCES videos (id) ON DELETE CASCADE,
-        ctr                REAL,
-        impressions        INTEGER,
-        avg_view_seconds   REAL,
-        subscribers_gained INTEGER,
-        updated_at         TEXT NOT NULL
-    );
-    """,
-    # 10: comments waiting for an answer (see comments.py). Only the comments that have no
-    # reply from the channel owner are kept, per video, replaced at each fetch. Linked to
-    # the YouTube account, so a move to another channel keeps them.
-    """
-    ALTER TABLE accounts ADD COLUMN comments_synced_at TEXT;
-    ALTER TABLE accounts ADD COLUMN comments_error TEXT;
-
-    CREATE TABLE comments_to_answer (
-        account_id        INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
-        comment_id        TEXT NOT NULL,
-        video_platform_id TEXT NOT NULL,
-        author            TEXT NOT NULL,
-        text              TEXT NOT NULL,
-        published_at      TEXT NOT NULL,
-        likes             INTEGER NOT NULL DEFAULT 0,
-        is_question       INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (account_id, comment_id)
-    ) WITHOUT ROWID;
-    CREATE INDEX comments_to_answer_video ON comments_to_answer (account_id, video_platform_id);
-    """,
-    # 11: unread emails per channel alias (see emails.py). Only the last count is kept.
-    # NULL until the mailbox has been read once for the channel.
-    """
-    ALTER TABLE channels ADD COLUMN emails_unread INTEGER;
-    ALTER TABLE channels ADD COLUMN emails_checked_at TEXT;
-    """,
-    # 12: change log of titles and thumbnails (see changes.py). One row each time the hourly
-    # update sees a value different from the last known one. Removed with the video.
-    """
-    CREATE TABLE video_changes (
-        id          INTEGER PRIMARY KEY,
-        video_id    INTEGER NOT NULL REFERENCES videos (id) ON DELETE CASCADE,
-        field       TEXT NOT NULL CHECK (field IN ('title', 'thumbnail')),
-        old_value   TEXT NOT NULL,
-        new_value   TEXT NOT NULL,
-        detected_at TEXT NOT NULL
-    );
-    CREATE INDEX video_changes_video ON video_changes (video_id, detected_at);
-    """,
-    # 13: connection settings entered in the app (see connections.py). Secret values are
-    # stored encrypted with the secret key; `secret` says which ones.
-    """
-    CREATE TABLE app_settings (
-        key        TEXT PRIMARY KEY,
-        value      TEXT NOT NULL,
-        secret     INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL
-    );
-    """,
-    # 14: a Google sign-in can also add a channel (see studio.py): its state then belongs to
-    # no account yet. `intent` says which: 'account' (connect that account) or 'new' (add the
-    # channel Google's user picks). Pending states are minutes old: dropping them is harmless.
-    """
-    DROP TABLE google_oauth_states;
-    CREATE TABLE google_oauth_states (
-        state         TEXT PRIMARY KEY,
-        account_id    INTEGER REFERENCES accounts (id) ON DELETE CASCADE,
-        intent        TEXT NOT NULL DEFAULT 'account' CHECK (intent IN ('account', 'new')),
-        code_verifier TEXT NOT NULL,
-        created_at    INTEGER NOT NULL,
-        CHECK (intent = 'new' OR account_id IS NOT NULL)
-    );
-    """,
-]
-
-SCHEMA_VERSION = len(MIGRATIONS)
+MIGRATIONS: list[Migration] = load_migrations()
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -269,31 +72,72 @@ def connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
-def schema_version(conn: sqlite3.Connection) -> int:
-    return conn.execute("PRAGMA user_version").fetchone()[0]
+def applied_names(conn: sqlite3.Connection) -> set[str]:
+    return {row[0] for row in conn.execute("SELECT name FROM schema_migrations")}
 
 
-def migrate(conn: sqlite3.Connection) -> int:
-    """Apply every pending migration and return the new schema version."""
-    current = schema_version(conn)
-    if current > SCHEMA_VERSION:
+def prepare_tracking(conn: sqlite3.Connection) -> None:
+    """Create `schema_migrations`, carrying over a database made by the numbered migrations."""
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+    ).fetchone()
+    if exists:
+        return
+    legacy_version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if legacy_version > len(LEGACY_NAMES):
         raise RuntimeError(
-            f"Database schema version {current} is newer than this app ({SCHEMA_VERSION}). "
-            "Update ViewFlare."
+            f"Database schema version {legacy_version} is newer than this app. Update ViewFlare."
         )
-    for version in range(current + 1, SCHEMA_VERSION + 1):
-        # executescript commits first, so the version bump runs in the same script.
+    values = ", ".join(f"('{name}')" for name in LEGACY_NAMES[:legacy_version])
+    carry_over = f"INSERT INTO schema_migrations (name) VALUES {values};" if values else ""
+    try:
+        # One transaction: either the table and the carried-over names exist, or neither does.
+        # executescript commits first, so BEGIN is part of the script.
+        conn.executescript(
+            "BEGIN IMMEDIATE;"
+            "CREATE TABLE IF NOT EXISTS schema_migrations ("
+            "    name       TEXT PRIMARY KEY,"
+            "    applied_at TEXT NOT NULL DEFAULT (datetime('now'))"
+            f");{carry_over}COMMIT;"
+        )
+    except sqlite3.Error:
+        conn.rollback()
+        # Another process may have done it first: not an error.
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+        ).fetchone():
+            raise
+
+
+def migrate(conn: sqlite3.Connection, migrations: list[Migration] | None = None) -> list[str]:
+    """Apply every migration the database has not run yet; return the names applied now."""
+    available = MIGRATIONS if migrations is None else migrations
+    prepare_tracking(conn)
+    known = {migration.name for migration in available}
+    unknown = sorted(applied_names(conn) - known)
+    if unknown:
+        raise RuntimeError(
+            "The database was made by a newer ViewFlare "
+            f"(unknown migrations: {', '.join(unknown)}). Update ViewFlare."
+        )
+    applied_now = []
+    for migration in available:
+        if migration.name in applied_names(conn):
+            continue
+        # executescript commits first, so the record of the migration is in the same script.
         try:
             conn.executescript(
-                f"BEGIN IMMEDIATE;\n{MIGRATIONS[version - 1]}\n"
-                f"PRAGMA user_version = {version};\nCOMMIT;"
+                f"BEGIN IMMEDIATE;\n{migration.sql}\n"
+                f"INSERT INTO schema_migrations (name) VALUES ('{migration.name}');\nCOMMIT;"
             )
         except sqlite3.Error:
             conn.rollback()
             # Another process may have applied this migration first: not an error.
-            if schema_version(conn) < version:
+            if migration.name not in applied_names(conn):
                 raise
-    return schema_version(conn)
+        else:
+            applied_now.append(migration.name)
+    return applied_now
 
 
 def init_db(db_path: Path) -> None:

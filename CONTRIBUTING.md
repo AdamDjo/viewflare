@@ -20,9 +20,30 @@ release/<X.Y.Z>                # release candidate  → PR to main (opened autom
 
 1. Open an issue (or pick an existing one).
 2. Create a branch from `develop` named after the issue, e.g. `feature/12-settings-page`.
+   **Every ticket starts from `develop`. No stacked branches** (a branch made from another
+   ticket's branch): tickets are independent and can be merged in any order.
 3. Commit with [Conventional Commits](https://www.conventionalcommits.org): `feat(scope): add something`, `fix(scope): ...`, `chore`, `docs`, `refactor`, `test`.
 4. Open a PR to `develop`. Title: `#12 · Short summary`. Body: fill in the template and keep `Closes #12`.
 5. CI must be green. PRs are squash-merged and the branch is deleted.
+
+## Database migrations
+
+Each migration is its own file in `backend/viewflare/migrations/`, so two tickets never edit the
+same lines.
+
+1. Create `backend/viewflare/migrations/<YYYYMMDD>_<HHMM>_<short_name>.py`, using the current
+   date and time, e.g. `20261206_1430_add_playlists.py`. Names are unique and sort by time.
+2. In it, put a docstring that says why, and an `SQL` string with the SQL to run.
+3. That is all: there is no list to update. At start, ViewFlare applies the files it has not
+   run yet (recorded by name in `schema_migrations`), in name order, each in a transaction.
+
+Never edit a migration that has shipped: add a new one. The `0001_` to `0014_` files are the old
+numbered migrations; do not add files with that style of name.
+
+## Shared lists
+
+Keep additions to shared lists from colliding with other tickets. In `features.py`, add a new
+feature next to the entry it relates to, not at the end of `REGISTRY`.
 
 ## Releases
 
