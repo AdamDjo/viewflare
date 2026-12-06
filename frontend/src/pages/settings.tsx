@@ -45,6 +45,7 @@ export function SettingsPage() {
   const [notice, setNotice] = useState<string>('')
   const [failure, setFailure] = useState<string | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const [tab, setTab] = useState<Tab>('channels')
 
   /** Run one change, then reload the list quietly and say what happened. */
   const act = useCallback(
@@ -70,57 +71,65 @@ export function SettingsPage() {
   const active = channels.filter((channel) => channel.archived_at === null)
   const archived = channels.filter((channel) => channel.archived_at !== null)
 
+  const tabs: { id: Tab; label: string }[] = [
+    { id: 'channels', label: 'Channels' },
+    { id: 'add', label: 'Add a channel' },
+    ...(archived.length > 0 ? [{ id: 'archived' as Tab, label: `Archived (${archived.length})` }] : []),
+  ]
+  // The archived tab disappears once its last channel is restored.
+  const current = tabs.some((item) => item.id === tab) ? tab : 'channels'
+
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-10">
-      <AddChannelForm onAdded={reload} />
-      <section aria-labelledby="channels-title" className="flex flex-col gap-4">
-        <div className="flex flex-col gap-1">
-          <h2 id="channels-title" ref={headingRef} tabIndex={-1} className="text-lg font-semibold outline-none">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+      <TabBar tabs={tabs} current={current} onChange={setTab} />
+      <p role="status" className="min-h-5 text-sm text-muted-foreground">
+        {notice}
+      </p>
+      {failure && (
+        <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          {failure}
+        </p>
+      )}
+      {current === 'add' && (
+        <div role="tabpanel" id="panel-add" aria-labelledby="tab-add">
+          <AddChannelForm onAdded={reload} />
+        </div>
+      )}
+      {current === 'channels' && (
+        <section role="tabpanel" id="panel-channels" aria-labelledby="tab-channels" className="flex flex-col gap-4">
+          <h2 ref={headingRef} tabIndex={-1} className="sr-only outline-none">
             Your channels
           </h2>
           <p className="max-w-[60ch] text-pretty text-muted-foreground">
-            Rename a channel, move an account to another channel, or archive what you no longer
+            Rename a channel, move an account, switch features on or off, or archive what you no longer
             follow. An account keeps its whole history through every change.
           </p>
-        </div>
-        <p role="status" className="min-h-5 text-sm text-muted-foreground">
-          {notice}
-        </p>
-        {failure && (
-          <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
-            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            {failure}
+          {state.status === 'loading' && <ChannelsSkeleton />}
+          {state.status === 'error' && <LoadError onRetry={reload} />}
+          {state.status === 'success' && active.length === 0 && (
+            <p className="text-muted-foreground">No channel yet. Use the "Add a channel" tab to add the first one.</p>
+          )}
+          {active.length > 0 && (
+            <ul className="flex flex-col">
+              {active.map((channel) => (
+                <ChannelRow
+                  key={channel.id}
+                  channel={channel}
+                  others={active.filter((c) => c.id !== channel.id)}
+                  featureList={featureList}
+                  act={act}
+                />
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+      {current === 'archived' && (
+        <section role="tabpanel" id="panel-archived" aria-labelledby="tab-archived" className="flex flex-col gap-4">
+          <p className="max-w-[60ch] text-pretty text-muted-foreground">
+            Hidden from the dashboard. Their accounts and history are kept; restore one to bring it back.
           </p>
-        )}
-        {state.status === 'loading' && <ChannelsSkeleton />}
-        {state.status === 'error' && <LoadError onRetry={reload} />}
-        {state.status === 'success' && active.length === 0 && (
-          <p className="text-muted-foreground">No channel yet. The first one you add appears here.</p>
-        )}
-        {active.length > 0 && (
-          <ul className="flex flex-col">
-            {active.map((channel) => (
-              <ChannelRow
-                key={channel.id}
-                channel={channel}
-                others={active.filter((c) => c.id !== channel.id)}
-                featureList={featureList}
-                act={act}
-              />
-            ))}
-          </ul>
-        )}
-      </section>
-      {archived.length > 0 && (
-        <section aria-labelledby="archived-title" className="flex flex-col gap-4">
-          <div className="flex flex-col gap-1">
-            <h2 id="archived-title" className="text-lg font-semibold">
-              Archived channels
-            </h2>
-            <p className="max-w-[60ch] text-pretty text-muted-foreground">
-              Hidden from the dashboard. Their accounts and history are kept; restore one to bring it back.
-            </p>
-          </div>
           <ul className="flex flex-col">
             {archived.map((channel) => (
               <ArchivedChannelRow key={channel.id} channel={channel} act={act} />
@@ -128,6 +137,56 @@ export function SettingsPage() {
           </ul>
         </section>
       )}
+    </div>
+  )
+}
+
+type Tab = 'channels' | 'add' | 'archived'
+
+function TabBar({
+  tabs,
+  current,
+  onChange,
+}: {
+  tabs: { id: Tab; label: string }[]
+  current: Tab
+  onChange: (tab: Tab) => void
+}) {
+  function move(event: React.KeyboardEvent, index: number) {
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+    if (!step) return
+    event.preventDefault()
+    const next = tabs[(index + step + tabs.length) % tabs.length]
+    onChange(next.id)
+    document.getElementById(`tab-${next.id}`)?.focus()
+  }
+
+  return (
+    <div role="tablist" aria-label="Settings sections" className="-mb-2 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border">
+      {tabs.map((item, index) => {
+        const selected = item.id === current
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            id={`tab-${item.id}`}
+            aria-selected={selected}
+            aria-controls={`panel-${item.id}`}
+            tabIndex={selected ? 0 : -1}
+            onClick={() => onChange(item.id)}
+            onKeyDown={(event) => move(event, index)}
+            className={cn(
+              '-mb-px shrink-0 border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap',
+              selected
+                ? 'border-primary text-foreground'
+                : 'border-transparent text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {item.label}
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -375,8 +434,8 @@ function FeatureSwitches({ channel, featureList, act }: { channel: Channel; feat
   if (featureList.length === 0) return null
 
   return (
-    <fieldset className="mt-3 flex min-w-0 flex-col gap-1 border-t border-border pt-3">
-      <legend className="float-left mb-1 w-full text-sm font-medium">Features</legend>
+    <fieldset className="mt-3 grid min-w-0 gap-x-6 gap-y-1 border-t border-border pt-3 sm:grid-cols-2">
+      <legend className="sr-only">Features</legend>
       {featureList.map((feature) => {
         const on = channel.features[feature.key] ?? true
         const descriptionId = `${id}-${feature.key}`
