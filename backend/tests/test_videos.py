@@ -67,6 +67,9 @@ class FakeYouTube:
                 page["nextPageToken"] = str(start + self.page_size)
             return page
 
+        if endpoint == "commentThreads":
+            return {"items": []}  # no comments: other tests cover them (test_comments.py)
+
         assert endpoint == "videos"
         ids = query["id"].split(",")
         assert len(ids) <= 50
@@ -195,8 +198,9 @@ def test_refresh_lists_videos_per_channel_newest_first(tmp_path, fake_youtube):
     assert first["url"] == "https://www.youtube.com/watch?v=lore2"
     assert lore["accounts"][0]["videos_synced_at"] is not None
     assert lore["accounts"][0]["videos_error"] is None
-    # Three units per small channel: uploads playlist, one page, its stats.
-    assert listed["quota"]["used"] == 6
+    # Three units per small channel: uploads playlist, one page, its stats. Then one more
+    # for each of the two Lore videos that have comments.
+    assert listed["quota"]["used"] == 8
 
 
 def test_refresh_updates_stats_and_drops_removed_videos(tmp_path, fake_youtube):

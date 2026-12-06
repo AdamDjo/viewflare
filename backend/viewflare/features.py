@@ -34,6 +34,16 @@ REGISTRY: dict[str, Feature] = {
             "Keep the history",
             "Save the numbers at each update to show gains and trends.",
         ),
+        Feature(
+            "studio_metrics",
+            "Studio metrics",
+            "Get click-through rate, watch time and new subscribers per video, via Google.",
+        ),
+        Feature(
+            "comments_to_answer",
+            "Comments to answer",
+            "List the comments you have not replied to yet, with questions first.",
+        ),
     )
 }
 

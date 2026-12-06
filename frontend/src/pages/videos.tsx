@@ -327,6 +327,9 @@ const COLUMNS: { sort?: VideoSort; label: string; numeric: boolean }[] = [
   { label: 'Score', numeric: true },
   { sort: 'likes', label: 'Likes', numeric: true },
   { sort: 'comments', label: 'Comments', numeric: true },
+  { label: 'Click rate', numeric: true },
+  { label: 'Avg. watched', numeric: true },
+  { label: 'New subs', numeric: true },
 ]
 
 function VideoTable({
@@ -348,9 +351,12 @@ function VideoTable({
     )
   }
   const showChannel = query.channel_id === undefined && list.channels.length > 1
+  const connected = new Set(
+    list.channels.flatMap((channel) => channel.accounts.filter((a) => a.google.connected).map((a) => a.id)),
+  )
   return (
     <div className="relative overflow-x-auto">
-      <table className="w-full min-w-[60rem] text-sm tabular-nums">
+      <table className="w-full min-w-[74rem] text-sm tabular-nums">
         <caption className="sr-only">Videos, {sortLabel(query)}</caption>
         <thead>
           <tr className="border-b border-border text-muted-foreground">
@@ -392,7 +398,7 @@ function VideoTable({
         </thead>
         <tbody>
           {list.videos.map((video) => (
-            <VideoRow key={video.id} video={video} showChannel={showChannel} />
+            <VideoRow key={video.id} video={video} showChannel={showChannel} connected={connected.has(video.account_id)} />
           ))}
         </tbody>
       </table>
@@ -400,7 +406,7 @@ function VideoTable({
   )
 }
 
-function VideoRow({ video, showChannel }: { video: Video; showChannel: boolean }) {
+function VideoRow({ video, showChannel, connected }: { video: Video; showChannel: boolean; connected: boolean }) {
   return (
     <tr className="border-b border-border last:border-b-0">
       <td className="py-2 pr-4">
@@ -454,8 +460,39 @@ function VideoRow({ video, showChannel }: { video: Video; showChannel: boolean }
         <Score video={video} />
       </td>
       <td className="py-2 pr-3 text-right">{count(video.likes, 'Hidden')}</td>
-      <td className="py-2 text-right">{count(video.comments, 'Off')}</td>
+      <td className="py-2 pr-3 text-right">{count(video.comments, 'Off')}</td>
+      <td className="py-2 pr-3 text-right">
+        <Studio value={video.studio?.ctr} connected={connected} format={(v) => `${scores.format(v * 100)}%`} />
+      </td>
+      <td className="py-2 pr-3 text-right">
+        <Studio value={video.studio?.avg_view_seconds} connected={connected} format={(v) => duration(Math.round(v))} />
+      </td>
+      <td className="py-2 text-right">
+        <Studio value={video.studio?.subscribers_gained} connected={connected} format={(v) => gains.format(v)} />
+      </td>
     </tr>
+  )
+}
+
+/** A figure from Google, or the reason there is none. */
+function Studio({
+  value,
+  connected,
+  format,
+}: {
+  value: number | null | undefined
+  connected: boolean
+  format: (value: number) => string
+}) {
+  if (value !== null && value !== undefined) return <>{format(value)}</>
+  return (
+    <Unknown
+      reason={
+        connected
+          ? 'Google has no figure yet. It arrives 1 to 2 days after release; click rate counts from the day Google was connected.'
+          : 'Connect this channel to Google in Settings.'
+      }
+    />
   )
 }
 

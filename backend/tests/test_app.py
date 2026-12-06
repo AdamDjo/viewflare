@@ -84,7 +84,12 @@ def test_channels_lists_active_channels_only(tmp_path):
             "banner_url": None,
             "archived_at": None,
             "accounts": [],
-            "features": {"video_stats": True, "stats_history": True},
+            "features": {
+                "video_stats": True,
+                "stats_history": True,
+                "studio_metrics": True,
+                "comments_to_answer": True,
+            },
         }
     ]
 
@@ -117,6 +122,7 @@ def test_create_channel_fetches_youtube_details(tmp_path, youtube_calls):
             "handle": "@lore_clips",
             "url": "https://www.instagram.com/lore_clips/",
             "archived_at": None,
+            "google": None,
         },
         {
             "id": 2,
@@ -125,6 +131,7 @@ def test_create_channel_fetches_youtube_details(tmp_path, youtube_calls):
             "handle": "@lore.clips",
             "url": "https://www.tiktok.com/@lore.clips",
             "archived_at": None,
+            "google": None,
         },
         {
             "id": 1,
@@ -133,6 +140,7 @@ def test_create_channel_fetches_youtube_details(tmp_path, youtube_calls):
             "handle": "@lorehunter",
             "url": "https://www.youtube.com/@lorehunter",
             "archived_at": None,
+            "google": {"connected": False},
         },
     ]
     assert listed == [channel]

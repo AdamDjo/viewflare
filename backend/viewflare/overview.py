@@ -11,7 +11,7 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 from statistics import median
 
-from viewflare import history
+from viewflare import comments, history
 from viewflare.history import DAY, HOUR
 
 WEEK = 7 * DAY
@@ -312,6 +312,7 @@ def _today(
     names: dict[int, str],
     auto_refresh: dict,
     now: int,
+    to_answer: tuple[int, int] = (0, 0),
 ) -> list[dict]:
     """At most TODAY_LIMIT things worth acting on, most urgent first; one line per video."""
     rising = sorted((v for v in videos if v.rising), key=lambda v: -(v.views_24h or 0))
@@ -336,7 +337,24 @@ def _today(
     items = list(urgent)
     for kind, found in (("rising", rising), ("sinking", sinking), ("launch", launches)):
         items += [_video_item(kind, video, names, now) for video in found]
+    if to_answer[0]:
+        items.append(_comments_item(*to_answer))
     return (items + mild)[:TODAY_LIMIT]
+
+
+def _comments_item(total: int, questions: int) -> dict:
+    detail = (
+        f"{_count(questions, 'question')} among them" if questions else "No question among them"
+    )
+    return {
+        "kind": "comments",
+        "title": f"{_count(total, 'comment')} to answer",
+        "detail": detail,
+        "channel": None,
+        "thumbnail_url": None,
+        "href": "#/comments",
+        "action": {"label": "See the comments", "href": "#/comments"},
+    }
 
 
 def _times(ratio: float) -> str:
@@ -493,6 +511,6 @@ def build(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> dict:
         "next_run_at": auto_refresh["next_run_at"],
         "youtube_accounts": len(accounts),
         "kpis": _kpis(videos, len(channels), now),
-        "today": _today(videos, accounts, names, auto_refresh, now),
+        "today": _today(videos, accounts, names, auto_refresh, now, comments.counts(conn)),
         "channels": cards,
     }

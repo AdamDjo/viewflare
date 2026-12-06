@@ -24,6 +24,16 @@ class Settings:
     # Off unless asked for, so tests and scripts never start fetching on their own;
     # load_settings turns it on for the app.
     auto_refresh: bool = False
+    # Google sign-in for Studio metrics. All secret except the client ID and redirect URI.
+    google_client_id: str = ""
+    google_client_secret: str = field(default="", repr=False)
+    google_redirect_uri: str = ""
+    # Fernet key that encrypts the Google tokens stored in the database.
+    secret_key: str = field(default="", repr=False)
+
+    @property
+    def google_configured(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret and self.secret_key)
 
     @property
     def is_local_only(self) -> bool:
@@ -60,10 +70,25 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
     if auto_refresh not in ("on", "off"):
         raise ValueError(f"VIEWFLARE_AUTO_REFRESH must be on or off, got {auto_refresh!r}")
 
+    secret_key = _get(env, "VIEWFLARE_SECRET_KEY", "")
+    if secret_key:
+        from viewflare.vault import Vault, VaultError
+
+        try:
+            Vault(secret_key)
+        except VaultError as exc:
+            raise ValueError(f"VIEWFLARE_SECRET_KEY is not valid: {exc}") from exc
+
     return Settings(
         host=_get(env, "VIEWFLARE_HOST", DEFAULT_HOST),
         port=port,
         db_path=Path(_get(env, "VIEWFLARE_DB_PATH", DEFAULT_DB_PATH)),
         youtube_api_key=_get(env, "YOUTUBE_API_KEY", ""),
         auto_refresh=auto_refresh == "on",
+        google_client_id=_get(env, "GOOGLE_CLIENT_ID", ""),
+        google_client_secret=_get(env, "GOOGLE_CLIENT_SECRET", ""),
+        google_redirect_uri=_get(
+            env, "GOOGLE_REDIRECT_URI", f"http://localhost:{port}/api/google/callback"
+        ),
+        secret_key=secret_key,
     )

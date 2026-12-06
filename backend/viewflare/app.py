@@ -2,19 +2,32 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlparse
 
-from fastapi import APIRouter, FastAPI, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from viewflare import __version__, features, history, overview, scheduler, videos, youtube
-from viewflare.config import Settings, load_settings
+from viewflare import (
+    __version__,
+    comments,
+    features,
+    history,
+    overview,
+    scheduler,
+    studio,
+    videos,
+    youtube,
+)
+from viewflare.config import LOOPBACK_HOSTS, Settings, load_settings
 from viewflare.db import connect, init_db
 from viewflare.links import LinkError, parse_instagram, parse_tiktok, parse_youtube
 
@@ -93,6 +106,7 @@ def _list_channels(
     ]
     by_id = {channel["id"]: channel for channel in channels}
     if by_id:
+        connections = studio.connection_states(conn)
         marks = ",".join("?" * len(by_id))
         archived = "" if include_archived else "AND archived_at IS NULL"
         for row in conn.execute(
@@ -101,6 +115,11 @@ def _list_channels(
             list(by_id),
         ):
             account = dict(row)
+            account["google"] = (
+                connections.get(account["id"], {"connected": False})
+                if account["platform"] == "youtube"
+                else None
+            )
             by_id[account.pop("channel_id")]["accounts"].append(account)
         for channel_id, states in features.enabled_for_many(conn, list(by_id)).items():
             by_id[channel_id]["features"] = states
@@ -186,6 +205,7 @@ class VideoQuery(BaseModel):
 def _video_channels(conn: sqlite3.Connection) -> list[dict]:
     """Active channels that have a YouTube account, with each account's refresh status."""
     channels: dict[int, dict] = {}
+    connections = studio.connection_states(conn)
     for row in conn.execute(
         "SELECT channels.id AS channel_id, channels.name, channels.avatar_url, accounts.id, "
         "accounts.handle, accounts.url, accounts.videos_synced_at, accounts.videos_error, "
@@ -197,6 +217,7 @@ def _video_channels(conn: sqlite3.Connection) -> list[dict]:
         "ORDER BY channels.created_at, channels.id, accounts.id"
     ):
         account = dict(row)
+        account["google"] = connections.get(account["id"], {"connected": False})
         channel_id = account.pop("channel_id")
         name, avatar_url = account.pop("name"), account.pop("avatar_url")
         channel = channels.setdefault(
@@ -263,7 +284,10 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         "videos.platform_id, videos.title, videos.published_at, videos.thumbnail_url, "
         "videos.duration_seconds, videos.views, videos.likes, videos.comments, "
         f"{VIEWS_24H} AS views_24h, ({_FRESH}) AND videos.rising AS rising, "
-        "videos.score, videos.score_peers FROM videos "
+        "videos.score, videos.score_peers, s.ctr AS studio_ctr, "
+        "s.impressions AS studio_impressions, s.avg_view_seconds AS studio_avg_view_seconds, "
+        "s.subscribers_gained AS studio_subscribers_gained FROM videos "
+        "LEFT JOIN video_studio_stats s ON s.video_id = videos.id "
         "JOIN accounts ON accounts.id = videos.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         f"WHERE {condition} ORDER BY ({column}) IS NULL, ({column}) {direction}, "
@@ -279,6 +303,13 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         video["is_short"] = duration is not None and duration <= history.SHORT_MAX_SECONDS
         video["rising"] = bool(video["rising"])
         video["trend"] = trends[video["id"]]
+        studio_figures = {
+            key: video.pop(f"studio_{key}")
+            for key in ("ctr", "impressions", "avg_view_seconds", "subscribers_gained")
+        }
+        video["studio"] = (
+            studio_figures if any(v is not None for v in studio_figures.values()) else None
+        )
         found.append(video)
 
     return {
@@ -304,7 +335,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         init_db(settings.db_path)
         refresher = None
         if settings.auto_refresh and settings.youtube_api_key:
-            refresher = scheduler.AutoRefresh(settings.db_path, settings.youtube_api_key)
+            refresher = scheduler.AutoRefresh(settings.db_path, settings.youtube_api_key, settings)
             refresher.start()
         try:
             yield
@@ -321,6 +352,19 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         openapi_url="/api/openapi.json",
     )
     app.state.settings = settings
+
+    def same_site_only(request: Request) -> None:
+        """Refuse changes that come from another web page, or through a rebound host name.
+
+        ViewFlare has no login: on a local-only app, the Host must be this computer and a
+        browser's Origin must be the app itself.
+        """
+        host = request.headers.get("host", "")
+        if settings.is_local_only and host.rsplit(":", 1)[0].strip("[]") not in LOOPBACK_HOSTS:
+            raise _bad_request(None, "ViewFlare only answers on this computer.", status=403)
+        origin = request.headers.get("origin")
+        if origin is not None and urlparse(origin).netloc != host:
+            raise _bad_request(None, "This request came from another web page.", status=403)
 
     api = APIRouter(prefix="/api")
 
@@ -453,6 +497,58 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         finally:
             conn.close()
 
+    @api.post("/channels/{channel_id}/google/connect", dependencies=[Depends(same_site_only)])
+    def google_connect(channel_id: int) -> dict[str, str]:
+        """Start Google sign-in for a channel's YouTube account: returns the URL to open."""
+        conn = connect(settings.db_path)
+        try:
+            if (
+                conn.execute("SELECT 1 FROM channels WHERE id = ?", (channel_id,)).fetchone()
+                is None
+            ):
+                raise _bad_request(None, "This channel no longer exists.", status=404)
+            try:
+                return {"url": studio.begin_connect(conn, settings, channel_id)}
+            except studio.StudioError as exc:
+                raise _bad_request(None, str(exc), status=400) from exc
+        finally:
+            conn.close()
+
+    @api.delete("/channels/{channel_id}/google", dependencies=[Depends(same_site_only)])
+    def google_disconnect(channel_id: int) -> dict[str, bool]:
+        """Forget a channel's Google connection and the Studio figures it fetched."""
+        conn = connect(settings.db_path)
+        try:
+            studio.disconnect(conn, settings, channel_id)
+            return {"connected": False}
+        finally:
+            conn.close()
+
+    @api.get("/google/callback", include_in_schema=False)
+    def google_callback(state: str = "", code: str = "", error: str = "") -> RedirectResponse:
+        """Where Google sends the browser back. Always ends on Settings with a fixed outcome
+        word, so no text from the address ever reaches the page."""
+        outcome = "connected"
+        conn = connect(settings.db_path)
+        try:
+            if error or not code or not state:
+                # Drop the state if we know it, so an abandoned sign-in leaves nothing.
+                if state:
+                    with conn:
+                        conn.execute("DELETE FROM google_oauth_states WHERE state = ?", (state,))
+                outcome = "denied"
+            else:
+                try:
+                    studio.finish_connect(conn, settings, state, code)
+                    # Connected all the same if this fails; the next refresh retries.
+                    with contextlib.suppress(Exception):
+                        studio.sync_all(conn, settings, force=True)
+                except studio.StudioError as exc:
+                    outcome = exc.code
+        finally:
+            conn.close()
+        return RedirectResponse(f"/#/settings?google={outcome}", status_code=303)
+
     @api.post("/channels", status_code=201)
     def create_channel(new: NewChannel) -> dict:
         """Create a channel from its links. YouTube details are fetched from the YouTube API."""
@@ -573,6 +669,18 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         finally:
             conn.close()
 
+    @api.get("/comments")
+    def list_comments() -> dict:
+        """The comments to answer of every active channel, questions first.
+
+        Reads the database only: it never spends API quota.
+        """
+        conn = connect(settings.db_path)
+        try:
+            return {"channels": comments.list_by_channel(conn)}
+        finally:
+            conn.close()
+
     @api.get("/videos")
     def list_videos(query: Annotated[VideoQuery, Query()]) -> dict:
         """One page of videos of every active YouTube account, filtered and sorted.
@@ -601,6 +709,8 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 videos.refresh_youtube_videos(conn, settings.youtube_api_key)
             except videos.RefreshRunning as exc:
                 raise _bad_request(None, str(exc), status=409) from exc
+            studio.sync_all(conn, settings, force=True)  # errors are kept on the connection
+            comments.sync_all(conn, settings.youtube_api_key)  # errors are kept on the account
             return _list_videos(conn, VideoQuery(), settings)
         finally:
             conn.close()
