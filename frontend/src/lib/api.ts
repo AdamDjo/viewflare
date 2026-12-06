@@ -100,6 +100,65 @@ export type VideoChannel = {
   accounts: VideoAccount[]
 }
 
+/** One line of the Today list. */
+export type TodayItem = {
+  kind: 'rising' | 'sinking' | 'launch' | 'problem'
+  title: string
+  detail: string
+  channel: string | null
+  thumbnail_url: string | null
+  href: string
+  action: { label: string; href: string }
+}
+
+/** A channel's card in the lineup. A figure the history cannot support yet is null. */
+export type LineupChannel = {
+  id: number
+  name: string
+  avatar_url: string | null
+  momentum: 'up' | 'down' | 'steady' | 'unknown' | 'new' | 'no_youtube'
+  change: number | null
+  views_30d: number | null
+  /** False when the history starts inside the window. */
+  views_complete: boolean
+  tracked_since: number | null
+  video_count: number
+  videos_30d: number
+  /** [Unix seconds, views gained that day]. */
+  daily_views: [number, number][]
+  star: {
+    label: string
+    title: string
+    thumbnail_url: string | null
+    url: string
+    views: number | null
+    score: number | null
+  } | null
+  advice: { title: string; text: string } | null
+  subscribers: number | null
+  subscribers_goal: number
+  min_videos: number
+}
+
+export type Overview = {
+  updated_at: string | null
+  next_run_at: string | null
+  youtube_accounts: number
+  kpis: {
+    views: number | null
+    views_complete: boolean
+    views_change: number | null
+    tracked_since: number | null
+    published: number
+    published_previous: number
+    published_channels: number
+    channels: number
+    rising: number
+  }
+  today: TodayItem[]
+  channels: LineupChannel[]
+}
+
 export type VideoSort = 'published' | 'views' | 'views_24h' | 'likes' | 'comments'
 
 /** Filters, sort and page of the Videos table. Omitted fields use the API's defaults. */
@@ -178,6 +237,7 @@ export const api = {
   /** Active channels and accounts; with `includeArchived`, archived ones too. */
   channels: (signal?: AbortSignal, includeArchived = false) =>
     getJson<Channel[]>(includeArchived ? '/channels?include_archived=true' : '/channels', signal),
+  overview: (signal?: AbortSignal) => getJson<Overview>('/overview', signal),
   createChannel: (channel: NewChannel) => sendJson<Channel>('POST', '/channels', channel),
   updateChannel: (id: number, update: ChannelUpdate) => sendJson<Channel>('PATCH', `/channels/${id}`, update),
   updateAccount: (id: number, update: AccountUpdate) => sendJson<Account>('PATCH', `/accounts/${id}`, update),

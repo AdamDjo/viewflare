@@ -1,0 +1,472 @@
+"""The Overview page: what to act on today, and how each channel is doing.
+
+Everything is computed from the stored videos and their history: reading it never calls
+a platform. A figure the history cannot support yet is None, never a guess.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from bisect import bisect_left
+from dataclasses import dataclass, field
+from statistics import median
+
+from viewflare import history
+from viewflare.history import DAY, HOUR
+
+WEEK = 7 * DAY
+MONTH = 30 * DAY
+
+TODAY_LIMIT = 5
+LAUNCH_AGE = 2 * DAY
+SINKING_MAX_AGE = 7 * DAY
+# Younger than this, a handful of views swings the score too much to call a video slow.
+SINKING_MIN_AGE = 6 * HOUR
+SINKING_SCORE = 0.6
+
+# A channel needs this many videos before it has a "normal" to compare with.
+MIN_VIDEOS = 3
+# Month over month, a change within this share reads as steady.
+STEADY = 0.15
+GOAL_SUBSCRIBERS = 1000
+
+# Advice compares settled videos only: a video released yesterday has not had its views yet.
+ADVICE_MIN_AGE = WEEK
+ADVICE_MIN_GROUP = 3
+ADVICE_FORMAT_RATIO = 1.5
+ADVICE_BUCKET_RATIO = 1.3
+BUCKETS = (
+    ("Shorts", 0, history.SHORT_MAX_SECONDS),
+    ("Videos of 3 to 8 minutes", history.SHORT_MAX_SECONDS + 1, 8 * 60),
+    ("Videos of 8 to 15 minutes", 8 * 60 + 1, 15 * 60),
+    ("Videos over 15 minutes", 15 * 60 + 1, 10**9),
+)
+
+
+@dataclass
+class Video:
+    id: int
+    channel_id: int
+    account_id: int
+    platform_id: str
+    title: str
+    thumbnail_url: str | None
+    published: int
+    duration: int | None
+    views: int | None
+    views_24h: int | None
+    rising: bool
+    score: float | None
+    synced: int
+    # [(Unix seconds, views)], oldest first.
+    points: list[tuple[int, int]] = field(default_factory=list)
+
+    @property
+    def url(self) -> str:
+        return f"https://www.youtube.com/watch?v={self.platform_id}"
+
+    @property
+    def is_short(self) -> bool:
+        return self.duration is not None and self.duration <= history.SHORT_MAX_SECONDS
+
+
+def _value_at(points: list[tuple[int, int]], moment: int) -> float:
+    """Views at `moment`, read between the two snapshots around it. `moment` must not be
+    older than the first snapshot."""
+    after = bisect_left(points, (moment,))
+    if after == len(points):
+        return points[-1][1]
+    t1, v1 = points[after]
+    if t1 == moment or after == 0:
+        return v1
+    t0, v0 = points[after - 1]
+    return v0 + (v1 - v0) * (moment - t0) / (t1 - t0)
+
+
+def gain(video: Video, start: int, end: int) -> tuple[int | None, bool]:
+    """Views a video gained between `start` and `end`, and whether the history covers it all.
+
+    With a history starting inside the window, the gain since then is returned as
+    incomplete. None when nothing at all is known.
+    """
+    if video.published >= end:
+        return 0, True
+    points = video.points
+    if not points or points[0][0] > end:
+        return None, False
+    last = _value_at(points, end)
+    if video.published >= start:
+        return round(last), True
+    if points[0][0] <= start:
+        return max(0, round(last - _value_at(points, start))), True
+    return max(0, round(last - points[0][1])), False
+
+
+def total_gain(videos: list[Video], start: int, end: int) -> tuple[int | None, bool]:
+    """The gain of several videos, and whether every one of them is fully covered."""
+    found = [gain(video, start, end) for video in videos]
+    known = [value for value, _ in found if value is not None]
+    if videos and not known:
+        return None, False
+    return sum(known), all(complete for _, complete in found)
+
+
+def _change(current: tuple[int | None, bool], previous: tuple[int | None, bool]) -> float | None:
+    """Relative change between two windows, only when both are fully known."""
+    if not (current[1] and previous[1]) or not previous[0] or current[0] is None:
+        return None
+    return round(current[0] / previous[0] - 1, 3)
+
+
+def _load_videos(conn: sqlite3.Connection, now: int) -> list[Video]:
+    """Every listed video of the active YouTube accounts, with its history."""
+    active = (
+        "FROM videos JOIN accounts ON accounts.id = videos.account_id "
+        "JOIN channels ON channels.id = accounts.channel_id "
+        "WHERE accounts.platform = 'youtube' AND accounts.archived_at IS NULL "
+        "AND channels.archived_at IS NULL AND videos.removed_at IS NULL "
+    )
+    found: dict[int, Video] = {}
+    for row in conn.execute(
+        "SELECT videos.id, accounts.channel_id, videos.account_id, videos.platform_id, "
+        "videos.title, videos.thumbnail_url, videos.published_at, videos.duration_seconds, "
+        f"videos.views, videos.views_24h, videos.rising, videos.score, videos.synced_at {active}"
+    ):
+        synced = history.epoch(row["synced_at"])
+        fresh = now - synced <= history.STALE_AFTER
+        found[row["id"]] = Video(
+            id=row["id"],
+            channel_id=row["channel_id"],
+            account_id=row["account_id"],
+            platform_id=row["platform_id"],
+            title=row["title"],
+            thumbnail_url=row["thumbnail_url"],
+            published=history.epoch(row["published_at"]),
+            duration=row["duration_seconds"],
+            views=row["views"],
+            views_24h=row["views_24h"] if fresh else None,
+            rising=fresh and bool(row["rising"]),
+            score=row["score"],
+            synced=synced,
+        )
+    for row in conn.execute(
+        "SELECT video_snapshots.video_id, taken_at, video_snapshots.views FROM video_snapshots "
+        "JOIN videos AS listed ON listed.id = video_snapshots.video_id "
+        f"WHERE video_snapshots.views IS NOT NULL AND listed.id IN (SELECT videos.id {active}) "
+        "ORDER BY video_snapshots.video_id, taken_at"
+    ):
+        found[row["video_id"]].points.append((row["taken_at"], row["views"]))
+    return list(found.values())
+
+
+def _tracked_since(videos: list[Video]) -> int | None:
+    """When the history of all these videos' accounts had started."""
+    first: dict[int, int] = {}
+    for video in videos:
+        if video.points:
+            start = video.points[0][0]
+            first[video.account_id] = min(start, first.get(video.account_id, start))
+    return max(first.values()) if first else None
+
+
+def _kpis(videos: list[Video], channels: int, now: int) -> dict:
+    current = total_gain(videos, now - WEEK, now)
+    previous = total_gain(videos, now - 2 * WEEK, now - WEEK)
+    published = [video for video in videos if video.published > now - WEEK]
+    return {
+        "views": current[0] if videos else None,
+        "views_complete": current[1],
+        "views_change": _change(current, previous),
+        "tracked_since": _tracked_since(videos),
+        "published": len(published),
+        "published_previous": sum(now - 2 * WEEK < v.published <= now - WEEK for v in videos),
+        "published_channels": len({video.channel_id for video in published}),
+        "channels": channels,
+        "rising": sum(video.rising for video in videos),
+    }
+
+
+def _age_text(seconds: int) -> str:
+    hours = max(0, seconds) // HOUR
+    if hours < 1:
+        return "less than 1 h old"
+    return f"{hours} h old" if hours < 48 else f"{hours // 24} days old"
+
+
+def _count(value: int, noun: str) -> str:
+    return f"{value:,} {noun}{'' if value == 1 else 's'}"
+
+
+def _video_item(kind: str, video: Video, names: dict[int, str], now: int) -> dict:
+    age = now - video.published
+    if kind == "rising":
+        title = f"“{video.title}” is taking off"
+        detail = f"+{_count(video.views_24h or 0, 'view')} in 24 h, at least twice its usual day"
+        if video.is_short:
+            detail = f"Short · {detail}"
+        action = {"label": "Share it now", "href": video.url}
+    elif kind == "sinking":
+        title = f"“{video.title}” is slower than your usual videos"
+        detail = (
+            f"{_age_text(age)} · {_count(video.views or 0, 'view')}, "
+            f"×{video.score:.1f} your normal at this age"
+        )
+        action = {
+            "label": "Rethink title & thumbnail",
+            "href": f"https://studio.youtube.com/video/{video.platform_id}/edit",
+        }
+    else:
+        title = f"“{video.title}” is in its first 48 hours"
+        views = "views hidden" if video.views is None else _count(video.views, "view")
+        detail = f"{_age_text(age)} · {views} · watch the hourly curve"
+        action = {"label": "Follow the launch", "href": f"#/videos?channel={video.channel_id}"}
+    return {
+        "kind": kind,
+        "title": title,
+        "detail": detail,
+        "channel": names[video.channel_id],
+        "thumbnail_url": video.thumbnail_url,
+        "href": video.url,
+        "action": action,
+    }
+
+
+def _problem(title: str, detail: str, channel: str | None = None) -> dict:
+    return {
+        "kind": "problem",
+        "title": title,
+        "detail": detail,
+        "channel": channel,
+        "thumbnail_url": None,
+        "href": "#/settings" if channel is None else "#/videos",
+        "action": {
+            "label": "Open Settings" if channel is None else "See details",
+            "href": "#/settings" if channel is None else "#/videos",
+        },
+    }
+
+
+def _key_refused(error: str) -> bool:
+    return error.startswith(("YouTube API error 400", "YouTube API error 403")) and (
+        "key" in error.lower()
+    )
+
+
+def _problems(accounts: list[sqlite3.Row], auto_refresh: dict) -> tuple[list[dict], list[dict]]:
+    """Technical problems: those that break the figures now, and the milder ones."""
+    if not accounts:
+        return [], []
+    urgent: list[dict] = []
+    failed = [account for account in accounts if account["videos_error"]]
+    refused = next((a["videos_error"] for a in failed if _key_refused(a["videos_error"])), None)
+    if refused:
+        urgent.append(_problem("YouTube refused your API key", refused))
+    for account in failed:
+        if not _key_refused(account["videos_error"]):
+            urgent.append(
+                _problem(
+                    f"{account['channel_name']} could not be refreshed",
+                    account["videos_error"],
+                    account["channel_name"],
+                )
+            )
+    run = auto_refresh["last_run"]
+    if not failed and run and run["ok"] is False:
+        urgent.append(_problem("The last automatic refresh failed", run["message"] or ""))
+    mild = []
+    if not auto_refresh["enabled"]:
+        mild.append(_problem("Automatic refresh is off", auto_refresh["off_reason"] or ""))
+    return urgent, mild
+
+
+def _today(
+    videos: list[Video],
+    accounts: list[sqlite3.Row],
+    names: dict[int, str],
+    auto_refresh: dict,
+    now: int,
+) -> list[dict]:
+    """At most TODAY_LIMIT things worth acting on, most urgent first; one line per video."""
+    rising = sorted((v for v in videos if v.rising), key=lambda v: -(v.views_24h or 0))
+    sinking = sorted(
+        (
+            v
+            for v in videos
+            if not v.rising
+            and v.score is not None
+            and v.score <= SINKING_SCORE
+            and SINKING_MIN_AGE <= now - v.published < SINKING_MAX_AGE
+            and now - v.synced <= history.STALE_AFTER
+        ),
+        key=lambda v: v.score,
+    )
+    listed = {v.id for v in rising + sinking}
+    launches = sorted(
+        (v for v in videos if v.id not in listed and 0 <= now - v.published < LAUNCH_AGE),
+        key=lambda v: -v.published,
+    )
+    urgent, mild = _problems(accounts, auto_refresh)
+    items = list(urgent)
+    for kind, found in (("rising", rising), ("sinking", sinking), ("launch", launches)):
+        items += [_video_item(kind, video, names, now) for video in found]
+    return (items + mild)[:TODAY_LIMIT]
+
+
+def _times(ratio: float) -> str:
+    return f"{ratio:.1f}".removesuffix(".0")
+
+
+def advice(videos: list[Video], now: int) -> dict:
+    """One line on what works for a channel, from simple comparisons of its settled videos."""
+    settled = [
+        v
+        for v in videos
+        if v.views is not None and v.duration is not None and now - v.published >= ADVICE_MIN_AGE
+    ]
+    if len(settled) < ADVICE_MIN_GROUP:
+        return {
+            "title": "Next step",
+            "text": f"ViewFlare compares formats once {ADVICE_MIN_GROUP} videos are over "
+            "a week old.",
+        }
+    shorts = [v.views for v in settled if v.is_short]
+    longs = [v.views for v in settled if not v.is_short]
+    if min(len(shorts), len(longs)) >= ADVICE_MIN_GROUP:
+        short, long = median(shorts), median(longs)
+        for better, worse, text in (
+            (long, short, "Long videos get about {}× the views of your Shorts here."),
+            (short, long, "Shorts get about {}× the views of your long videos here."),
+        ):
+            if worse > 0 and better / worse >= ADVICE_FORMAT_RATIO:
+                return {"title": "Make more of this", "text": text.format(_times(better / worse))}
+    typical = median(v.views for v in settled)
+    best: tuple[float, str] | None = None
+    for label, low, high in BUCKETS:
+        group = [v.views for v in settled if low <= v.duration <= high]
+        if typical > 0 and ADVICE_MIN_GROUP <= len(group) < len(settled):
+            ratio = median(group) / typical
+            if ratio >= ADVICE_BUCKET_RATIO and (best is None or ratio > best[0]):
+                best = ratio, label
+    if best:
+        return {
+            "title": "Make more of this",
+            "text": f"{best[1]} get about {_times(best[0])}× your channel's typical views.",
+        }
+    return {
+        "title": "Next step",
+        "text": "No format or length stands out yet. Try a different length and compare.",
+    }
+
+
+def _star(videos: list[Video], now: int) -> dict | None:
+    """The month's video furthest above the channel's normal; without a score, the most viewed."""
+    recent = [v for v in videos if v.published > now - MONTH]
+    scored = [v for v in recent if v.score is not None]
+    if scored:
+        label, best = "Star of the month", max(scored, key=lambda v: v.score)
+    else:
+        pool = recent or videos
+        viewed = [v for v in pool if v.views is not None]
+        if not viewed:
+            return None
+        label = "Star of the month" if recent else "Most viewed"
+        best = max(viewed, key=lambda v: v.views)
+    return {
+        "label": label,
+        "title": best.title,
+        "thumbnail_url": best.thumbnail_url,
+        "url": best.url,
+        "views": best.views,
+        "score": best.score if scored else None,
+    }
+
+
+def _daily_views(videos: list[Video], now: int) -> list[list[int]]:
+    """[end of day, views gained that day] for each of the last 30 days the history covers."""
+    since = _tracked_since(videos)
+    if since is None:
+        return []
+    days = []
+    for back in range(29, -1, -1):
+        end = now - back * DAY
+        if end - DAY >= since:
+            value, _ = total_gain(videos, end - DAY, end)
+            if value is not None:
+                days.append([end, value])
+    return days
+
+
+def _card(channel: sqlite3.Row, accounts: list[sqlite3.Row], videos: list[Video], now: int) -> dict:
+    month = total_gain(videos, now - MONTH, now)
+    change = _change(month, total_gain(videos, now - 2 * MONTH, now - MONTH))
+    if not accounts:
+        momentum = "no_youtube"
+    elif len(videos) < MIN_VIDEOS:
+        momentum = "new"
+    elif change is None:
+        momentum = "unknown"
+    elif change >= STEADY:
+        momentum = "up"
+    elif change <= -STEADY:
+        momentum = "down"
+    else:
+        momentum = "steady"
+    counts = [account["subscribers"] for account in accounts]
+    enough = len(videos) >= MIN_VIDEOS
+    return {
+        "id": channel["id"],
+        "name": channel["name"],
+        "avatar_url": channel["avatar_url"],
+        "momentum": momentum,
+        "change": change,
+        "views_30d": month[0] if videos else None,
+        "views_complete": month[1],
+        "tracked_since": _tracked_since(videos),
+        "video_count": len(videos),
+        "videos_30d": sum(v.published > now - MONTH for v in videos),
+        "daily_views": _daily_views(videos, now),
+        "star": _star(videos, now) if enough else None,
+        "advice": advice(videos, now) if enough else None,
+        "subscribers": sum(counts) if counts and None not in counts else None,
+        "subscribers_goal": GOAL_SUBSCRIBERS,
+        "min_videos": MIN_VIDEOS,
+    }
+
+
+def build(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> dict:
+    """Everything the Overview page shows."""
+    channels = conn.execute(
+        "SELECT id, name, avatar_url FROM channels WHERE archived_at IS NULL "
+        "ORDER BY created_at, id"
+    ).fetchall()
+    accounts = conn.execute(
+        "SELECT accounts.id, accounts.channel_id, channels.name AS channel_name, "
+        "accounts.subscribers, accounts.videos_synced_at, accounts.videos_error FROM accounts "
+        "JOIN channels ON channels.id = accounts.channel_id "
+        "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
+        "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+        "ORDER BY accounts.id"
+    ).fetchall()
+    videos = _load_videos(conn, now)
+    names = {channel["id"]: channel["name"] for channel in channels}
+    cards = [
+        _card(
+            channel,
+            [a for a in accounts if a["channel_id"] == channel["id"]],
+            [v for v in videos if v.channel_id == channel["id"]],
+            now,
+        )
+        for channel in channels
+    ]
+    # Billing: channels with enough videos first, then by views gained this month.
+    cards.sort(key=lambda c: (c["video_count"] < MIN_VIDEOS, -(c["views_30d"] or 0)))
+    synced = [a["videos_synced_at"] for a in accounts if a["videos_synced_at"]]
+    return {
+        # The oldest refresh among the accounts: no figure on the page is older than this.
+        "updated_at": min(synced) if synced else None,
+        "next_run_at": auto_refresh["next_run_at"],
+        "youtube_accounts": len(accounts),
+        "kpis": _kpis(videos, len(channels), now),
+        "today": _today(videos, accounts, names, auto_refresh, now),
+        "channels": cards,
+    }

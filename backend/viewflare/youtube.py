@@ -135,15 +135,19 @@ def _thumbnail(snippet: dict) -> str | None:
 
 
 def fetch_videos(
-    channel_id: str, api_key: str, spend: Callable[[int], None] = lambda units: None
+    channel_id: str,
+    api_key: str,
+    spend: Callable[[int], None] = lambda units: None,
+    on_subscribers: Callable[[int | None], None] = lambda count: None,
 ) -> list[YouTubeVideo]:
     """Every public video of a channel with its public stats, newest first.
 
     `spend(units)` runs before each call, so the caller can count quota or stop the fetch
-    by raising. Private and deleted videos are left out.
+    by raising. Private and deleted videos are left out. `on_subscribers` receives the
+    channel's public subscriber count, None when hidden: it comes with the first call.
     """
     spend(1)
-    params = {"part": "contentDetails", "id": channel_id}
+    params = {"part": "contentDetails,statistics", "id": channel_id}
     items = get_json(f"{API_URL}?{urlencode(params)}", api_key).get("items") or []
     if not items:
         raise YouTubeError("This YouTube channel no longer exists.")
@@ -151,6 +155,10 @@ def fetch_videos(
     if not uploads:
         # Never read as "no videos": that would empty the stored list on an odd reply.
         raise YouTubeError("YouTube did not say where this channel's videos are.")
+
+    stats = items[0].get("statistics", {})
+    hidden = stats.get("hiddenSubscriberCount")
+    on_subscribers(None if hidden else _count(stats, "subscriberCount"))
 
     videos: list[YouTubeVideo] = []
     page_token = None

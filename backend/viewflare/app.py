@@ -13,7 +13,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from viewflare import __version__, history, scheduler, videos, youtube
+from viewflare import __version__, history, overview, scheduler, videos, youtube
 from viewflare.config import Settings, load_settings
 from viewflare.db import connect, init_db
 from viewflare.links import LinkError, parse_instagram, parse_tiktok, parse_youtube
@@ -508,6 +508,19 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 "One of these accounts was just added to another channel.",
                 status=409,
             ) from exc
+        finally:
+            conn.close()
+
+    @api.get("/overview")
+    def get_overview() -> dict:
+        """What the Overview page shows, computed from the stored videos and their history.
+
+        Reads the database only: it never spends API quota.
+        """
+        conn = connect(settings.db_path)
+        try:
+            now = int(datetime.now(UTC).timestamp())
+            return overview.build(conn, _auto_refresh_status(conn, settings), now)
         finally:
             conn.close()
 

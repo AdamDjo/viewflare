@@ -157,8 +157,11 @@ def refresh_youtube_videos(
             "ORDER BY accounts.id"
         ).fetchall()
         for account in accounts:
+            subscribers: list[int | None] = []
             try:
-                videos = youtube.fetch_videos(account["platform_id"], api_key, spend)
+                videos = youtube.fetch_videos(
+                    account["platform_id"], api_key, spend, subscribers.append
+                )
             except (youtube.YouTubeError, KeyError, TypeError, ValueError) as exc:
                 message = (
                     str(exc)
@@ -173,6 +176,11 @@ def refresh_youtube_videos(
                 result.errors.append(message)
                 continue
             _store(conn, account["id"], videos)
+            with conn:
+                conn.execute(
+                    "UPDATE accounts SET subscribers = ? WHERE id = ?",
+                    (subscribers[0], account["id"]),
+                )
             result.refreshed += 1
     finally:
         _refresh_lock.release()

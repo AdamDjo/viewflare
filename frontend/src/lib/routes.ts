@@ -1,13 +1,14 @@
 import { useSyncExternalStore } from 'react'
-import { Clapperboard, Inbox, LayoutDashboard, MessageSquareText, Settings, type LucideIcon } from 'lucide-react'
+import { Clapperboard, Inbox, LayoutDashboard, MessageSquareText, Settings, Sparkles, type LucideIcon } from 'lucide-react'
 
-export type RouteId = 'overview' | 'videos' | 'comments' | 'inbox' | 'settings'
+export type RouteId = 'overview' | 'videos' | 'insights' | 'comments' | 'inbox' | 'settings'
 
-export type Route = { id: RouteId; path: string; label: string; icon: LucideIcon }
+export type Route = { id: RouteId; path: string; label: string; icon: LucideIcon; isNew?: boolean }
 
 export const ROUTES: Route[] = [
   { id: 'overview', path: '#/', label: 'Overview', icon: LayoutDashboard },
   { id: 'videos', path: '#/videos', label: 'Videos', icon: Clapperboard },
+  { id: 'insights', path: '#/insights', label: 'Insights', icon: Sparkles, isNew: true },
   { id: 'comments', path: '#/comments', label: 'Comments', icon: MessageSquareText },
   { id: 'inbox', path: '#/inbox', label: 'Inbox', icon: Inbox },
   { id: 'settings', path: '#/settings', label: 'Settings', icon: Settings },

@@ -53,6 +53,11 @@ export function AppSidebar({ current }: { current: Route }) {
                     >
                       <route.icon />
                       <span>{route.label}</span>
+                      {route.isNew && (
+                        <span className="ml-auto rounded-full bg-sidebar-primary px-1.5 text-[0.625rem] font-bold text-sidebar-primary-foreground group-data-[collapsible=icon]:hidden">
+                          NEW
+                        </span>
+                      )}
                     </a>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
