@@ -49,6 +49,12 @@ REGISTRY: dict[str, Feature] = {
             "Unread emails",
             "Count the unread emails sent to the channel's email address.",
         ),
+        Feature(
+            "change_log",
+            "Title and thumbnail changes",
+            "Note each change of a video's title or thumbnail, with the click-through rate "
+            "before and after.",
+        ),
     )
 }
 

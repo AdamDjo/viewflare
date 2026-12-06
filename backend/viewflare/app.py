@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from viewflare import (
     __version__,
+    changes,
     comments,
     features,
     history,
@@ -678,6 +679,19 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         conn = connect(settings.db_path)
         try:
             return {"channels": comments.list_by_channel(conn)}
+        finally:
+            conn.close()
+
+    @api.get("/changes")
+    def list_changes() -> dict:
+        """The latest title and thumbnail changes of every channel, with the click-through
+        rate before and after each.
+
+        Reads the database only: it never spends API quota.
+        """
+        conn = connect(settings.db_path)
+        try:
+            return {"channels": changes.list_by_channel(conn)}
         finally:
             conn.close()
 
