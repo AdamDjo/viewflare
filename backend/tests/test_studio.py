@@ -413,7 +413,8 @@ def test_calls_that_are_not_https_are_refused():
 def test_disconnect_revokes_and_deletes_what_google_gave(client, fake_google, tmp_path):
     channel, _ = seed(tmp_path)
     sign_in(client, channel)
-    assert client.delete(f"/api/channels/{channel}/google").status_code == 200
+    response = client.delete(f"/api/channels/{channel}/google")
+    assert response.status_code == 200
     assert ("POST", "revoke") in fake_google.calls
     for table in ("google_connections", "video_reach_days", "video_studio_stats"):
         assert rows(tmp_path, f"SELECT * FROM {table}") == []
@@ -442,7 +443,8 @@ def test_other_web_pages_and_rebound_hosts_cannot_change_connections(client, tmp
     evil = {"Origin": "https://evil.example"}
     assert client.post(url, headers=evil).status_code == 403
     assert client.post(url, headers={"Host": "evil.example"}).status_code == 403
-    assert client.delete(f"/api/channels/{channel}/google", headers=evil).status_code == 403
+    response = client.delete(f"/api/channels/{channel}/google", headers=evil)
+    assert response.status_code == 403
     assert client.post(url, headers={"Origin": "http://localhost"}).status_code == 200
 
 
