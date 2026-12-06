@@ -85,6 +85,11 @@ def clean_webhook(url: str) -> str:
     ):
         raise refused
     webhook_id, token = path.groups()
+    # Checked again on the values themselves, right before they go into the address.
+    if not re.fullmatch(r"\d{1,25}", webhook_id) or not re.fullmatch(
+        r"[A-Za-z0-9_-]{1,100}", token
+    ):
+        raise refused
     return f"https://{host}/api/webhooks/{webhook_id}/{token}"
 
 

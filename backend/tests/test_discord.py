@@ -347,7 +347,8 @@ def test_env_webhook_wins_and_cannot_be_changed_here(tmp_path):
         )
         # The time is not in .env: it can still be set here.
         assert client.put("/api/connections/discord", json={"time": "06:00"}).status_code == 200
-        assert client.delete("/api/connections/discord").status_code == 409
+        removed = client.delete("/api/connections/discord")
+        assert removed.status_code == 409
 
 
 def test_remove_the_webhook(tmp_path):
