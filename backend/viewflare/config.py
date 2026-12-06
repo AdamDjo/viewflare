@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
 DEFAULT_DB_PATH = "data/viewflare.db"
+DEFAULT_IMAP_PORT = 993
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 
 
@@ -30,6 +31,16 @@ class Settings:
     google_redirect_uri: str = ""
     # Fernet key that encrypts the Google tokens stored in the database.
     secret_key: str = field(default="", repr=False)
+
+    # Mailbox that receives the channel aliases, read over IMAP with SSL to count unread emails.
+    imap_host: str = ""
+    imap_port: int = DEFAULT_IMAP_PORT
+    imap_user: str = ""
+    imap_password: str = field(default="", repr=False)
+
+    @property
+    def imap_configured(self) -> bool:
+        return bool(self.imap_host and self.imap_user and self.imap_password)
 
     @property
     def google_configured(self) -> bool:
@@ -79,6 +90,14 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
         except VaultError as exc:
             raise ValueError(f"VIEWFLARE_SECRET_KEY is not valid: {exc}") from exc
 
+    imap_port_text = _get(env, "IMAP_PORT", str(DEFAULT_IMAP_PORT))
+    try:
+        imap_port = int(imap_port_text)
+    except ValueError as exc:
+        raise ValueError(f"IMAP_PORT must be a number, got {imap_port_text!r}") from exc
+    if not 1 <= imap_port <= 65535:
+        raise ValueError(f"IMAP_PORT must be between 1 and 65535, got {imap_port}")
+
     return Settings(
         host=_get(env, "VIEWFLARE_HOST", DEFAULT_HOST),
         port=port,
@@ -91,4 +110,8 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
             env, "GOOGLE_REDIRECT_URI", f"http://localhost:{port}/api/google/callback"
         ),
         secret_key=secret_key,
+        imap_host=_get(env, "IMAP_HOST", ""),
+        imap_port=imap_port,
+        imap_user=_get(env, "IMAP_USER", ""),
+        imap_password=_get(env, "IMAP_PASSWORD", ""),
     )

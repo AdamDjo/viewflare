@@ -11,7 +11,7 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 from statistics import median
 
-from viewflare import comments, history
+from viewflare import comments, emails, features, history
 from viewflare.history import DAY, HOUR
 
 WEEK = 7 * DAY
@@ -441,7 +441,13 @@ def _daily_views(videos: list[Video], now: int) -> list[list[int]]:
     return days
 
 
-def _card(channel: sqlite3.Row, accounts: list[sqlite3.Row], videos: list[Video], now: int) -> dict:
+def _card(
+    channel: sqlite3.Row,
+    accounts: list[sqlite3.Row],
+    videos: list[Video],
+    now: int,
+    show_emails: bool = True,
+) -> dict:
     month = total_gain(videos, now - MONTH, now)
     change = _change(month, total_gain(videos, now - 2 * MONTH, now - MONTH))
     if not accounts:
@@ -474,13 +480,15 @@ def _card(channel: sqlite3.Row, accounts: list[sqlite3.Row], videos: list[Video]
         "subscribers": sum(counts) if counts and None not in counts else None,
         "subscribers_goal": GOAL_SUBSCRIBERS,
         "min_videos": MIN_VIDEOS,
+        # None until the mailbox was read, and while the feature is off for the channel.
+        "unread_emails": channel["emails_unread"] if show_emails else None,
     }
 
 
 def build(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> dict:
     """Everything the Overview page shows."""
     channels = conn.execute(
-        "SELECT id, name, avatar_url FROM channels WHERE archived_at IS NULL "
+        "SELECT id, name, avatar_url, emails_unread FROM channels WHERE archived_at IS NULL "
         "ORDER BY created_at, id"
     ).fetchall()
     accounts = conn.execute(
@@ -493,12 +501,14 @@ def build(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> dict:
     ).fetchall()
     videos = _load_videos(conn, now)
     names = {channel["id"]: channel["name"] for channel in channels}
+    emails_off = features.disabled_channels(conn, emails.FEATURE)
     cards = [
         _card(
             channel,
             [a for a in accounts if a["channel_id"] == channel["id"]],
             [v for v in videos if v.channel_id == channel["id"]],
             now,
+            channel["id"] not in emails_off,
         )
         for channel in channels
     ]
