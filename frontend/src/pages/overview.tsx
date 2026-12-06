@@ -13,7 +13,6 @@ const RELOAD_MS = 60_000
 const numbers = new Intl.NumberFormat('en')
 const percents = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 0 })
 const scores = new Intl.NumberFormat('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-const days = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short' })
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto', style: 'short' })
 const LINK = 'font-bold underline decoration-pop decoration-2 underline-offset-4'
 
@@ -47,8 +46,6 @@ function ago(iso: string) {
   if (Math.abs(minutes) < 48 * 60) return relative.format(Math.round(minutes / 60), 'hour')
   return relative.format(Math.round(minutes / 1440), 'day')
 }
-
-const since = (seconds: number | null) => (seconds ? `since ${days.format(seconds * 1000)}` : '')
 
 function updated(data: Overview) {
   if (data.youtube_accounts === 0) return 'No YouTube account connected yet'
@@ -97,7 +94,7 @@ function Kpis({ kpis }: { kpis: Overview['kpis'] }) {
         ) : kpis.views_complete ? (
           'no earlier week to compare yet'
         ) : (
-          `${since(kpis.tracked_since)} · history still filling`
+          'partial · history still filling'
         )}
       </Kpi>
       <Kpi href="#/videos" label="Videos published" value={numbers.format(kpis.published)}>
@@ -147,11 +144,11 @@ function Today({ data }: { data: Overview }) {
   }
   return (
     <ul className="overflow-hidden rounded-lg border bg-card">
-      {data.today.map((item) => {
+      {data.today.map((item, index) => {
         const { icon: Icon, tone } = KINDS[item.kind]
         return (
           <li
-            key={`${item.kind}-${item.title}`}
+            key={`${index}-${item.kind}-${item.href}`}
             className="grid grid-cols-[2.25rem_1fr] items-center gap-x-3.5 gap-y-2 border-b px-4 py-3 last:border-b-0 hover:bg-muted min-[761px]:grid-cols-[2.25rem_3.5rem_1fr_auto]"
           >
             <span className={cn('grid size-9 place-items-center rounded-lg', tone)}>
@@ -249,7 +246,7 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
           <Sparkline channel={channel} filled={head} />
           <a href={videos} className="flex flex-wrap justify-between gap-x-3 px-4 pt-2 pb-2.5 text-xs text-muted-foreground tabular-nums">
             <span>
-              Views · {channel.views_complete ? 'last 30 days' : since(channel.tracked_since) || 'last 30 days'}
+              Views · last 30 days{!channel.views_complete && ' (partial)'}
               {channel.daily_views.length >= 2 && channel.daily_views.length < 30 && ` · curve: ${channel.daily_views.length} days`}
             </span>
             <b className="text-foreground">

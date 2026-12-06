@@ -121,7 +121,6 @@ export type LineupChannel = {
   views_30d: number | null
   /** False when the history starts inside the window. */
   views_complete: boolean
-  tracked_since: number | null
   video_count: number
   videos_30d: number
   /** [Unix seconds, views gained that day]. */
@@ -148,7 +147,6 @@ export type Overview = {
     views: number | null
     views_complete: boolean
     views_change: number | null
-    tracked_since: number | null
     published: number
     published_previous: number
     published_channels: number

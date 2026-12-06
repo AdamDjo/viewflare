@@ -17,6 +17,11 @@ from viewflare.history import DAY, HOUR
 WEEK = 7 * DAY
 MONTH = 30 * DAY
 
+# A window is only complete when snapshots are close to both its ends. Old history keeps one
+# snapshot a day, so two of them can be almost two days apart.
+BOUNDARY_GAP = 2 * DAY
+END_GAP = DAY
+
 TODAY_LIMIT = 5
 LAUNCH_AGE = 2 * DAY
 SINKING_MAX_AGE = 7 * DAY
@@ -83,30 +88,44 @@ def _value_at(points: list[tuple[int, int]], moment: int) -> float:
     return v0 + (v1 - v0) * (moment - t0) / (t1 - t0)
 
 
+def _near(points: list[tuple[int, int]], moment: int) -> bool:
+    """Whether the history says enough about `moment`, which is not older than its start."""
+    after = bisect_left(points, (moment,))
+    if after == len(points):
+        return moment - points[-1][0] <= END_GAP
+    return points[after][0] == moment or points[after][0] - points[after - 1][0] <= BOUNDARY_GAP
+
+
 def gain(video: Video, start: int, end: int) -> tuple[int | None, bool]:
     """Views a video gained between `start` and `end`, and whether the history covers it all.
 
-    With a history starting inside the window, the gain since then is returned as
-    incomplete. None when nothing at all is known.
+    With a history starting inside the window, or with holes at either end of it, the gain
+    that is known is returned as incomplete. None when nothing at all is known.
     """
     if video.published >= end:
         return 0, True
     points = video.points
+    # Tracked from its first day: it had no views when it was released.
+    if points and 0 < points[0][0] - video.published <= DAY:
+        points = [(video.published, 0), *points]
     if not points or points[0][0] > end:
         return None, False
     last = _value_at(points, end)
+    complete = _near(points, end)
     if video.published >= start:
-        return round(last), True
+        return round(last), complete
     if points[0][0] <= start:
-        return max(0, round(last - _value_at(points, start))), True
+        return max(0, round(last - _value_at(points, start))), complete and _near(points, start)
     return max(0, round(last - points[0][1])), False
 
 
 def total_gain(videos: list[Video], start: int, end: int) -> tuple[int | None, bool]:
-    """The gain of several videos, and whether every one of them is fully covered."""
-    found = [gain(video, start, end) for video in videos]
+    """The gain of several videos, and whether every one of them is fully covered. Videos
+    whose view count the platform never gave are left out."""
+    counted = [video for video in videos if video.points or video.views is not None]
+    found = [gain(video, start, end) for video in counted]
     known = [value for value, _ in found if value is not None]
-    if videos and not known:
+    if counted and not known:
         return None, False
     return sum(known), all(complete for _, complete in found)
 
@@ -177,7 +196,6 @@ def _kpis(videos: list[Video], channels: int, now: int) -> dict:
         "views": current[0] if videos else None,
         "views_complete": current[1],
         "views_change": _change(current, previous),
-        "tracked_since": _tracked_since(videos),
         "published": len(published),
         "published_previous": sum(now - 2 * WEEK < v.published <= now - WEEK for v in videos),
         "published_channels": len({video.channel_id for video in published}),
@@ -246,6 +264,9 @@ def _problem(title: str, detail: str, channel: str | None = None) -> dict:
     }
 
 
+_SEE_VIDEOS = {"href": "#/videos", "action": {"label": "See details", "href": "#/videos"}}
+
+
 def _key_refused(error: str) -> bool:
     return error.startswith(("YouTube API error 400", "YouTube API error 403")) and (
         "key" in error.lower()
@@ -261,17 +282,23 @@ def _problems(accounts: list[sqlite3.Row], auto_refresh: dict) -> tuple[list[dic
     refused = next((a["videos_error"] for a in failed if _key_refused(a["videos_error"])), None)
     if refused:
         urgent.append(_problem("YouTube refused your API key", refused))
+    # One line per error: a lost network or a spent quota hits every account at once.
+    by_error: dict[str, list[str]] = {}
     for account in failed:
         if not _key_refused(account["videos_error"]):
-            urgent.append(
-                _problem(
-                    f"{account['channel_name']} could not be refreshed",
-                    account["videos_error"],
-                    account["channel_name"],
-                )
-            )
+            by_error.setdefault(account["videos_error"], []).append(account["channel_name"])
+    for error, channels in by_error.items():
+        if len(channels) == 1:
+            urgent.append(_problem(f"{channels[0]} could not be refreshed", error, channels[0]))
+        else:
+            title = f"{len(channels)} accounts could not be refreshed"
+            urgent.append(_problem(title, error) | _SEE_VIDEOS)
     run = auto_refresh["last_run"]
-    if not failed and run and run["ok"] is False:
+    # A refresh by hand since then has already made up for a failed automatic run.
+    made_up = run is not None and any(
+        (a["videos_synced_at"] or "") > (run["finished_at"] or run["started_at"]) for a in accounts
+    )
+    if not failed and run and run["ok"] is False and not made_up:
         urgent.append(_problem("The last automatic refresh failed", run["message"] or ""))
     mild = []
     if not auto_refresh["enabled"]:
@@ -390,8 +417,8 @@ def _daily_views(videos: list[Video], now: int) -> list[list[int]]:
     for back in range(29, -1, -1):
         end = now - back * DAY
         if end - DAY >= since:
-            value, _ = total_gain(videos, end - DAY, end)
-            if value is not None:
+            value, complete = total_gain(videos, end - DAY, end)
+            if complete and value is not None:
                 days.append([end, value])
     return days
 
@@ -421,7 +448,6 @@ def _card(channel: sqlite3.Row, accounts: list[sqlite3.Row], videos: list[Video]
         "change": change,
         "views_30d": month[0] if videos else None,
         "views_complete": month[1],
-        "tracked_since": _tracked_since(videos),
         "video_count": len(videos),
         "videos_30d": sum(v.published > now - MONTH for v in videos),
         "daily_views": _daily_views(videos, now),

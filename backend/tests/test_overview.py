@@ -44,6 +44,8 @@ def make_video(age: int, points: dict[int, int] | None = None, **values) -> over
     ("age", "points", "expected"),
     [
         (30 * DAY, {8 * DAY: 40, 6 * DAY: 60, 0: 100}, (50, True)),  # read between snapshots
+        (30 * DAY, {20 * DAY: 40, 0: 100}, (21, False)),  # a hole where the week starts
+        (30 * DAY, {20 * DAY: 40, 9 * DAY: 60}, (0, False)),  # nothing recent
         (3 * DAY, {0: 70}, (70, True)),  # released inside the window
         (30 * DAY, {DAY: 90, 0: 100}, (10, False)),  # history too short
         (30 * DAY, {}, (None, False)),
@@ -74,6 +76,13 @@ def test_advice_waits_for_settled_videos():
     videos = [make_video(DAY) for _ in range(5)]
 
     assert "over a week old" in overview.advice(videos, NOW)["text"]
+
+
+def test_a_video_without_a_view_count_does_not_block_totals():
+    counted = make_video(3 * DAY, {0: 70})
+    hidden = make_video(30 * DAY, views=None)
+
+    assert overview.total_gain([counted, hidden], NOW - 7 * DAY, NOW) == (70, True)
 
 
 @pytest.fixture
@@ -174,3 +183,32 @@ def test_subscribers_come_with_the_refresh(tmp_path, monkeypatch, statistics, ex
         card = client.get("/api/overview").json()["channels"][0]
 
     assert card["subscribers"] == expected
+
+
+def test_the_same_error_on_many_accounts_is_one_line():
+    accounts = [
+        {
+            "videos_error": "Can't reach the YouTube API.",
+            "channel_name": name,
+            "videos_synced_at": None,
+        }
+        for name in ("A", "B", "C")
+    ]
+    urgent, _ = overview._problems(accounts, {"enabled": True, "last_run": None})
+
+    assert [item["title"] for item in urgent] == ["3 accounts could not be refreshed"]
+
+
+@pytest.mark.parametrize(("synced", "shown"), [(iso(NOW - 2 * HOUR), 1), (iso(NOW), 0)])
+def test_a_failed_run_is_forgotten_after_a_later_refresh(synced, shown):
+    accounts = [{"videos_error": None, "channel_name": "A", "videos_synced_at": synced}]
+    run = {
+        "ok": False,
+        "message": "boom",
+        "started_at": iso(NOW - HOUR),
+        "finished_at": iso(NOW - HOUR),
+    }
+
+    urgent, _ = overview._problems(accounts, {"enabled": True, "last_run": run})
+
+    assert len(urgent) == shown
