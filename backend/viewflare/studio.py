@@ -151,11 +151,11 @@ def finish_connect(conn: sqlite3.Connection, settings: Settings, state: str, cod
                 "denied",
             )
         try:
+            owned = picked = None
             if account is not None:
                 owned = google.own_channel_id(tokens.access_token)
             else:
                 picked = google.own_channel(tokens.access_token)
-                owned = picked["id"] if picked else None
         except google.GoogleError:
             google.revoke(tokens.refresh_token)
             raise

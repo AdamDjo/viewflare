@@ -195,7 +195,8 @@ def test_values_set_in_env_cannot_be_changed_from_the_app(tmp_path, check):
             ).status_code
             == 409
         )
-        assert client.delete("/api/connections/google").status_code == 409
+        response = client.delete("/api/connections/google")
+        assert response.status_code == 409
         answer = client.post("/api/connections/mailbox", json={"user": "me@x.com", "password": "p"})
         assert answer.status_code == 409 and not check.calls
         body = client.get("/api/connections").json()
@@ -368,7 +369,7 @@ class ReadOnlyImap:
         self.commands.append(("logout",))
 
     def __getattr__(self, name):  # anything else (store, copy, expunge...) is a failure
-        raise AssertionError(f"The test connection must not call {name}")
+        raise AttributeError(f"The test connection must not call {name}")
 
 
 def test_the_real_test_only_signs_in_and_opens_inbox_read_only():
@@ -578,7 +579,8 @@ def test_the_video_pages_use_the_saved_key(tmp_path, key_check):
 
 def test_the_key_can_be_forgotten(client, key_check):
     client.put("/api/connections/youtube", json={"api_key": YT_KEY})
-    assert client.delete("/api/connections/youtube").json()["youtube"]["state"] == "not_set_up"
+    response = client.delete("/api/connections/youtube")
+    assert response.json()["youtube"]["state"] == "not_set_up"
 
 
 def test_the_assistant_starts_empty_and_follows_the_steps(client, key_check):

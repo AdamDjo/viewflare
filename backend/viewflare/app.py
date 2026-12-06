@@ -596,7 +596,6 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     def google_callback(state: str = "", code: str = "", error: str = "") -> RedirectResponse:
         """Where Google sends the browser back. Always ends on Settings with a fixed outcome
         word, so no text from the address ever reaches the page."""
-        outcome = "connected"
         conn = connect(settings.db_path)
         try:
             if error or not code or not state:
