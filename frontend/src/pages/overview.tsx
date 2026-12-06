@@ -1,10 +1,9 @@
 import { useCallback, useState, type ReactNode } from 'react'
-import { Flame, Info, Plus, RotateCw, ShieldCheck, Sparkles, TrendingDown, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { Flame, Plus, RotateCw, ShieldCheck, Sparkles, TrendingDown, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { Area, AreaChart, ResponsiveContainer, YAxis } from 'recharts'
 
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { api, type LineupChannel, type Overview, type TodayItem } from '@/lib/api'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
@@ -29,14 +28,14 @@ export function OverviewPage() {
     <div className="mx-auto flex w-full max-w-7xl flex-col">
       <Freshness data={data} />
       <Kpis kpis={data.kpis} />
-      <SectionHead title="Today" note="What deserves your attention, most urgent first" />
-      <Today data={data} />
       <SectionHead title="The lineup" note="Your channels, billed by views gained this month" />
       <div className="grid grid-cols-1 items-start gap-4 min-[761px]:grid-cols-2 min-[1151px]:grid-cols-[1.35fr_1fr_1fr]">
         {data.channels.map((channel, index) => (
           <ChannelCard key={channel.id} channel={channel} rank={index} />
         ))}
       </div>
+      <SectionHead title="Today" note="What deserves your attention, most urgent first" />
+      <Today data={data} />
     </div>
   )
 }
@@ -118,26 +117,21 @@ function Kpis({ kpis }: { kpis: Overview['kpis'] }) {
 }
 
 function Kpi({ href, label, value, info, note }: { href: string; label: string; value: string; info: string | null; note?: ReactNode }) {
+  const [open, setOpen] = useState(false)
   return (
-    <div className="relative bg-card hover:bg-muted">
-      <a href={href} className="block px-5 py-4">
+    <div className="bg-card px-4 py-3 hover:bg-muted">
+      <a href={href} className="block">
         <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{label}</div>
-        <div className="font-heading text-4xl font-extrabold tabular-nums">{value}</div>
+        <div className="font-heading text-3xl leading-tight font-extrabold tabular-nums">{value}</div>
         {note && <div className="text-xs text-muted-foreground">{note}</div>}
       </a>
       {info && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label={`About ${label}`}
-              className="absolute top-3 right-3 grid size-6 place-items-center rounded-full text-muted-foreground hover:text-foreground"
-            >
-              <Info className="size-4" aria-hidden="true" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>{info}</TooltipContent>
-        </Tooltip>
+        <>
+          <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mt-1 text-xs font-semibold text-muted-foreground underline underline-offset-2 hover:text-foreground">
+            {open ? 'Hide details' : 'Details'}
+          </button>
+          {open && <p className="mt-1 text-xs text-muted-foreground">{info}</p>}
+        </>
       )}
     </div>
   )
@@ -278,6 +272,17 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
           <a href={videos} aria-label={`Videos of ${channel.name}`}>
             <Sparkline channel={channel} filled={head} />
           </a>
+          <a href={videos} className="flex items-baseline justify-between gap-3 px-4 pt-2 pb-3 tabular-nums">
+            <span className={cn('font-heading leading-none font-extrabold', head ? 'text-4xl' : 'text-3xl')}>
+              {channel.views_30d === null ? '—' : numbers.format(channel.views_30d)}
+              <small className="ml-1.5 font-sans text-xs font-semibold text-muted-foreground">
+                views · 30 days{!channel.views_complete && ' (partial)'}
+              </small>
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {channel.videos_30d} {channel.videos_30d === 1 ? 'new video' : 'new videos'}
+            </span>
+          </a>
         </>
       )}
 
@@ -286,7 +291,7 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
           href={star.url}
           target="_blank"
           rel="noreferrer"
-          className={cn('mx-4 grid items-center gap-3 rounded-lg bg-muted p-2.5', head ? 'grid-cols-[10rem_1fr]' : 'grid-cols-[7.5rem_1fr]')}
+          className={cn('mx-4 grid items-center gap-3 rounded-lg bg-muted p-2.5', head ? 'grid-cols-[12rem_1fr]' : 'grid-cols-[9rem_1fr]')}
         >
           {star.thumbnail_url ? <img src={star.thumbnail_url} alt="" className="aspect-video w-full rounded object-cover" /> : <span />}
           <div className="min-w-0">
