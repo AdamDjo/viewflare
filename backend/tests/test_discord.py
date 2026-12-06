@@ -364,3 +364,39 @@ def test_changes_from_another_page_are_refused(tmp_path, webhook):
         )
         assert response.status_code == 403
     assert webhook.sent == []
+
+
+def test_a_failed_send_is_tried_again_later_the_same_day(channels):
+    conn, *_ = channels
+    with conn:
+        conn.execute(
+            "INSERT INTO job_runs (job, started_at, finished_at, ok) VALUES (?, ?, ?, 0)",
+            (discord.JOB, iso(local(8, 0).astimezone(UTC)), iso(local(8, 0).astimezone(UTC))),
+        )
+    assert not discord.is_due(conn, "08:00", local(8, 5))
+    assert discord.is_due(conn, "08:00", local(8, 15))
+
+
+def test_a_bad_env_webhook_never_shows_up_in_errors(tmp_path, webhook):
+    bad = f"discord.com/api/webhooks/1/{TOKEN}"  # no https://
+    with pytest.raises(discord.DiscordError) as caught:
+        discord.send(bad, "hi")
+    assert TOKEN not in str(caught.value)
+    assert webhook.sent == []
+    with make_client(tmp_path, discord_webhook_url=bad) as client:
+        state = client.get("/api/connections").json()["discord"]
+        assert state["state"] == "error" and TOKEN not in str(state)
+        failed = client.post("/api/connections/discord/test", json={})
+        assert failed.status_code == 400 and TOKEN not in failed.text
+
+
+def test_the_test_message_stays_within_discord_limit(tmp_path, webhook):
+    with make_client(tmp_path) as client:
+        conn = connect(tmp_path / "data" / "viewflare.db")
+        with conn:
+            for index in range(40):
+                conn.execute("INSERT INTO channels (name) VALUES (?)", (f"C{index} " + "x" * 60,))
+        conn.close()
+        client.post("/api/connections/discord/test", json={"webhook_url": WEBHOOK})
+    content = webhook.sent[0]["body"]["content"]
+    assert len(content) <= discord.MAX_CHARS and content.endswith("…more in ViewFlare.")

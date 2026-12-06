@@ -147,7 +147,7 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
               info={state.data.discord}
               onOpen={() => setOpen('discord')}
               onForget={() => forget('discord')}
-              onTest={() => void testDiscord()}
+              onTest={state.data.discord.url_set ? () => void testDiscord() : undefined}
             />
           </ul>
           <Dialog open={open === 'youtube'} onOpenChange={(next) => !next && setOpen(null)}>

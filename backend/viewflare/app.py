@@ -902,9 +902,9 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             if now - last_discord_test[0] < KEY_TEST_COOLDOWN_SECONDS:
                 raise _bad_request(None, "Wait a few seconds, then try again.", status=429)
             last_discord_test[0] = now
-            text = "*Test from ViewFlare*\n" + discord.preview(conn)["text"]
+            text = discord.preview(conn, note="*Test from ViewFlare*")["text"]
             try:
-                discord.send(url, text[: discord.MAX_CHARS])
+                discord.send(url, text)
             except discord.DiscordError as exc:
                 raise _bad_request(None, str(exc), status=400) from exc
             return {"sent": True}
