@@ -31,6 +31,8 @@ export type Channel = {
   name: string
   email_alias: string | null
   description: string | null
+  /** The first email address written in the description, to offer as a pre-fill. */
+  email_suggestion: string | null
   avatar_url: string | null
   banner_url: string | null
   /** When the channel was archived; null while it is active. */
@@ -44,7 +46,7 @@ export type Channel = {
 export type Feature = { key: string; label: string; description: string }
 
 /** Fields of a channel that Settings can change. Omitted fields stay as they are. */
-export type ChannelUpdate = { name?: string; archived?: boolean }
+export type ChannelUpdate = { name?: string; email_alias?: string; archived?: boolean }
 
 /** Move an account to another channel, or archive and restore it. */
 export type AccountUpdate = { channel_id?: number; archived?: boolean }

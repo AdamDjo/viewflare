@@ -8,6 +8,7 @@ import {
   ExternalLink,
   KeyRound,
   LoaderCircle,
+  Mail,
   Pencil,
   Plus,
   RotateCw,
@@ -535,6 +536,7 @@ function ChannelRow({
   googleReady: boolean
 }) {
   const [renaming, setRenaming] = useState(false)
+  const [editingEmail, setEditingEmail] = useState(false)
   const off = featureList.filter((feature) => channel.features[feature.key] === false)
 
   return (
@@ -552,9 +554,11 @@ function ChannelRow({
               featureList={featureList}
               act={act}
               onRename={() => setRenaming(true)}
+              onEditEmail={() => setEditingEmail(true)}
             />
           </div>
         )}
+        {editingEmail && <EmailDialog channel={channel} onClose={() => setEditingEmail(false)} act={act} />}
         {channel.description && (
           <p className="line-clamp-1 max-w-[60ch] text-sm text-muted-foreground">{channel.description}</p>
         )}
@@ -590,12 +594,14 @@ function ChannelMenu({
   featureList,
   act,
   onRename,
+  onEditEmail,
 }: {
   channel: Channel
   others: Channel[]
   featureList: Feature[]
   act: Act
   onRename: () => void
+  onEditEmail: () => void
 }) {
   return (
     <DropdownMenu>
@@ -608,6 +614,10 @@ function ChannelMenu({
         <DropdownMenuItem onSelect={onRename}>
           <Pencil aria-hidden="true" />
           Rename
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onEditEmail}>
+          <Mail aria-hidden="true" />
+          Channel email
         </DropdownMenuItem>
         <GoogleMenuItems channel={channel} act={act} />
         {featureList.length > 0 && (
@@ -734,6 +744,80 @@ function RenameForm({ channel, onDone, act }: { channel: Channel; onDone: () => 
         </Button>
       </div>
     </form>
+  )
+}
+
+/** Add, change or remove the address whose unread emails are counted for a channel. */
+function EmailDialog({ channel, onClose, act }: { channel: Channel; onClose: () => void; act: Act }) {
+  const suggested = channel.email_alias ? null : channel.email_suggestion
+  const [email, setEmail] = useState(channel.email_alias ?? suggested ?? '')
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const id = useId()
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    const trimmed = email.trim()
+    setSaving(true)
+    setError(null)
+    try {
+      await api.updateChannel(channel.id, { email_alias: trimmed })
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught))
+      setSaving(false)
+      return
+    }
+    const message = trimmed ? `Email of ${channel.name} saved.` : `Email of ${channel.name} removed.`
+    await act(() => Promise.resolve(), message)
+    onClose()
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-md">
+        <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+          <DialogTitle className="pr-8 text-lg font-semibold">Channel email</DialogTitle>
+          <DialogDescription className="text-pretty text-muted-foreground">
+            Unread emails sent to this address are counted for {channel.name}. Leave it empty to remove it.
+          </DialogDescription>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={id} className="text-sm font-medium">
+              Email address
+            </label>
+            <Input
+              id={id}
+              type="email"
+              autoFocus
+              autoComplete="off"
+              placeholder="channel@example.com"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={`${id}-help`}
+            />
+            {error ? (
+              <p id={`${id}-help`} role="alert" className="flex items-start gap-2 text-sm text-destructive">
+                <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                {error}
+              </p>
+            ) : (
+              <p id={`${id}-help`} className="text-sm text-muted-foreground">
+                {suggested ? 'Found in the channel description: check it, then save.' : 'YouTube does not share it, so type it once.'}
+              </p>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <Button type="submit" disabled={saving}>
+              {saving ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Check aria-hidden="true" />}
+              Save
+            </Button>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }
 

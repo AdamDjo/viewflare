@@ -51,6 +51,15 @@ def _is_email(text: str) -> bool:
     return bool(local) and "." in domain.strip(".") and not domain.startswith(".")
 
 
+def _first_email(text: str | None) -> str | None:
+    """The first email address written in a text (a channel description), if any."""
+    for word in (text or "").split():
+        word = word.strip("<>()[]{}\"',;:!?.")
+        if "@" in word and _is_email(word):
+            return word
+    return None
+
+
 class NewChannel(BaseModel):
     """What the "Add a channel" form sends. Empty strings count as not given."""
 
@@ -70,9 +79,13 @@ class NewChannel(BaseModel):
 
 
 class ChannelUpdate(BaseModel):
-    """Rename a channel, or archive (True) and restore (False) it. Omitted fields stay."""
+    """Rename a channel, set its email address (empty removes it), or archive and restore it.
+
+    Omitted fields stay.
+    """
 
     name: str | None = None
+    email_alias: str | None = None
     archived: bool | None = None
 
 
@@ -135,6 +148,8 @@ def _list_channels(
             params,
         )
     ]
+    for channel in channels:
+        channel["email_suggestion"] = _first_email(channel["description"])
     by_id = {channel["id"]: channel for channel in channels}
     if by_id:
         connections = studio.connection_states(conn)
@@ -446,6 +461,9 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 raise _bad_request("name", "Give the channel a name.")
             if len(name) > 100:
                 raise _bad_request("name", "Keep the name under 100 characters.")
+        alias = update.email_alias.strip() if update.email_alias is not None else None
+        if alias and not _is_email(alias):
+            raise _bad_request("email_alias", "This is not an email address.")
         conn = connect(settings.db_path)
         try:
             with conn:
@@ -456,6 +474,13 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                     raise _bad_request(None, "This channel no longer exists.", status=404)
                 if name is not None:
                     conn.execute("UPDATE channels SET name = ? WHERE id = ?", (name, channel_id))
+                if alias is not None:
+                    # A new address means a new count: drop the old one until the next check.
+                    conn.execute(
+                        "UPDATE channels SET email_alias = ?, emails_unread = NULL, "
+                        "emails_checked_at = NULL WHERE id = ?",
+                        (alias or None, channel_id),
+                    )
                 if update.archived is not None:
                     conn.execute(
                         "UPDATE channels SET archived_at = "
