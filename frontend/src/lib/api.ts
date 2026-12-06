@@ -5,8 +5,19 @@ export type Health = { status: string; version: string }
 export type Platform = 'youtube' | 'tiktok' | 'instagram'
 
 /** An account linked by platform ID; `platform_id` is null until that platform is connected. */
+export type GoogleState = {
+  connected: boolean
+  /** Google no longer accepts the connection: connect again. */
+  needs_reconnect?: boolean
+  /** Why the last Studio fetch failed, if it did. */
+  error?: string | null
+  synced_at?: string | null
+}
+
 export type Account = {
   id: number
+  /** Google sign-in for Studio metrics; null for platforms other than YouTube. */
+  google: GoogleState | null
   platform: Platform
   platform_id: string | null
   handle: string | null
@@ -76,6 +87,17 @@ export type Video = {
   score_peers: number | null
   /** [Unix seconds, views] over the last week; empty until a few hours of history. */
   trend: [number, number][]
+  /** Figures from Google (Studio); null until the channel is connected and Google has data. */
+  studio: StudioFigures | null
+}
+
+export type StudioFigures = {
+  /** Click-through rate as a ratio (0.08 is 8%); null until Google has reach data. */
+  ctr: number | null
+  impressions: number | null
+  /** Average time watched per view, in seconds. */
+  avg_view_seconds: number | null
+  subscribers_gained: number | null
 }
 
 /** The hourly refresh ViewFlare runs on its own. */
@@ -96,6 +118,7 @@ export type VideoAccount = {
   video_count: number
   videos_synced_at: string | null
   videos_error: string | null
+  google: GoogleState
 }
 
 export type VideoChannel = {
@@ -212,7 +235,7 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (await response.json()) as T
 }
 
-async function sendJson<T>(method: 'POST' | 'PATCH', path: string, body: unknown): Promise<T> {
+async function sendJson<T>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body: unknown): Promise<T> {
   let response: Response
   try {
     response = await fetch(`/api${path}`, {
@@ -248,6 +271,10 @@ export const api = {
   /** Switch features on or off for a channel; returns the state of all of them. */
   updateFeatures: (id: number, features: Record<string, boolean>) =>
     sendJson<Record<string, boolean>>('PATCH', `/channels/${id}/features`, { features }),
+  /** Start Google sign-in for a channel: the address to send the browser to. */
+  connectGoogle: (channelId: number) => sendJson<{ url: string }>('POST', `/channels/${channelId}/google/connect`, {}),
+  /** Forget a channel's Google connection and the Studio figures it fetched. */
+  disconnectGoogle: (channelId: number) => sendJson<{ connected: false }>('DELETE', `/channels/${channelId}/google`, {}),
   updateAccount: (id: number, update: AccountUpdate) => sendJson<Account>('PATCH', `/accounts/${id}`, update),
   /** Stored videos; reading them spends no API quota. */
   videos: (query: VideoQuery, signal?: AbortSignal) => getJson<VideoList>(`/videos${videoParams(query)}`, signal),
