@@ -6,4 +6,4 @@ useDefault = true
 
 [allowlist]
 description = "Public built-in Google Desktop-app client"
-paths = ['''backend/viewflare/builtin_client\.py''']
+paths = ['''^backend/viewflare/builtin_client\.py$''']
