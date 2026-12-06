@@ -1,9 +1,10 @@
-import { useCallback, type ReactNode } from 'react'
-import { Flame, Plus, RotateCw, ShieldCheck, Sparkles, TrendingDown, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { useCallback, useState, type ReactNode } from 'react'
+import { Flame, Info, Plus, RotateCw, ShieldCheck, Sparkles, TrendingDown, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { Area, AreaChart, ResponsiveContainer, YAxis } from 'recharts'
 
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { api, type LineupChannel, type Overview, type TodayItem } from '@/lib/api'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
@@ -79,48 +80,66 @@ function SectionHead({ title, note }: { title: string; note: string }) {
 
 function Kpis({ kpis }: { kpis: Overview['kpis'] }) {
   const change = kpis.views_change
+  let viewsInfo: string | null = null
+  if (kpis.views === null) viewsInfo = 'No history yet.'
+  else if (change === null) viewsInfo = kpis.views_complete ? 'No earlier week to compare yet.' : 'Partial: history is still filling.'
   return (
-    <section aria-label="Last 7 days" className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border min-[761px]:grid-cols-4">
-      <Kpi href="#/videos" label="Views · 7 days" value={kpis.views === null ? '—' : numbers.format(kpis.views)}>
-        {change !== null ? (
-          <>
-            <span className={cn('font-bold', change < 0 ? 'text-destructive' : 'text-rising')}>
-              {change < 0 ? '▼' : '▲'} {percents.format(Math.abs(change))}
-            </span>{' '}
-            vs previous 7 days
-          </>
-        ) : kpis.views === null ? (
-          'no history yet'
-        ) : kpis.views_complete ? (
-          'no earlier week to compare yet'
-        ) : (
-          'partial · history still filling'
-        )}
-      </Kpi>
-      <Kpi href="#/videos" label="Videos published" value={numbers.format(kpis.published)}>
-        {`${numbers.format(kpis.published_previous)} the week before · ${kpis.published_channels} of ${kpis.channels} channels`}
-      </Kpi>
-      <Kpi href="#/videos" label="Rising now" value={numbers.format(kpis.rising)}>
-        {kpis.rising === 1 ? 'video above its normal pace' : 'videos above their normal pace'}
-      </Kpi>
-      <a href="#/settings" className="bg-card px-5 py-4 hover:bg-muted">
-        <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Subscribers &amp; watch time</div>
-        <div className="py-2 text-xl font-semibold text-muted-foreground">🔒 Studio data</div>
-        <div className="text-xs text-muted-foreground">
-          Needs Google sign-in, coming later. <span className={cn(LINK, 'text-foreground')}>Settings</span>
-        </div>
-      </a>
+    <section aria-label="Last 7 days" className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border bg-border min-[561px]:grid-cols-3">
+      <Kpi
+        href="#/videos"
+        label="Views · 7 days"
+        value={kpis.views === null ? '—' : numbers.format(kpis.views)}
+        info={viewsInfo}
+        note={
+          change !== null && (
+            <>
+              <span className={cn('font-bold', change < 0 ? 'text-destructive' : 'text-rising')}>
+                {change < 0 ? '▼' : '▲'} {percents.format(Math.abs(change))}
+              </span>{' '}
+              vs previous 7 days
+            </>
+          )
+        }
+      />
+      <Kpi
+        href="#/videos"
+        label="Videos published"
+        value={numbers.format(kpis.published)}
+        info={`${numbers.format(kpis.published_previous)} the week before · ${kpis.published_channels} of ${kpis.channels} channels published.`}
+      />
+      <Kpi
+        href="#/videos"
+        label="Rising now"
+        value={numbers.format(kpis.rising)}
+        info={kpis.rising === 1 ? 'One video is above its normal pace.' : 'Videos above their normal pace.'}
+      />
     </section>
   )
 }
 
-function Kpi({ href, label, value, children }: { href: string; label: string; value: string; children: ReactNode }) {
+function Kpi({ href, label, value, info, note }: { href: string; label: string; value: string; info: string | null; note?: ReactNode }) {
   return (
-    <a href={href} className="bg-card px-5 py-4 hover:bg-muted">
-      <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{label}</div>
-      <div className="font-heading text-4xl font-extrabold tabular-nums">{value}</div>
-      <div className="text-xs text-muted-foreground">{children}</div>
-    </a>
+    <div className="relative bg-card hover:bg-muted">
+      <a href={href} className="block px-5 py-4">
+        <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{label}</div>
+        <div className="font-heading text-4xl font-extrabold tabular-nums">{value}</div>
+        {note && <div className="text-xs text-muted-foreground">{note}</div>}
+      </a>
+      {info && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label={`About ${label}`}
+              className="absolute top-3 right-3 grid size-6 place-items-center rounded-full text-muted-foreground hover:text-foreground"
+            >
+              <Info className="size-4" aria-hidden="true" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>{info}</TooltipContent>
+        </Tooltip>
+      )}
+    </div>
   )
 }
 
@@ -134,7 +153,11 @@ const KINDS: Record<TodayItem['kind'], { icon: LucideIcon; tone: string }> = {
 /** Links inside the app stay in the tab; links to YouTube open a new one. */
 const external = (href: string) => (href.startsWith('#') ? {} : { target: '_blank', rel: 'noreferrer' })
 
+/** The Today list shows this many lines; the rest is one click away. */
+const TODAY_LIMIT = 3
+
 function Today({ data }: { data: Overview }) {
+  const [expanded, setExpanded] = useState(false)
   if (data.today.length === 0) {
     return (
       <p className="rounded-lg border bg-card p-5 text-muted-foreground">
@@ -142,45 +165,54 @@ function Today({ data }: { data: Overview }) {
       </p>
     )
   }
+  const hidden = data.today.length - TODAY_LIMIT
+  const items = expanded || hidden <= 0 ? data.today : data.today.slice(0, TODAY_LIMIT)
   return (
-    <ul className="overflow-hidden rounded-lg border bg-card">
-      {data.today.map((item, index) => {
-        const { icon: Icon, tone } = KINDS[item.kind]
-        return (
-          <li
-            key={`${index}-${item.kind}-${item.href}`}
-            className="grid grid-cols-[2.25rem_1fr] items-center gap-x-3.5 gap-y-2 border-b px-4 py-3 last:border-b-0 hover:bg-muted min-[761px]:grid-cols-[2.25rem_3.5rem_1fr_auto]"
-          >
-            <span className={cn('grid size-9 place-items-center rounded-lg', tone)}>
-              <Icon className="size-4.5" aria-hidden="true" />
-            </span>
-            {item.thumbnail_url ? (
-              <img src={item.thumbnail_url} alt="" className="hidden h-8 w-14 rounded-sm object-cover min-[761px]:block" />
-            ) : (
-              <span className="hidden min-[761px]:block" />
-            )}
-            <a href={item.href} {...external(item.href)} className="min-w-0">
-              <span className="block font-semibold">{item.title}</span>
-              <span className="mt-0.5 block text-sm text-muted-foreground">
-                {item.channel && (
-                  <span className="mr-1.5 rounded-full bg-muted px-2 py-0.5 text-xs font-bold">{item.channel}</span>
-                )}
-                {item.detail}
-              </span>
-            </a>
-            <Button
-              asChild
-              variant={item.kind === 'rising' ? 'default' : 'outline'}
-              className="col-start-2 justify-self-start min-[761px]:col-start-auto"
+    <div>
+      <ul className="overflow-hidden rounded-lg border bg-card">
+        {items.map((item, index) => {
+          const { icon: Icon, tone } = KINDS[item.kind]
+          return (
+            <li
+              key={`${index}-${item.kind}-${item.href}`}
+              className="grid grid-cols-[2.25rem_1fr] items-center gap-x-3.5 gap-y-2 border-b px-4 py-3 last:border-b-0 hover:bg-muted min-[761px]:grid-cols-[2.25rem_3.5rem_1fr_auto]"
             >
-              <a href={item.action.href} {...external(item.action.href)}>
-                {item.action.label}
+              <span className={cn('grid size-9 place-items-center rounded-lg', tone)}>
+                <Icon className="size-4.5" aria-hidden="true" />
+              </span>
+              {item.thumbnail_url ? (
+                <img src={item.thumbnail_url} alt="" className="hidden h-8 w-14 rounded-sm object-cover min-[761px]:block" />
+              ) : (
+                <span className="hidden min-[761px]:block" />
+              )}
+              <a href={item.href} {...external(item.href)} className="min-w-0">
+                <span className="block font-semibold">{item.title}</span>
+                <span className="mt-0.5 block text-sm text-muted-foreground">
+                  {item.channel && (
+                    <span className="mr-1.5 rounded-full bg-muted px-2 py-0.5 text-xs font-bold">{item.channel}</span>
+                  )}
+                  {item.detail}
+                </span>
               </a>
-            </Button>
-          </li>
-        )
-      })}
-    </ul>
+              <Button
+                asChild
+                variant={item.kind === 'rising' ? 'default' : 'outline'}
+                className="col-start-2 justify-self-start min-[761px]:col-start-auto"
+              >
+                <a href={item.action.href} {...external(item.action.href)}>
+                  {item.action.label}
+                </a>
+              </Button>
+            </li>
+          )
+        })}
+      </ul>
+      {hidden > 0 && (
+        <button type="button" onClick={() => setExpanded(!expanded)} className={cn(LINK, 'mt-3 inline-block')}>
+          {expanded ? 'Show less' : `See the rest (${hidden} more)`}
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -243,16 +275,8 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
 
       {channel.momentum !== 'no_youtube' && (
         <>
-          <Sparkline channel={channel} filled={head} />
-          <a href={videos} className="flex flex-wrap justify-between gap-x-3 px-4 pt-2 pb-2.5 text-xs text-muted-foreground tabular-nums">
-            <span>
-              Views · last 30 days{!channel.views_complete && ' (partial)'}
-              {channel.daily_views.length >= 2 && channel.daily_views.length < 30 && ` · curve: ${channel.daily_views.length} days`}
-            </span>
-            <b className="text-foreground">
-              {channel.views_30d === null ? '—' : numbers.format(channel.views_30d)} views · {channel.videos_30d}{' '}
-              {channel.videos_30d === 1 ? 'new video' : 'new videos'}
-            </b>
+          <a href={videos} aria-label={`Videos of ${channel.name}`}>
+            <Sparkline channel={channel} filled={head} />
           </a>
         </>
       )}
@@ -278,7 +302,7 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
         </a>
       )}
 
-      {channel.advice && (
+      {head && channel.advice && (
         <div className="mx-4 mt-3 rounded-r-lg border-l-4 border-pop bg-pop/20 px-3.5 py-3 text-sm">
           <b className="mb-0.5 block text-[0.6875rem] tracking-wide uppercase">{channel.advice.title}</b>
           {channel.advice.text}
@@ -307,18 +331,12 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
       ) : (
         <a href="#/settings" className="grid gap-2 px-4 pt-3.5 pb-4 text-xs text-muted-foreground tabular-nums">
           <span className="flex justify-between gap-3">
-            <span>{head ? 'Monetization · subscribers' : 'Subscribers'}</span>
+            <span>Subscribers</span>
             <b className="text-foreground">
               {subscribers === null ? 'not available yet' : `${numbers.format(subscribers)} / ${numbers.format(channel.subscribers_goal)}`}
             </b>
           </span>
           <Bar share={(subscribers ?? 0) / channel.subscribers_goal} tone="bg-foreground" />
-          {head && (
-            <span className="flex justify-between gap-3">
-              <span>Watch hours (12 months)</span>
-              <b className="text-foreground">🔒 needs Studio</b>
-            </span>
-          )}
         </a>
       )}
     </article>
