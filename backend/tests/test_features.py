@@ -18,8 +18,8 @@ def count_snapshots(path) -> int:
 def test_migration_adds_the_table_and_keeps_existing_channels_on(tmp_path):
     path = tmp_path / "viewflare.db"
     old = sqlite3.connect(path)
-    for version in range(7):
-        old.executescript(db.MIGRATIONS[version])
+    for migration in db.MIGRATIONS[:7]:
+        old.executescript(migration.sql)
     old.execute("PRAGMA user_version = 7")
     old.execute("INSERT INTO channels (name) VALUES ('Lore')")
     old.commit()

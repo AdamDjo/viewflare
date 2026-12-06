@@ -308,19 +308,16 @@ def test_trend_is_thinned_and_waits_for_a_few_hours(conn):
     assert found[long][-1] == [NOW, 1000]
 
 
-def test_migration_6_starts_the_history_from_the_stored_stats(tmp_path, monkeypatch):
+def test_migration_6_starts_the_history_from_the_stored_stats(tmp_path):
     path = tmp_path / "viewflare.db"
-    monkeypatch.setattr(db, "SCHEMA_VERSION", 5)
     connection = connect(path)
-    db.migrate(connection)
+    db.migrate(connection, db.MIGRATIONS[:5])
     with connection:
         connection.execute("INSERT INTO accounts (platform, platform_id) VALUES ('youtube', 'UC1')")
         connection.execute(
             "INSERT INTO videos (account_id, platform_id, title, published_at, views, synced_at) "
             "VALUES (1, 'v', 'v', '2026-01-01T00:00:00Z', 42, '2026-02-01T00:00:00Z')"
         )
-    monkeypatch.undo()
-
     db.migrate(connection)
 
     row = connection.execute("SELECT taken_at, views FROM video_snapshots").fetchone()
