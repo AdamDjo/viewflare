@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import sqlite3
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -38,6 +39,7 @@ from viewflare.db import connect, init_db
 from viewflare.links import LinkError, parse_instagram, parse_tiktok, parse_youtube
 from viewflare.vault import VaultError, load_or_create_key
 
+KEY_TEST_COOLDOWN_SECONDS = 3
 PLATFORM_LABELS = {"youtube": "YouTube", "tiktok": "TikTok", "instagram": "Instagram"}
 
 
@@ -94,6 +96,12 @@ class MailboxLogin(BaseModel):
     password: str = Field(default="", max_length=512, repr=False)
     host: str = Field(default="", max_length=253)
     port: int = connections.DEFAULT_IMAP_PORT
+
+
+class YouTubeKey(BaseModel):
+    """The YouTube Data API key pasted in the assistant."""
+
+    api_key: str = Field(max_length=connections.MAX_VALUE_CHARS, repr=False)
 
 
 class AccountUpdate(BaseModel):
@@ -253,12 +261,13 @@ def _video_channels(conn: sqlite3.Connection) -> list[dict]:
 
 def _auto_refresh_status(conn: sqlite3.Connection, settings: Settings) -> dict:
     """Whether stats refresh on their own, how the last automatic run went, and the next one."""
+    settings = connections.effective(conn, settings)
     enabled = settings.auto_refresh and bool(settings.youtube_api_key)
     off_reason = None
     if not settings.auto_refresh:
         off_reason = "VIEWFLARE_AUTO_REFRESH is off in the .env file."
     elif not settings.youtube_api_key:
-        off_reason = "Add YOUTUBE_API_KEY to the .env file, then restart ViewFlare."
+        off_reason = "Add your YouTube key in Settings, under Connections."
     return {
         "enabled": enabled,
         "off_reason": off_reason,
@@ -673,6 +682,60 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         finally:
             conn.close()
 
+    last_key_test = [0.0]  # when a key was last tested: one test every few seconds at most
+
+    @api.put("/connections/youtube", dependencies=[Depends(local_changes_only)])
+    def put_youtube(key: YouTubeKey) -> dict:
+        """Test a YouTube Data API key with one cheap call (one quota unit), save it if it works."""
+        _not_from_env("env" if settings.youtube_api_key else None)
+        try:
+            api_key = connections.clean_api_key(key.api_key)
+        except connections.SetupError as exc:
+            raise _bad_request("api_key", str(exc)) from exc
+        now = time.monotonic()
+        if now - last_key_test[0] < KEY_TEST_COOLDOWN_SECONDS:
+            raise _bad_request("api_key", "Wait a few seconds, then try again.", status=429)
+        last_key_test[0] = now
+        conn = connect(settings.db_path)
+        try:
+            if videos.quota_used(conn) >= videos.DAILY_QUOTA:
+                raise _bad_request(
+                    "api_key", "The YouTube quota of today is used up. Try again tomorrow.", 429
+                )
+            videos.record_usage(conn, 1)  # a failed call costs quota too
+            try:
+                youtube.check_key(api_key)
+            except youtube.YouTubeError as exc:
+                raise _bad_request("api_key", str(exc), status=400) from exc
+            try:
+                connections.save(conn, settings, {"youtube_api_key": api_key})
+            except connections.SetupError as exc:
+                raise _bad_request("api_key", str(exc), status=400) from exc
+            return _connections(conn)
+        finally:
+            conn.close()
+
+    @api.delete("/connections/youtube", dependencies=[Depends(local_changes_only)])
+    def delete_youtube() -> dict:
+        """Forget the YouTube key saved in the app."""
+        _not_from_env("env" if settings.youtube_api_key else None)
+        conn = connect(settings.db_path)
+        try:
+            connections.forget(conn, connections.YOUTUBE_KEYS)
+            return _connections(conn)
+        finally:
+            conn.close()
+
+    @api.post("/connections/setup/apis", dependencies=[Depends(local_changes_only)])
+    def post_apis_enabled() -> dict:
+        """The user says the three Google APIs are turned on (step 1 of the assistant)."""
+        conn = connect(settings.db_path)
+        try:
+            connections.save(conn, settings, {connections.APIS_FLAG: "1"})
+            return _connections(conn)
+        finally:
+            conn.close()
+
     @api.post("/connections/mailbox", dependencies=[Depends(local_changes_only)])
     def post_mailbox(login: MailboxLogin) -> dict:
         """Test the mailbox (sign in, open INBOX read-only) and save it when that works."""
@@ -755,20 +818,20 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
         yt = None
         if yt_ref:
-            if not settings.youtube_api_key:
-                raise _bad_request(
-                    "youtube_url",
-                    "Add a YouTube Data API key as YOUTUBE_API_KEY in the .env file, "
-                    "then restart ViewFlare.",
-                    status=400,
-                )
             conn = connect(settings.db_path)
             try:
+                api_key = current(conn).youtube_api_key
+                if not api_key:
+                    raise _bad_request(
+                        "youtube_url",
+                        "Add your YouTube key in Settings, under Connections.",
+                        status=400,
+                    )
                 videos.record_usage(conn, 1)
             finally:
                 conn.close()
             try:
-                yt = youtube.fetch_channel(yt_ref, settings.youtube_api_key)
+                yt = youtube.fetch_channel(yt_ref, api_key)
             except youtube.YouTubeError as exc:
                 raise _bad_request("youtube_url", str(exc), status=502) from exc
             if yt is None:
@@ -890,21 +953,19 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     @api.post("/videos/refresh")
     def refresh_videos() -> dict:
         """Fetch every video's public stats from YouTube now, then list the newest."""
-        if not settings.youtube_api_key:
-            raise _bad_request(
-                None,
-                "Add a YouTube Data API key as YOUTUBE_API_KEY in the .env file, "
-                "then restart ViewFlare.",
-                status=400,
-            )
         conn = connect(settings.db_path)
         try:
+            api_key = current(conn).youtube_api_key
+            if not api_key:
+                raise _bad_request(
+                    None, "Add your YouTube key in Settings, under Connections.", status=400
+                )
             try:
-                videos.refresh_youtube_videos(conn, settings.youtube_api_key)
+                videos.refresh_youtube_videos(conn, api_key)
             except videos.RefreshRunning as exc:
                 raise _bad_request(None, str(exc), status=409) from exc
             studio.sync_all(conn, current(conn), force=True)  # errors are kept on the connection
-            comments.sync_all(conn, settings.youtube_api_key)  # errors are kept on the account
+            comments.sync_all(conn, api_key)  # errors are kept on the account
             return _list_videos(conn, VideoQuery(), settings)
         finally:
             conn.close()

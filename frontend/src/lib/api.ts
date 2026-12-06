@@ -295,6 +295,17 @@ export type Connections = {
     /** The exact address to add as the OAuth client's authorized redirect URI. */
     redirect_uri: string
   }
+  /** The YouTube Data API key; its value never comes back. */
+  youtube: { state: ConnectionState; source: ConnectionSource; error: string | null; key_set: boolean }
+  /** Progress of the setup assistant. */
+  setup: {
+    steps: { id: 'apis' | 'youtube' | 'google'; done: boolean }[]
+    done: number
+    total: number
+    /** True on a first launch: the assistant opens by itself. */
+    nothing_set_up: boolean
+    minutes: number
+  }
   mailbox: {
     state: ConnectionState
     source: ConnectionSource
@@ -306,6 +317,10 @@ export type Connections = {
     /** A password saved from Settings: leaving the field empty keeps it. */
     stored_password: boolean
   }
+}
+
+export function toApiError(caught: unknown): ApiError {
+  return caught instanceof ApiError ? caught : new ApiError(caught instanceof Error ? caught.message : String(caught))
 }
 
 export type MailboxLogin = { user: string; password: string; host: string; port: number }
@@ -387,6 +402,11 @@ export const api = {
   forgetGoogle: () => sendJson<Connections>('DELETE', '/connections/google', {}),
   /** Sign in to the mailbox read-only to test it, and save it when that works. */
   saveMailbox: (login: MailboxLogin) => sendJson<Connections>('POST', '/connections/mailbox', login),
+  /** Test a YouTube key with one cheap call, and save it when it works. */
+  saveYouTubeKey: (api_key: string) => sendJson<Connections>('PUT', '/connections/youtube', { api_key }),
+  forgetYouTubeKey: () => sendJson<Connections>('DELETE', '/connections/youtube', {}),
+  /** Step 1 of the assistant: the user turned the Google APIs on. */
+  apisEnabled: () => sendJson<Connections>('POST', '/connections/setup/apis', {}),
   forgetMailbox: () => sendJson<Connections>('DELETE', '/connections/mailbox', {}),
   /** Fetch every video's stats from YouTube now. */
   refreshVideos: () => sendJson<VideoList>('POST', '/videos/refresh', {}),

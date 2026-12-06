@@ -41,6 +41,14 @@ python -m viewflare
 
 The API answers on http://127.0.0.1:8000/api (interactive docs at `/api/docs`). The SQLite database is created on first run in `data/viewflare.db`.
 
+### Setup assistant
+
+On the first launch, ViewFlare opens a step-by-step assistant (about 8 minutes). You can reopen it from **Settings > Connections > Setup assistant**. Everybody uses their own Google project: ViewFlare never ships or shares a key.
+
+1. **Create your Google project and turn on YouTube**: one button opens Google Cloud with the YouTube Data, Analytics and Reporting APIs ready to enable.
+2. **Your YouTube key**: create an API key on the Credentials page and paste it. ViewFlare tests it with one call (one quota unit) and stores it encrypted. `YOUTUBE_API_KEY` in `.env` still wins.
+3. **Google sign-in**: see below.
+
 With a YouTube API key, ViewFlare refreshes video stats every hour while it runs (less often for libraries too large for the daily quota) and keeps their history: hour by hour for the last 7 days and each video's first week, then one point a day. Set `VIEWFLARE_AUTO_REFRESH=off` to refresh only by hand.
 
 > **Check YouTube's rules for your own copy.** With a plain API key, the [YouTube API Developer Policies](https://developers.google.com/youtube/terms/developer-policies) limit storing statistics to 30 days and restrict derived metrics such as the score, unless YouTube approves your project under its [derived metrics policy](https://developers.google.com/youtube/terms/derived-metrics-policy). ViewFlare does not enforce these limits: you run it with your own key, and you are responsible for how it is used.
@@ -52,10 +60,10 @@ Connect a channel to Google to get click-through rate, average view duration and
 Open **Settings > Connections > Google > Set up**. The window lists the steps with direct links:
 
 1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), enable the **YouTube Analytics API** and the **YouTube Reporting API**.
-2. On the OAuth consent screen, set the publishing status to **In production**. A project left in *Testing* makes Google drop the connection after 7 days.
-3. Create an **OAuth client ID** of type *Web application* and add the redirect address shown in the window (with a Copy button) as an **authorized redirect URI**.
+2. In **Google Auth Platform > Branding**, click Get started and fill the short form, picking **External** as the audience (Internal only exists for Google Workspace). Then open **Audience** and click **Publish app**, so the status is "In production". A project left in *Testing* makes Google drop the connection after 7 days.
+3. In **Clients**, create a client of type *Web application* and add the redirect address shown in the window (with a Copy button) as an **authorized redirect URI**.
 4. Download the JSON file Google offers and drop it in the window (or paste the client ID and secret).
-5. Open the "..." menu of a channel and choose **Connect Google**. Sign in with the Google account that owns the channel (for a brand channel, pick it on Google's account screen).
+This is done once for the whole Google project. Then, for each channel, open its "..." menu and choose **Connect Google**. Sign in with the Google account that owns the channel (for a brand channel, pick it on Google's account screen).
 
 The client secret and the Google tokens are stored encrypted in the database. The encryption key is created on first start in `data/secret.key` (outside Git, private to your user): back it up, because without it channels have to be connected again (it sits next to the database, so a backup of `data/` holds both). On Windows the file inherits the folder permissions. A `VIEWFLARE_SECRET_KEY` in `.env` replaces that file.
 

@@ -44,6 +44,13 @@ def check(monkeypatch):
     return fake
 
 
+@pytest.fixture(autouse=True)
+def no_cooldown(monkeypatch):
+    from viewflare import app as app_module
+
+    monkeypatch.setattr(app_module, "KEY_TEST_COOLDOWN_SECONDS", 0)
+
+
 def make_client(tmp_path, **overrides):
     settings = Settings(db_path=tmp_path / "data" / "viewflare.db", **overrides)
     return TestClient(create_app(settings), base_url="http://localhost")
@@ -467,3 +474,182 @@ def test_a_lost_key_shows_an_error_not_a_silent_reset(tmp_path):
 def test_no_temporary_key_file_is_left_behind(tmp_path):
     load_or_create_key(tmp_path)
     assert [p.name for p in tmp_path.iterdir()] == [KEY_FILE_NAME]
+
+
+# --- the setup assistant: YouTube key ---------------------------------------------------
+
+YT_KEY = "k" * 30
+
+
+@pytest.fixture
+def key_check(monkeypatch):
+    """Replaces the one YouTube call: a reply, or an HTTP failure when `status` is set."""
+    from viewflare import youtube
+
+    state = {"status": None, "calls": []}
+
+    def fake(url, api_key):
+        state["calls"].append((url, api_key))
+        if state["status"]:
+            raise youtube.YouTubeError(f"YouTube API error {state['status']}: x", state["status"])
+        return {"items": [{"id": youtube.TEST_CHANNEL_ID}]}
+
+    monkeypatch.setattr(youtube, "get_json", fake)
+    return state
+
+
+def usage(tmp_path):
+    conn = connect(tmp_path / "data" / "viewflare.db")
+    row = conn.execute("SELECT SUM(units) FROM api_usage WHERE platform = 'youtube'").fetchone()
+    return row[0] or 0
+
+
+def test_a_working_key_is_tested_counted_and_saved_encrypted(client, key_check, tmp_path):
+    answer = client.put("/api/connections/youtube", json={"api_key": YT_KEY})
+    assert answer.status_code == 200 and YT_KEY not in answer.text
+    assert answer.json()["youtube"] == {
+        "state": "ready",
+        "source": "app",
+        "error": None,
+        "key_set": True,
+    }
+    assert len(key_check["calls"]) == 1 and key_check["calls"][0][1] == YT_KEY
+    assert YT_KEY not in key_check["calls"][0][0]  # sent in a header, not in the address
+    assert usage(tmp_path) == 1
+    stored = sqlite3.connect(tmp_path / "data" / "viewflare.db").execute(
+        "SELECT value FROM app_settings WHERE key = 'youtube_api_key'"
+    )
+    assert YT_KEY not in stored.fetchone()[0]
+
+
+@pytest.mark.parametrize(
+    ("status", "message"), [(400, "does not accept"), (403, "not allowed"), (500, "500")]
+)
+def test_a_bad_key_says_why_and_is_not_saved(client, key_check, tmp_path, status, message):
+    key_check["status"] = status
+    answer = client.put("/api/connections/youtube", json={"api_key": YT_KEY})
+    assert answer.status_code == 400 and message in answer.json()["detail"]["message"]
+    assert YT_KEY not in answer.text
+    assert client.get("/api/connections").json()["youtube"]["state"] == "not_set_up"
+    assert usage(tmp_path) == 1  # a failed call still costs quota
+
+
+def test_a_key_with_spaces_is_refused_without_a_call(client, key_check):
+    answer = client.put("/api/connections/youtube", json={"api_key": "ab cd"})
+    assert answer.status_code == 422 and not key_check["calls"]
+
+
+def test_env_key_wins_and_cannot_be_replaced(tmp_path, key_check):
+    with make_client(tmp_path, youtube_api_key="env-key") as client:
+        answer = client.put("/api/connections/youtube", json={"api_key": YT_KEY})
+        body = client.get("/api/connections").json()
+    assert answer.status_code == 409 and not key_check["calls"]
+    assert body["youtube"]["source"] == "env" and "env-key" not in json.dumps(body)
+
+
+def test_the_saved_key_is_used_without_a_restart(tmp_path, key_check):
+    with make_client(tmp_path) as client:
+        client.put("/api/connections/youtube", json={"api_key": YT_KEY})
+        conn = connect(tmp_path / "data" / "viewflare.db")
+        assert connections.effective(conn, client.app.state.settings).youtube_api_key == YT_KEY
+
+
+def test_the_scheduler_refreshes_with_a_key_saved_later(tmp_path, key_check, monkeypatch):
+    seen = []
+    monkeypatch.setattr(scheduler, "run_once", lambda conn, key, settings: seen.append(key))
+    with make_client(tmp_path) as client:
+        refresher = scheduler.AutoRefresh(
+            tmp_path / "data" / "viewflare.db", "", client.app.state.settings
+        )
+        refresher.tick()
+        assert seen == []
+        client.put("/api/connections/youtube", json={"api_key": YT_KEY})
+        refresher.tick()
+    assert seen == [YT_KEY]
+
+
+def test_the_video_pages_use_the_saved_key(tmp_path, key_check):
+    with make_client(tmp_path) as client:
+        before = client.post("/api/videos/refresh")
+        client.put("/api/connections/youtube", json={"api_key": YT_KEY})
+        after = client.post("/api/videos/refresh")
+    assert before.status_code == 400 and after.status_code == 200
+
+
+def test_the_key_can_be_forgotten(client, key_check):
+    client.put("/api/connections/youtube", json={"api_key": YT_KEY})
+    assert client.delete("/api/connections/youtube").json()["youtube"]["state"] == "not_set_up"
+
+
+def test_the_assistant_starts_empty_and_follows_the_steps(client, key_check):
+    setup = client.get("/api/connections").json()["setup"]
+    assert setup["nothing_set_up"] and setup["done"] == 0 and setup["total"] == 3
+    after = client.post("/api/connections/setup/apis").json()["setup"]
+    assert [s["done"] for s in after["steps"]] == [True, False, False]
+    assert not after["nothing_set_up"]
+    client.put("/api/connections/youtube", json={"api_key": YT_KEY})
+    client.post("/api/connections/google/file", content=client_file())
+    final = client.get("/api/connections").json()["setup"]
+    assert final["done"] == 3 and [s["id"] for s in final["steps"]] == ["apis", "youtube", "google"]
+
+
+def test_a_key_or_client_proves_step_one(client, key_check):
+    client.put("/api/connections/youtube", json={"api_key": YT_KEY})
+    steps = client.get("/api/connections").json()["setup"]["steps"]
+    assert [s["done"] for s in steps] == [True, True, False]
+
+
+def test_steps_done_in_env_show_as_done(tmp_path):
+    with make_client(
+        tmp_path, youtube_api_key="k", google_client_id="a", google_client_secret="b"
+    ) as client:
+        setup = client.get("/api/connections").json()["setup"]
+    assert setup["done"] == 3
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    [
+        ("put", "/api/connections/youtube", {"json": {"api_key": "abc"}}),
+        ("delete", "/api/connections/youtube", {}),
+        ("post", "/api/connections/setup/apis", {}),
+    ],
+)
+def test_new_changes_check_the_origin_and_the_host(client, key_check, method, path, kwargs):
+    for headers in ({"Origin": "http://evil.example"}, {"Host": "evil.example"}):
+        assert getattr(client, method)(path, headers=headers, **kwargs).status_code == 403
+    assert not key_check["calls"]
+
+
+def test_a_lost_key_also_flags_the_youtube_key(tmp_path, key_check):
+    with make_client(tmp_path) as client:
+        client.put("/api/connections/youtube", json={"api_key": YT_KEY})
+    (tmp_path / "data" / KEY_FILE_NAME).unlink()
+    with make_client(tmp_path) as client:
+        assert client.get("/api/connections").json()["youtube"]["state"] == "error"
+
+
+def test_key_tests_are_spaced_out(tmp_path, key_check, monkeypatch):
+    from viewflare import app as app_module
+
+    monkeypatch.setattr(app_module, "KEY_TEST_COOLDOWN_SECONDS", 60)
+    with make_client(tmp_path) as client:
+        first = client.put("/api/connections/youtube", json={"api_key": YT_KEY})
+        second = client.put("/api/connections/youtube", json={"api_key": YT_KEY})
+    assert first.status_code == 200 and second.status_code == 429
+    assert len(key_check["calls"]) == 1
+
+
+def test_no_test_when_the_daily_quota_is_used_up(client, key_check):
+    from viewflare import videos
+
+    conn = connect(client.app.state.settings.db_path)
+    videos.record_usage(conn, videos.DAILY_QUOTA)
+    answer = client.put("/api/connections/youtube", json={"api_key": YT_KEY})
+    assert answer.status_code == 429 and not key_check["calls"]
+
+
+def test_a_key_with_odd_characters_is_refused_before_any_call(client, key_check):
+    for odd in ("clé-é", "a\x00b"):
+        assert client.put("/api/connections/youtube", json={"api_key": odd}).status_code == 422
+    assert not key_check["calls"]

@@ -150,8 +150,9 @@ class AutoRefresh:
             now = datetime.now(UTC)
             # Google and the mailbox may have been set up in Settings since the last tick.
             settings = connections.effective(conn, self.settings) if self.settings else None
-            if self.api_key and next_run_at(conn, now) <= now:
-                run_once(conn, self.api_key, settings)
+            api_key = (settings.youtube_api_key if settings else "") or self.api_key
+            if api_key and next_run_at(conn, now) <= now:
+                run_once(conn, api_key, settings)
             if settings is not None and settings.imap_configured and emails.is_due(conn, now):
                 emails.run_once(conn, settings)
         finally:

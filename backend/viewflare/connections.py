@@ -18,17 +18,13 @@ from viewflare import emails
 from viewflare.config import DEFAULT_IMAP_PORT, Settings
 from viewflare.vault import Vault, VaultError
 
-SECRET_KEYS = {"google_client_secret", "imap_password"}
-KEYS = (
-    "google_client_id",
-    "google_client_secret",
-    "imap_host",
-    "imap_port",
-    "imap_user",
-    "imap_password",
-)
+SECRET_KEYS = {"google_client_secret", "imap_password", "youtube_api_key"}
 GOOGLE_KEYS = ("google_client_id", "google_client_secret")
 IMAP_KEYS = ("imap_host", "imap_port", "imap_user", "imap_password")
+YOUTUBE_KEYS = ("youtube_api_key",)
+# Set once the user says the Google Cloud APIs are turned on (step 1 of the assistant).
+APIS_FLAG = "setup_apis_enabled"
+KEYS = (*GOOGLE_KEYS, *IMAP_KEYS, *YOUTUBE_KEYS, APIS_FLAG)
 
 # Google's client file is a few hundred bytes; anything bigger is not it.
 MAX_CLIENT_FILE_BYTES = 16 * 1024
@@ -124,6 +120,8 @@ def effective(conn: sqlite3.Connection, settings: Settings) -> Settings:
     """The settings to use now: `.env` values as they are, the saved ones where `.env` is empty."""
     stored = read_stored(conn, settings)
     changes: dict[str, object] = {}
+    if not settings.youtube_api_key and stored.get("youtube_api_key"):
+        changes["youtube_api_key"] = stored["youtube_api_key"]
     if google_source(settings) is None and all(key in stored for key in GOOGLE_KEYS):
         changes.update({key: stored[key] for key in GOOGLE_KEYS})
     if imap_source(settings) is None and all(
@@ -173,6 +171,8 @@ def status(conn: sqlite3.Connection, base: Settings) -> dict:
     stored = read_stored(conn, base)
 
     lost = _unreadable_secrets(conn, base)
+    youtube_from = "env" if base.youtube_api_key else ("app" if now.youtube_api_key else None)
+    youtube_lost = bool(lost and not youtube_from and "youtube_api_key" in lost)
     google_from = google_source(base) or ("app" if now.google_configured else None)
     google_error = _google_problem(conn) if google_from else None
     if lost and not google_from and "google_client_secret" in lost:
@@ -201,7 +201,35 @@ def status(conn: sqlite3.Connection, base: Settings) -> dict:
         "password_set": bool(now.imap_password),
         "stored_password": "imap_password" in stored,
     }
-    return {"google": google, "mailbox": mailbox}
+    youtube = {
+        "state": "error" if youtube_lost else ("ready" if youtube_from else "not_set_up"),
+        "source": youtube_from,
+        "error": LOST_MESSAGE if youtube_lost else None,
+        "key_set": bool(now.youtube_api_key),
+    }
+    return {
+        "google": google,
+        "mailbox": mailbox,
+        "youtube": youtube,
+        "setup": _setup(stored, youtube_from, google_from),
+    }
+
+
+def _setup(stored: dict[str, str], youtube_from: str | None, google_from: str | None) -> dict:
+    """Progress of the setup assistant. Step 1 cannot be seen by the app, so the user says it
+    is done; a working key or client proves it as well."""
+    steps = [
+        {"id": "apis", "done": bool(stored.get(APIS_FLAG) or youtube_from or google_from)},
+        {"id": "youtube", "done": bool(youtube_from)},
+        {"id": "google", "done": bool(google_from)},
+    ]
+    return {
+        "steps": steps,
+        "done": sum(step["done"] for step in steps),
+        "total": len(steps),
+        "nothing_set_up": not any(step["done"] for step in steps),
+        "minutes": 8,
+    }
 
 
 # --- Google client file ------------------------------------------------------------------
@@ -230,6 +258,19 @@ def parse_client_file(raw: bytes) -> tuple[str, str]:
     if not isinstance(client_id, str) or not isinstance(client_secret, str):
         raise SetupError("This Google file has no client ID or no client secret.")
     return clean_google(client_id, client_secret)
+
+
+def clean_api_key(key: str) -> str:
+    key = key.strip()
+    if (
+        not key
+        or len(key) > MAX_VALUE_CHARS
+        or not key.isascii()
+        or not key.isprintable()
+        or any(char.isspace() for char in key)
+    ):
+        raise SetupError("Paste the whole key, without spaces.")
+    return key
 
 
 def clean_google(client_id: str, client_secret: str) -> tuple[str, str]:
