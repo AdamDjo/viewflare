@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type DragEvent, type F
 import { Check, Copy, Ellipsis, ExternalLink, FileJson, LoaderCircle, Pencil, Trash2, TriangleAlert } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -117,17 +117,15 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
           <Dialog open={open === 'youtube'} onOpenChange={(next) => !next && setOpen(null)}>
             <DialogContent>
               <DialogHeader title="YouTube key" help="Your own key: ViewFlare never shares one." />
-              <div className="p-6 sm:p-8">
-                <YouTubeKeyForm
-                  data={state.data}
-                  onSaved={() => {
-                    setOpen(null)
-                    notify('YouTube key saved.')
-                    refresh()
-                    announceConnectionsChanged()
-                  }}
-                />
-              </div>
+              <YouTubeKeyForm
+                data={state.data}
+                onSaved={() => {
+                  setOpen(null)
+                  notify('YouTube key saved.')
+                  refresh()
+                  announceConnectionsChanged()
+                }}
+              />
             </DialogContent>
           </Dialog>
           <GoogleDialog
@@ -245,15 +243,6 @@ export function TextField({
       <Input id={id} className="h-9" aria-invalid={error ? true : undefined} spellCheck={false} {...props} />
       {error && <p className="text-sm text-destructive">{error}</p>}
       {hint && <p className="text-sm text-muted-foreground">{hint}</p>}
-    </div>
-  )
-}
-
-export function DialogHeader({ title, help }: { title: string; help: string }) {
-  return (
-    <div className="flex flex-col gap-2 p-6 pb-0 pr-12 sm:p-8 sm:pb-0 sm:pr-14">
-      <DialogTitle className="text-lg font-semibold">{title}</DialogTitle>
-      <DialogDescription className="max-w-[60ch] text-pretty text-muted-foreground">{help}</DialogDescription>
     </div>
   )
 }
@@ -497,9 +486,7 @@ function GoogleDialog({
           title="Set up Google"
           help="ViewFlare reads your Studio metrics with your own Google project. Read-only."
         />
-        <div className="p-6 sm:p-8">
-          <GoogleSetup data={data} onSaved={onSaved} />
-        </div>
+        <GoogleSetup data={data} onSaved={onSaved} />
       </DialogContent>
     </Dialog>
   )
@@ -550,66 +537,68 @@ function MailboxDialog({
           help="The mailbox that receives your channel addresses. ViewFlare only reads it and never marks an email as read."
         />
         {readOnly ? (
-          <p className="p-6 text-sm sm:p-8">
+          <p className="text-sm">
             The mailbox ({mailbox.user} on {mailbox.host}) is set in the <code>.env</code> file. Change it there, then
             restart ViewFlare.
           </p>
         ) : (
-          <form method="post" onSubmit={submit} noValidate className="flex flex-col gap-5 p-6 sm:p-8">
-            <TextField
-              label="Email address"
-              name="username"
-              type="email"
-              autoComplete="username"
-              placeholder="you@example.com"
-              value={user}
-              onChange={(event) => setUser(event.target.value)}
-              error={error?.field === 'user' ? error.message : undefined}
-            />
-            <TextField
-              label="Password"
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              placeholder={canKeepPassword ? 'Saved. Leave empty to keep it.' : undefined}
-              hint="Gmail and Outlook need an app password."
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              error={error?.field === 'password' ? error.message : undefined}
-            />
-            <details className="text-sm" open={Boolean(error && !error.field && !shownHost)}>
-              <summary className="cursor-pointer font-medium">Advanced</summary>
-              <div className="mt-3 grid gap-4 sm:grid-cols-[1fr_6rem]">
-                <TextField
-                  label="IMAP server"
-                  name="imap_host"
-                  autoComplete="off"
-                  placeholder="imap.example.com"
-                  value={shownHost}
-                  onChange={(event) => {
-                    setHost(event.target.value)
-                    setHostEdited(true)
-                  }}
-                />
-                <TextField
-                  label="Port"
-                  name="imap_port"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  value={port}
-                  onChange={(event) => setPort(event.target.value)}
-                />
-              </div>
-            </details>
-            <ErrorLine message={error && error.field !== 'user' && error.field !== 'password' ? error.message : null} />
-            <div className="flex items-center gap-3 border-t border-border pt-5">
-              <Button type="submit" size="lg" disabled={testing || !user || (!password && !canKeepPassword)}>
-                {testing && <LoaderCircle className="animate-spin" aria-hidden="true" />}
-                {testing ? 'Testing…' : 'Test connection'}
-              </Button>
-              <p className="text-sm text-muted-foreground">Saved only if the test works.</p>
-            </div>
-          </form>
+          <DialogBody asChild>
+            <form method="post" onSubmit={submit} noValidate>
+              <TextField
+                label="Email address"
+                name="username"
+                type="email"
+                autoComplete="username"
+                placeholder="you@example.com"
+                value={user}
+                onChange={(event) => setUser(event.target.value)}
+                error={error?.field === 'user' ? error.message : undefined}
+              />
+              <TextField
+                label="Password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                placeholder={canKeepPassword ? 'Saved. Leave empty to keep it.' : undefined}
+                hint="Gmail and Outlook need an app password."
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                error={error?.field === 'password' ? error.message : undefined}
+              />
+              <details className="text-sm" open={Boolean(error && !error.field && !shownHost)}>
+                <summary className="cursor-pointer font-medium">Advanced</summary>
+                <div className="mt-3 grid gap-4 sm:grid-cols-[1fr_6rem]">
+                  <TextField
+                    label="IMAP server"
+                    name="imap_host"
+                    autoComplete="off"
+                    placeholder="imap.example.com"
+                    value={shownHost}
+                    onChange={(event) => {
+                      setHost(event.target.value)
+                      setHostEdited(true)
+                    }}
+                  />
+                  <TextField
+                    label="Port"
+                    name="imap_port"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={port}
+                    onChange={(event) => setPort(event.target.value)}
+                  />
+                </div>
+              </details>
+              <ErrorLine message={error && error.field !== 'user' && error.field !== 'password' ? error.message : null} />
+              <DialogFooter>
+                <Button type="submit" size="lg" disabled={testing || !user || (!password && !canKeepPassword)}>
+                  {testing && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+                  {testing ? 'Testing…' : 'Test connection'}
+                </Button>
+                <p className="text-sm text-muted-foreground">Saved only if the test works.</p>
+              </DialogFooter>
+            </form>
+          </DialogBody>
         )}
       </DialogContent>
     </Dialog>

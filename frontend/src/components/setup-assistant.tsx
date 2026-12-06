@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, ExternalLink } from 'lucide-react'
 
-import { DialogHeader, ErrorLine, ExternalLinkText, GoogleSetup, YouTubeKeyForm } from '@/components/connections'
+import { ErrorLine, ExternalLinkText, GoogleSetup, YouTubeKeyForm } from '@/components/connections'
 import { KeyPicture } from '@/components/setup-pictures'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog'
 import { api, toApiError, type Connections } from '@/lib/api'
 import { announceConnectionsChanged, onSetupSignal } from '@/lib/setup-events'
 import { cn } from '@/lib/utils'
@@ -102,7 +102,7 @@ export function SetupAssistant() {
       <DialogContent className="max-w-2xl">
         <DialogHeader title="Set up ViewFlare" help="Three steps with your own Google project. ViewFlare never shares a key." />
         {data && setup && (
-          <div className="flex flex-col gap-4 p-6 sm:p-8">
+          <DialogBody className="gap-4">
             <div>
               <p className="text-sm font-medium">
                 {setup.done === setup.total ? 'All done' : `${setup.done} of ${setup.total} done`}
@@ -224,12 +224,12 @@ export function SetupAssistant() {
             </ol>
 
             <ErrorLine message={failure} />
-            <div className="flex justify-end border-t border-border pt-4">
+            <DialogFooter className="sm:justify-end">
               <Button variant={setup.done === setup.total ? 'default' : 'outline'} onClick={close}>
                 {setup.done === setup.total ? 'Finish' : 'Not now'}
               </Button>
-            </div>
-          </div>
+            </DialogFooter>
+          </DialogBody>
         )}
       </DialogContent>
     </Dialog>

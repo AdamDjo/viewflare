@@ -275,7 +275,7 @@ Settings is a list to scan, not a long page to scroll.
 - One "…" menu per row holds every action of that row (rename, switches, accounts, archive). Never two menus on a row.
 - Per-row switches are checkbox items in that menu, which stays open so several can change at once. A switch that is off also shows as a small badge on the row, so the state is visible without opening the menu.
 - Creating something is a button ("Add a channel") that opens a modal, not a form kept on the page.
-- Every modal uses `DialogHeader` (title + one help line) and the shared body padding (`p-6 sm:p-8`); no modal builds its own layout.
+- Every modal is built from the pieces in `components/ui/dialog.tsx`: `DialogContent` (it owns the padding, the gap between parts and the room for the close button), `DialogHeader` (title + at most one short help line), `DialogBody` (the fields; `asChild` makes the form the body) and `DialogFooter` (the button row, main action first). Never add padding, a hand-made title or a button row to a modal.
 - Sections that are not always there (archived items) become tabs only when they exist.
 - Confirmations are a short toast at the bottom that fades after a few seconds; errors stay inline until fixed.
 - No intro paragraph under a page title. A label gets at most one short line of help.

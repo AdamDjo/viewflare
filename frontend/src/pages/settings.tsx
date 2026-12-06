@@ -16,10 +16,10 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 
-import { ConnectionsSection, DialogHeader } from '@/components/connections'
+import { ConnectionsSection, ErrorLine } from '@/components/connections'
 import { onSetupSignal, openSetupAssistant } from '@/lib/setup-events'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTrigger } from '@/components/ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -318,25 +318,17 @@ function AddChannelDialog({ onAdded, googleSetUp }: { onAdded: (name: string) =>
             }}
           />
         ) : (
-          <div className="flex flex-col gap-5 p-6 pr-12 sm:p-8 sm:pr-14">
-            <div className="flex flex-col gap-2">
-              <DialogTitle className="text-lg font-semibold">Add a channel</DialogTitle>
-              <DialogDescription className="max-w-[60ch] text-pretty text-muted-foreground">
-                Sign in with Google and pick your YouTube channel: it is added and connected in one go, with all its
-                stats.
-              </DialogDescription>
-            </div>
-            <div className="flex flex-col items-start gap-3">
+          <>
+            <DialogHeader
+              title="Add a channel"
+              help="Sign in with Google and pick your YouTube channel: it is added and connected in one go, with all its stats."
+            />
+            <DialogBody className="items-start gap-3">
               <Button size="lg" onClick={() => void connectWithGoogle()} disabled={starting}>
                 {starting ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <KeyRound aria-hidden="true" />}
                 Connect with Google
               </Button>
-              {error && (
-                <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
-                  <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                  {error}
-                </p>
-              )}
+              <ErrorLine message={error} />
               <button
                 type="button"
                 onClick={() => setMode('link')}
@@ -344,8 +336,8 @@ function AddChannelDialog({ onAdded, googleSetUp }: { onAdded: (name: string) =>
               >
                 Or paste a link (public stats only)
               </button>
-            </div>
-          </div>
+            </DialogBody>
+          </>
         )}
       </DialogContent>
     </Dialog>
@@ -380,80 +372,73 @@ function AddChannelForm({ onAdded }: { onAdded: (name: string) => void }) {
   }
 
   return (
-    <div>
-      <div className="flex flex-col gap-2 p-6 pb-0 pr-12 sm:p-8 sm:pb-0 sm:pr-14">
-        <DialogTitle className="text-lg font-semibold">Add a channel</DialogTitle>
-        <DialogDescription className="max-w-[60ch] text-pretty text-muted-foreground">
-          Paste the links of the accounts you publish under. ViewFlare reads the name, avatar, banner
-          and description from YouTube. TikTok and Instagram links are kept and shown until those
-          platforms are connected.
-        </DialogDescription>
-      </div>
+    <>
+      <DialogHeader
+        title="Add a channel"
+        help="Paste the links of the accounts you publish under. ViewFlare reads the name, avatar, banner and description from YouTube. TikTok and Instagram links are kept and shown until those platforms are connected."
+      />
 
-      <form ref={formRef} onSubmit={submit} noValidate className="flex flex-col gap-5 p-6 sm:p-8">
-        <Field
-          name="youtube_url"
-          label="YouTube link"
-          placeholder="https://www.youtube.com/@yourchannel"
-          hint="The @handle link or the /channel/UC… link."
-          value={form.youtube_url}
-          onChange={update('youtube_url')}
-          error={fieldError('youtube_url')}
-        />
-        <div className="grid gap-5 sm:grid-cols-2">
+      <DialogBody asChild>
+        <form ref={formRef} onSubmit={submit} noValidate>
           <Field
-            name="tiktok_url"
-            label="TikTok link"
-            placeholder="https://www.tiktok.com/@yourname"
-            value={form.tiktok_url}
-            onChange={update('tiktok_url')}
-            error={fieldError('tiktok_url')}
+            name="youtube_url"
+            label="YouTube link"
+            placeholder="https://www.youtube.com/@yourchannel"
+            hint="The @handle link or the /channel/UC… link."
+            value={form.youtube_url}
+            onChange={update('youtube_url')}
+            error={fieldError('youtube_url')}
           />
-          <Field
-            name="instagram_url"
-            label="Instagram link"
-            placeholder="https://www.instagram.com/yourname"
-            value={form.instagram_url}
-            onChange={update('instagram_url')}
-            error={fieldError('instagram_url')}
-          />
-        </div>
-        <div className="grid gap-5 sm:grid-cols-2">
-          <Field
-            name="email_alias"
-            label="Contact email"
-            type="email"
-            placeholder="channel@example.com"
-            hint="Optional. Unread emails to this address are counted later."
-            value={form.email_alias}
-            onChange={update('email_alias')}
-            error={fieldError('email_alias')}
-          />
-          <Field
-            name="name"
-            label="Name"
-            hint="Optional with a YouTube link: its name is used."
-            value={form.name}
-            onChange={update('name')}
-            error={fieldError('name')}
-          />
-        </div>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field
+              name="tiktok_url"
+              label="TikTok link"
+              placeholder="https://www.tiktok.com/@yourname"
+              value={form.tiktok_url}
+              onChange={update('tiktok_url')}
+              error={fieldError('tiktok_url')}
+            />
+            <Field
+              name="instagram_url"
+              label="Instagram link"
+              placeholder="https://www.instagram.com/yourname"
+              value={form.instagram_url}
+              onChange={update('instagram_url')}
+              error={fieldError('instagram_url')}
+            />
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field
+              name="email_alias"
+              label="Contact email"
+              type="email"
+              placeholder="channel@example.com"
+              hint="Optional. Unread emails to this address are counted later."
+              value={form.email_alias}
+              onChange={update('email_alias')}
+              error={fieldError('email_alias')}
+            />
+            <Field
+              name="name"
+              label="Name"
+              hint="Optional with a YouTube link: its name is used."
+              value={form.name}
+              onChange={update('name')}
+              error={fieldError('name')}
+            />
+          </div>
 
-        {error && !error.field && (
-          <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
-            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            {error.message}
-          </p>
-        )}
+          <ErrorLine message={error && !error.field ? error.message : null} />
 
-        <div className="flex flex-col gap-3 border-t border-border pt-5 sm:flex-row sm:items-center">
-          <Button type="submit" size="lg" disabled={saving}>
-            {saving ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Plus aria-hidden="true" />}
-            {saving ? 'Adding…' : 'Add channel'}
-          </Button>
-        </div>
-      </form>
-    </div>
+          <DialogFooter>
+            <Button type="submit" size="lg" disabled={saving}>
+              {saving ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Plus aria-hidden="true" />}
+              {saving ? 'Adding…' : 'Add channel'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogBody>
+    </>
   )
 }
 
@@ -781,26 +766,28 @@ function EmailDialog({ channel, onClose, act }: { channel: Channel; onClose: () 
               : 'YouTube does not share it, so type it once. Empty removes it.'
           }
         />
-        <form onSubmit={submit} noValidate className="flex flex-col gap-5 p-6 sm:p-8">
-          <Field
-            name="email_alias"
-            label="Email address"
-            type="email"
-            placeholder="channel@example.com"
-            value={email}
-            onChange={setEmail}
-            error={error ?? undefined}
-          />
-          <div className="flex flex-col gap-3 border-t border-border pt-5 sm:flex-row sm:items-center">
-            <Button type="submit" size="lg" disabled={saving}>
-              {saving ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Check aria-hidden="true" />}
-              Save
-            </Button>
-            <Button type="button" variant="outline" size="lg" onClick={onClose}>
-              Cancel
-            </Button>
-          </div>
-        </form>
+        <DialogBody asChild>
+          <form onSubmit={submit} noValidate>
+            <Field
+              name="email_alias"
+              label="Email address"
+              type="email"
+              placeholder="channel@example.com"
+              value={email}
+              onChange={setEmail}
+              error={error ?? undefined}
+            />
+            <DialogFooter>
+              <Button type="submit" size="lg" disabled={saving}>
+                {saving ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Check aria-hidden="true" />}
+                Save
+              </Button>
+              <Button type="button" variant="outline" size="lg" onClick={onClose}>
+                Cancel
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogBody>
       </DialogContent>
     </Dialog>
   )
