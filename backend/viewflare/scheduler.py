@@ -13,7 +13,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from viewflare import comments, studio, videos
+from viewflare import comments, emails, studio, videos
 from viewflare.config import Settings
 from viewflare.db import connect
 
@@ -64,8 +64,8 @@ def mark_interrupted(conn: sqlite3.Connection) -> None:
         conn.execute(
             "UPDATE job_runs SET finished_at = ?, ok = 0, "
             "message = 'ViewFlare stopped before this refresh finished.' "
-            "WHERE job = ? AND finished_at IS NULL",
-            (_iso(datetime.now(UTC)), JOB),
+            "WHERE job IN (?, ?) AND finished_at IS NULL",
+            (_iso(datetime.now(UTC)), JOB, emails.JOB),
         )
 
 
@@ -123,7 +123,7 @@ def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None =
 class AutoRefresh:
     """Runs `run_once` on a background thread whenever the hour is up."""
 
-    def __init__(self, db_path: Path, api_key: str, settings: Settings | None = None):
+    def __init__(self, db_path: Path, api_key: str = "", settings: Settings | None = None):
         self.db_path = db_path
         self.api_key = api_key
         self.settings = settings
@@ -148,8 +148,14 @@ class AutoRefresh:
         conn = connect(self.db_path)
         try:
             now = datetime.now(UTC)
-            if next_run_at(conn, now) <= now:
+            if self.api_key and next_run_at(conn, now) <= now:
                 run_once(conn, self.api_key, self.settings)
+            if (
+                self.settings is not None
+                and self.settings.imap_configured
+                and emails.is_due(conn, now)
+            ):
+                emails.run_once(conn, self.settings)
         finally:
             conn.close()
 

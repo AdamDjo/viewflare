@@ -212,6 +212,12 @@ MIGRATIONS: list[str] = [
     ) WITHOUT ROWID;
     CREATE INDEX comments_to_answer_video ON comments_to_answer (account_id, video_platform_id);
     """,
+    # 11: unread emails per channel alias (see emails.py). Only the last count is kept.
+    # NULL until the mailbox has been read once for the channel.
+    """
+    ALTER TABLE channels ADD COLUMN emails_unread INTEGER;
+    ALTER TABLE channels ADD COLUMN emails_checked_at TEXT;
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

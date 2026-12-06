@@ -46,7 +46,27 @@ def test_env_example_lists_every_setting():
         "GOOGLE_CLIENT_SECRET=",
         "GOOGLE_REDIRECT_URI=",
         "VIEWFLARE_SECRET_KEY=",
+        "IMAP_HOST=",
+        "IMAP_PORT=",
+        "IMAP_USER=",
+        "IMAP_PASSWORD=",
     ]
+
+
+def test_imap_is_read_and_its_password_stays_out_of_repr():
+    settings = load_settings(
+        {"IMAP_HOST": "imap.example.com", "IMAP_USER": "me", "IMAP_PASSWORD": "pw"}
+    )
+    assert settings.imap_configured
+    assert settings.imap_port == 993
+    assert "pw" not in repr(settings)
+    assert not load_settings({"IMAP_HOST": "imap.example.com"}).imap_configured
+
+
+@pytest.mark.parametrize("port", ["abc", "0", "70000"])
+def test_invalid_imap_port_is_rejected(port):
+    with pytest.raises(ValueError, match="IMAP_PORT"):
+        load_settings({"IMAP_PORT": port})
 
 
 def test_youtube_api_key_is_read_but_never_shown():

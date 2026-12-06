@@ -59,6 +59,10 @@ Google delivers these figures with a delay of one to two days. The click-through
 
 ViewFlare has no login yet: keep `VIEWFLARE_HOST` on `127.0.0.1` unless a password-protected proxy sits in front of it.
 
+### Unread emails (IMAP)
+
+Set `IMAP_HOST`, `IMAP_USER` and `IMAP_PASSWORD` in `.env` (and `IMAP_PORT` if it is not 993) for the mailbox that receives every channel alias. ViewFlare counts the unread emails sent to each channel's email address and shows the number on the Overview. It opens the mailbox read-only: nothing is ever marked as read. Leave the values empty to turn it off. Gmail and Outlook need an app password.
+
 ### Web interface
 
 The interface lives in `frontend/` (React, TypeScript, Vite, Tailwind CSS, shadcn/ui). With the backend running:

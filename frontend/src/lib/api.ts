@@ -165,6 +165,8 @@ export type LineupChannel = {
   subscribers: number | null
   subscribers_goal: number
   min_videos: number
+  /** Unread emails sent to the channel's alias; null when unknown or turned off. */
+  unread_emails: number | null
 }
 
 export type Overview = {

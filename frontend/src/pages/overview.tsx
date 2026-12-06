@@ -265,6 +265,11 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
             {channel.name}
           </h3>
           <span className={cn('mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-bold', badge.tone)}>{badge.text}</span>
+          {channel.unread_emails !== null && (
+            <span className="mt-1 ml-1.5 inline-block rounded-full border border-border px-2 py-0.5 text-xs font-semibold text-muted-foreground">
+              {channel.unread_emails} unread {channel.unread_emails === 1 ? 'email' : 'emails'}
+            </span>
+          )}
         </div>
       </a>
 
