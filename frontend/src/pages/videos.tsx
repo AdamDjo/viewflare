@@ -27,6 +27,7 @@ import {
 } from '@/lib/api'
 import { useRequest } from '@/lib/use-request'
 import { ApiError } from '@/pages/overview'
+import { ChangeLog } from '@/pages/change-log'
 
 const numbers = new Intl.NumberFormat('en')
 const gains = new Intl.NumberFormat('en', { signDisplay: 'exceptZero' })
@@ -112,6 +113,7 @@ export function VideosPage() {
       <Filters channels={list.channels} query={query} onChange={update} />
       <VideoTable list={list} query={query} onSort={(sort, order) => update({ sort, order })} />
       <Pager list={list} onPage={(page) => setQuery((current) => ({ ...current, page }))} />
+      <ChangeLog />
       {list.total > 0 && (
         <Disclosure summary="How Last 24h, Trend, Rising and Score work">
           <HistoryNotes />

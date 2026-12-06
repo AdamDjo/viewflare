@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from viewflare import features, history, youtube
+from viewflare import changes, features, history, youtube
 
 # The YouTube Data API gives each project 10,000 units a day, reset at midnight Pacific time.
 DAILY_QUOTA = 10_000
@@ -68,14 +68,18 @@ def _store(
     account_id: int,
     videos: list[youtube.YouTubeVideo],
     keep_history: bool = True,
+    keep_changes: bool = True,
 ) -> None:
     """Replace an account's videos with the ones just fetched and add them to their history,
     in one transaction; then recompute the figures drawn from that history.
 
     Without `keep_history` (the channel switched "Stats history" off) no snapshot is stored.
+    A title or thumbnail different from the stored one is recorded in the change log, unless
+    `keep_changes` is off; a video not stored yet has nothing to differ from.
     """
     now = datetime.now(UTC).replace(microsecond=0)
     synced_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    found = changes.find_changes(changes.known_values(conn, account_id), videos)
     with conn:
         conn.executemany(
             "INSERT INTO videos (account_id, platform_id, title, published_at, thumbnail_url, "
@@ -102,6 +106,8 @@ def _store(
                 for video in videos
             ],
         )
+        if keep_changes:
+            changes.record(conn, account_id, found, synced_at)
         conn.execute(
             "UPDATE videos SET removed_at = coalesce(removed_at, ?) WHERE account_id = ? "
             "AND platform_id NOT IN (SELECT value FROM json_each(?))",
@@ -176,6 +182,7 @@ def refresh_youtube_videos(
         ).fetchall()
         no_stats = features.disabled_channels(conn, "video_stats")
         no_history = features.disabled_channels(conn, "stats_history")
+        no_changes = features.disabled_channels(conn, changes.FEATURE)
         for account in accounts:
             if account["channel_id"] in no_stats:
                 continue
@@ -197,7 +204,13 @@ def refresh_youtube_videos(
                     )
                 result.errors.append(message)
                 continue
-            _store(conn, account["id"], videos, account["channel_id"] not in no_history)
+            _store(
+                conn,
+                account["id"],
+                videos,
+                account["channel_id"] not in no_history,
+                account["channel_id"] not in no_changes,
+            )
             with conn:
                 conn.execute(
                     "UPDATE accounts SET subscribers = ? WHERE id = ?",

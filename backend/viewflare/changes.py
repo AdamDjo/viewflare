@@ -1,0 +1,184 @@
+"""Change log: every time the hourly video update sees a title or a thumbnail different from
+the last known one, the change is recorded with the old and new value.
+
+Nothing is fetched for this: the update already reads the title and the thumbnail of every
+video, and `videos._store` compares them with what was stored. A video seen for the first
+time has nothing to compare with, so it records nothing.
+
+Each change is shown with the click-through rate (from the Studio metrics) before and after
+it, over the same number of days on each side.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import date, timedelta
+
+from viewflare import features, studio, youtube
+
+FEATURE = "change_log"
+FIELDS = ("title", "thumbnail")
+# Days compared on each side of a change, at most.
+CTR_DAYS = 7
+# Most changes the page lists per channel, newest first.
+LIST_LIMIT = 30
+
+
+def known_values(conn: sqlite3.Connection, account_id: int) -> dict[str, tuple[str, str | None]]:
+    """The title and thumbnail now stored for each video of an account, by platform ID."""
+    return {
+        row["platform_id"]: (row["title"], row["thumbnail_url"])
+        for row in conn.execute(
+            "SELECT platform_id, title, thumbnail_url FROM videos WHERE account_id = ?",
+            (account_id,),
+        )
+    }
+
+
+def find_changes(
+    known: dict[str, tuple[str, str | None]], fetched: list[youtube.YouTubeVideo]
+) -> list[tuple[str, str, str, str]]:
+    """(video platform ID, field, old value, new value) for each difference.
+
+    A video not in `known` is new: no change. A missing thumbnail on either side is not a
+    change either, since there is nothing to show.
+    """
+    found = []
+    for video in fetched:
+        if video.video_id not in known:
+            continue
+        title, thumbnail = known[video.video_id]
+        if video.title != title:
+            found.append((video.video_id, "title", title, video.title))
+        if thumbnail and video.thumbnail_url and video.thumbnail_url != thumbnail:
+            found.append((video.video_id, "thumbnail", thumbnail, video.thumbnail_url))
+    return found
+
+
+def record(
+    conn: sqlite3.Connection,
+    account_id: int,
+    found: list[tuple[str, str, str, str]],
+    detected_at: str,
+) -> None:
+    """Store the changes. Runs in the caller's transaction, after the videos are stored."""
+    conn.executemany(
+        "INSERT INTO video_changes (video_id, field, old_value, new_value, detected_at) "
+        "SELECT id, ?, ?, ?, ? FROM videos WHERE account_id = ? AND platform_id = ?",
+        [(field, old, new, detected_at, account_id, video) for video, field, old, new in found],
+    )
+
+
+def ctr_around(
+    days: dict[date, tuple[int, float]],
+    change_day: date,
+    after_limit: date | None = None,
+    before_limit: date | None = None,
+) -> dict:
+    """Click-through rate before and after a change, from daily (impressions, clicks).
+
+    The day of the change is left out, since the change happened somewhere inside it. Each
+    side takes the days closest to the change, as many as both sides have, up to CTR_DAYS.
+    `before_limit` and `after_limit` are days of other changes of the same video: the
+    comparison stops before them, and leaves them out like the day of the change itself.
+    """
+    earliest = max(
+        change_day - timedelta(days=CTR_DAYS),
+        before_limit + timedelta(days=1) if before_limit else date.min,
+    )
+    latest = min(
+        change_day + timedelta(days=CTR_DAYS),
+        after_limit - timedelta(days=1) if after_limit else date.max,
+    )
+    before = sorted(d for d in days if earliest <= d < change_day)
+    after = sorted(d for d in days if change_day < d <= latest)
+    count = min(len(before), len(after))
+    if count == 0:
+        return {"status": "not_enough_data", "before": None, "after": None, "days": 0}
+    sides = []
+    for chosen in (before[-count:], after[:count]):
+        impressions = sum(days[d][0] for d in chosen)
+        if impressions <= 0:
+            return {"status": "not_enough_data", "before": None, "after": None, "days": 0}
+        sides.append(sum(days[d][1] for d in chosen) / impressions)
+    return {"status": "ok", "before": sides[0], "after": sides[1], "days": count}
+
+
+def _reach_days(
+    conn: sqlite3.Connection, account_id: int, video_platform_id: str
+) -> dict[date, tuple[int, float]]:
+    """The daily impressions and clicks of a video. Google writes days as 20261201."""
+    days = {}
+    for row in conn.execute(
+        "SELECT day, impressions, clicks FROM video_reach_days "
+        "WHERE account_id = ? AND video_platform_id = ?",
+        (account_id, video_platform_id),
+    ):
+        try:
+            days[date.fromisoformat(row["day"])] = (row["impressions"], row["clicks"])
+        except ValueError:
+            continue
+    return days
+
+
+def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
+    """Every active channel that keeps the change log on, with its latest changes."""
+    off = features.disabled_channels(conn, FEATURE)
+    studio_off = features.disabled_channels(conn, "studio_metrics")
+    connected = studio.connection_states(conn)
+    channels: dict[int, dict] = {}
+    accounts = conn.execute(
+        "SELECT accounts.id, channels.id AS channel_id, channels.name FROM accounts "
+        "JOIN channels ON channels.id = accounts.channel_id "
+        "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
+        "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+        "ORDER BY channels.created_at, channels.id, accounts.id"
+    ).fetchall()
+    for account in accounts:
+        if account["channel_id"] in off:
+            continue
+        channel = channels.setdefault(
+            account["channel_id"],
+            {"id": account["channel_id"], "name": account["name"], "changes": []},
+        )
+        has_studio = account["id"] in connected and account["channel_id"] not in studio_off
+        for row in conn.execute(
+            "SELECT c.id, c.field, c.old_value, c.new_value, c.detected_at, v.platform_id, "
+            "v.title FROM video_changes c JOIN videos v ON v.id = c.video_id "
+            "WHERE v.account_id = ? ORDER BY c.detected_at DESC, c.id DESC LIMIT ?",
+            (account["id"], LIST_LIMIT),
+        ):
+            if has_studio:
+                same_video = [
+                    date.fromisoformat(other["detected_at"][:10])
+                    for other in conn.execute(
+                        "SELECT detected_at FROM video_changes WHERE video_id = "
+                        "(SELECT id FROM videos WHERE account_id = ? AND platform_id = ?)",
+                        (account["id"], row["platform_id"]),
+                    )
+                ]
+                day = date.fromisoformat(row["detected_at"][:10])
+                ctr = ctr_around(
+                    _reach_days(conn, account["id"], row["platform_id"]),
+                    day,
+                    after_limit=min((d for d in same_video if d > day), default=None),
+                    before_limit=max((d for d in same_video if d < day), default=None),
+                )
+            else:
+                ctr = {"status": "no_studio", "before": None, "after": None, "days": 0}
+            channel["changes"].append(
+                {
+                    "id": row["id"],
+                    "field": row["field"],
+                    "old_value": row["old_value"],
+                    "new_value": row["new_value"],
+                    "detected_at": row["detected_at"],
+                    "video_title": row["title"],
+                    "video_url": f"https://www.youtube.com/watch?v={row['platform_id']}",
+                    "ctr": ctr,
+                }
+            )
+    for channel in channels.values():  # accounts of one channel are merged: re-sort
+        channel["changes"].sort(key=lambda c: (c["detected_at"], c["id"]), reverse=True)
+        del channel["changes"][LIST_LIMIT:]
+    return [c for c in channels.values() if c["changes"]]
