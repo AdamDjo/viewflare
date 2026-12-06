@@ -44,6 +44,18 @@ With a YouTube API key, ViewFlare refreshes video stats every hour while it runs
 
 > **Check YouTube's rules for your own copy.** With a plain API key, the [YouTube API Developer Policies](https://developers.google.com/youtube/terms/developer-policies) limit storing statistics to 30 days and restrict derived metrics such as the score, unless YouTube approves your project under its [derived metrics policy](https://developers.google.com/youtube/terms/derived-metrics-policy). ViewFlare does not enforce these limits: you run it with your own key, and you are responsible for how it is used.
 
+### Google sign-in (Studio metrics)
+
+Connect a channel to Google to get click-through rate, average view duration and subscribers gained for each video. ViewFlare only asks for two read-only permissions (`yt-analytics.readonly` and `youtube.readonly`) and stores the tokens encrypted.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), enable the **YouTube Analytics API** and the **YouTube Reporting API**, then create an **OAuth client ID** of type *Web application*.
+2. Add `http://localhost:8000/api/google/callback` as an **authorized redirect URI** (change the port if you changed `VIEWFLARE_PORT`, or set `GOOGLE_REDIRECT_URI`).
+3. On the OAuth consent screen, set the publishing status to **In production**. A project left in *Testing* makes Google drop the connection after 7 days.
+4. Put `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and a new `VIEWFLARE_SECRET_KEY` in `.env` (the key command is in `.env.example`), then restart.
+5. In Settings, open the "..." menu of a channel and choose **Connect Google**. Sign in with the Google account that owns the channel (for a brand channel, pick it on Google's account screen).
+
+Google delivers these figures with a delay of one to two days. The click-through rate only exists from the day of the connection: Google builds its daily reach reports from then on. Keep a backup of `VIEWFLARE_SECRET_KEY`: without it, channels have to be connected again.
+
 ViewFlare has no login yet: keep `VIEWFLARE_HOST` on `127.0.0.1` unless a password-protected proxy sits in front of it.
 
 ### Web interface

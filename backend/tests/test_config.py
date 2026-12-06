@@ -42,6 +42,10 @@ def test_env_example_lists_every_setting():
         "VIEWFLARE_DB_PATH=",
         "YOUTUBE_API_KEY=",
         "VIEWFLARE_AUTO_REFRESH=",
+        "GOOGLE_CLIENT_ID=",
+        "GOOGLE_CLIENT_SECRET=",
+        "GOOGLE_REDIRECT_URI=",
+        "VIEWFLARE_SECRET_KEY=",
     ]
 
 

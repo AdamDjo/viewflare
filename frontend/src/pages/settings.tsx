@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import {
   Archive,
   ArchiveRestore,
@@ -6,10 +6,12 @@ import {
   Check,
   Ellipsis,
   ExternalLink,
+  KeyRound,
   LoaderCircle,
   Pencil,
   Plus,
   RotateCw,
+  Unplug,
   TriangleAlert,
 } from 'lucide-react'
 
@@ -51,6 +53,19 @@ export function SettingsPage() {
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [tab, setTab] = useState<Tab>('channels')
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  // Google sends the browser back here with the outcome word in the address.
+  useEffect(() => {
+    const outcome = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('google')
+    if (!outcome) return
+    history.replaceState(null, '', '#/settings')
+    if (outcome === 'connected') {
+      setNotice("Google connected. Studio metrics arrive with Google's 1 to 2 day delay.")
+      noticeTimer.current = setTimeout(() => setNotice(''), 6000)
+    } else {
+      setFailure(GOOGLE_OUTCOMES[outcome] ?? GOOGLE_OUTCOMES.failed)
+    }
+  }, [])
 
   /** Run one change, then reload the list quietly and say what happened. */
   const act = useCallback(
@@ -157,6 +172,14 @@ export function SettingsPage() {
       )}
     </div>
   )
+}
+
+/** What each outcome word of the Google callback says. Fixed text: nothing from the address. */
+const GOOGLE_OUTCOMES: Record<string, string> = {
+  denied: 'Google was not connected: both read-only permissions are needed.',
+  wrong_channel: 'That Google account does not own this YouTube channel. Pick the right account, then connect again.',
+  expired: 'The sign-in link expired. Choose Connect Google again.',
+  failed: 'Google could not be connected. Try again.',
 }
 
 type Tab = 'channels' | 'archived'
@@ -483,6 +506,7 @@ function ChannelMenu({
           <Pencil aria-hidden="true" />
           Rename
         </DropdownMenuItem>
+        <GoogleMenuItems channel={channel} act={act} />
         {featureList.length > 0 && (
           <>
             <DropdownMenuSeparator />
@@ -529,6 +553,38 @@ function ChannelMenu({
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+/** Connect, reconnect or disconnect Google, for the channel's YouTube account. */
+function GoogleMenuItems({ channel, act }: { channel: Channel; act: Act }) {
+  const account = channel.accounts.find(
+    (a) => a.platform === 'youtube' && a.platform_id !== null && a.archived_at === null,
+  )
+  if (!account?.google) return null
+  const { connected, needs_reconnect: broken } = account.google
+  return (
+    <>
+      <DropdownMenuItem
+        onSelect={() =>
+          act(async () => {
+            const { url } = await api.connectGoogle(channel.id)
+            window.location.assign(url)
+          }, 'Opening Google…')
+        }
+      >
+        <KeyRound aria-hidden="true" />
+        {connected ? (broken ? 'Reconnect Google' : 'Connect Google again') : 'Connect Google'}
+      </DropdownMenuItem>
+      {connected && (
+        <DropdownMenuItem
+          onSelect={() => act(() => api.disconnectGoogle(channel.id), `Google disconnected from ${channel.name}.`)}
+        >
+          <Unplug aria-hidden="true" />
+          Disconnect Google
+        </DropdownMenuItem>
+      )}
+    </>
   )
 }
 
@@ -604,6 +660,11 @@ function AccountLine({ account }: { account: Account }) {
         </a>
       ) : (
         <span className="text-muted-foreground">{label}</span>
+      )}
+      {account.google?.connected && (
+        <span className={account.google.needs_reconnect ? 'text-destructive' : 'text-muted-foreground'}>
+          · {account.google.needs_reconnect ? 'Reconnect Google' : 'Google connected'}
+        </span>
       )}
       {isArchived ? (
         <span className="text-muted-foreground">· Archived</span>

@@ -13,7 +13,8 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from viewflare import videos
+from viewflare import studio, videos
+from viewflare.config import Settings
 from viewflare.db import connect
 
 INTERVAL = timedelta(hours=1)
@@ -77,7 +78,7 @@ def _outcome(result: videos.RefreshResult) -> tuple[bool, str]:
     return False, f"{len(result.errors)} of {total} accounts failed: {result.errors[0]}"
 
 
-def run_once(conn: sqlite3.Connection, api_key: str) -> bool:
+def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None = None) -> bool:
     """Refresh now and record how it went. False when another refresh is already running."""
     previous = last_run(conn)
     with conn:
@@ -87,6 +88,11 @@ def run_once(conn: sqlite3.Connection, api_key: str) -> bool:
         )
     try:
         ok, message = _outcome(videos.refresh_youtube_videos(conn, api_key))
+        if settings is not None and settings.google_configured:
+            studio_errors = studio.sync_all(conn, settings)
+            if studio_errors:
+                ok = False
+                message += f" Studio metrics failed: {studio_errors[0]}"
     except videos.RefreshRunning:
         # Someone clicked "Refresh videos": put the record back and try again at the next tick.
         with conn:
@@ -113,9 +119,10 @@ def run_once(conn: sqlite3.Connection, api_key: str) -> bool:
 class AutoRefresh:
     """Runs `run_once` on a background thread whenever the hour is up."""
 
-    def __init__(self, db_path: Path, api_key: str):
+    def __init__(self, db_path: Path, api_key: str, settings: Settings | None = None):
         self.db_path = db_path
         self.api_key = api_key
+        self.settings = settings
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="auto-refresh", daemon=True)
 
@@ -138,7 +145,7 @@ class AutoRefresh:
         try:
             now = datetime.now(UTC)
             if next_run_at(conn, now) <= now:
-                run_once(conn, self.api_key)
+                run_once(conn, self.api_key, self.settings)
         finally:
             conn.close()
 

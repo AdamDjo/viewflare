@@ -1,0 +1,410 @@
+"""Studio metrics: connect a YouTube account to Google, then fetch click-through rate,
+average view duration and subscribers gained for each of its videos.
+
+Google tokens are encrypted before they reach the database. Data arrives with Google's
+delay of one to two days, and the click-through rate only from the day of the connection
+(the Reporting API builds its daily reports from then on).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import csv
+import io
+import logging
+import sqlite3
+from datetime import UTC, datetime, timedelta
+
+from viewflare import features, google
+from viewflare.config import Settings
+from viewflare.vault import Vault, VaultError
+
+# Studio figures move once a day: sync a connection at most every few hours.
+SYNC_EVERY = timedelta(hours=6)
+STATE_MAX_AGE_SECONDS = 600
+# Sign-ins waiting for Google's reply; more than this means something is spamming the button.
+MAX_PENDING_STATES = 20
+# Refresh an access token a little early, so it never expires mid-run.
+EXPIRY_MARGIN_SECONDS = 120
+
+log = logging.getLogger(__name__)
+
+
+class StudioError(RuntimeError):
+    """A connection problem the user can read; never holds a token or a secret."""
+
+    def __init__(self, message: str, code: str = "failed"):
+        super().__init__(message)
+        self.code = code
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _iso(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _require_configured(settings: Settings) -> Vault:
+    if not settings.google_configured:
+        raise StudioError(
+            "Google sign-in is not set up. Add GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and "
+            "VIEWFLARE_SECRET_KEY to the .env file, then restart ViewFlare."
+        )
+    return Vault(settings.secret_key)
+
+
+def youtube_account(conn: sqlite3.Connection, channel_id: int) -> sqlite3.Row | None:
+    """The active YouTube account of a channel, once it is known by its platform ID."""
+    return conn.execute(
+        "SELECT accounts.id, accounts.platform_id FROM accounts "
+        "JOIN channels ON channels.id = accounts.channel_id "
+        "WHERE accounts.channel_id = ? AND accounts.platform = 'youtube' "
+        "AND accounts.platform_id IS NOT NULL AND accounts.archived_at IS NULL "
+        "AND channels.archived_at IS NULL ORDER BY accounts.id LIMIT 1",
+        (channel_id,),
+    ).fetchone()
+
+
+# --- Connecting --------------------------------------------------------------------------
+
+
+def begin_connect(conn: sqlite3.Connection, settings: Settings, channel_id: int) -> str:
+    """Remember a one-time state for the channel's account and return Google's sign-in URL."""
+    _require_configured(settings)
+    account = youtube_account(conn, channel_id)
+    if account is None:
+        raise StudioError("This channel has no YouTube account to connect.")
+    state, verifier = google.new_state()
+    now = int(_now().timestamp())
+    with conn:
+        conn.execute(
+            "DELETE FROM google_oauth_states WHERE created_at < ?", (now - STATE_MAX_AGE_SECONDS,)
+        )
+        conn.execute(
+            "DELETE FROM google_oauth_states WHERE state NOT IN "
+            "(SELECT state FROM google_oauth_states ORDER BY created_at DESC LIMIT ?)",
+            (MAX_PENDING_STATES - 1,),
+        )
+        conn.execute(
+            "INSERT INTO google_oauth_states (state, account_id, code_verifier, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (state, account["id"], verifier, now),
+        )
+    return google.authorization_url(
+        settings.google_client_id, settings.google_redirect_uri, state, verifier
+    )
+
+
+def finish_connect(conn: sqlite3.Connection, settings: Settings, state: str, code: str) -> None:
+    """Handle Google's reply: check the state, exchange the code, store the tokens.
+
+    Raises StudioError whose `code` tells the page what to say.
+    """
+    vault = _require_configured(settings)
+    now = int(_now().timestamp())
+    with conn:  # single use, and atomic: two callbacks can't both take the same state
+        row = conn.execute(
+            "DELETE FROM google_oauth_states WHERE state = ? "
+            "RETURNING account_id, code_verifier, created_at",
+            (state,),
+        ).fetchone()
+    if row is None or now - row["created_at"] > STATE_MAX_AGE_SECONDS:
+        raise StudioError("This sign-in link expired. Start again.", "expired")
+    account = conn.execute(
+        "SELECT id, platform_id FROM accounts WHERE id = ? AND archived_at IS NULL",
+        (row["account_id"],),
+    ).fetchone()
+    if account is None:
+        raise StudioError("This account no longer exists.", "failed")
+    try:
+        tokens = google.exchange_code(
+            settings.google_client_id,
+            settings.google_client_secret,
+            settings.google_redirect_uri,
+            code,
+            row["code_verifier"],
+        )
+        if not google.has_required_scopes(tokens.scope) or not tokens.refresh_token:
+            google.revoke(tokens.refresh_token or tokens.access_token)
+            raise StudioError(
+                "Google did not give both read-only permissions. Connect again and keep "
+                "every box ticked.",
+                "denied",
+            )
+        try:
+            owned = google.own_channel_id(tokens.access_token)
+        except google.GoogleError:
+            google.revoke(tokens.refresh_token)
+            raise
+    except google.GoogleError as exc:
+        raise StudioError(str(exc)) from exc
+    if owned != account["platform_id"]:
+        google.revoke(tokens.refresh_token)  # do not keep access to the wrong channel
+        raise StudioError(
+            "This Google account is not the owner of that YouTube channel. Pick the right "
+            "account, or the brand account of the channel, then connect again.",
+            "wrong_channel",
+        )
+    with conn:
+        conn.execute(
+            "INSERT INTO google_connections (account_id, refresh_token, access_token, "
+            "access_expires_at, scope) VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT (account_id) DO UPDATE SET refresh_token = excluded.refresh_token, "
+            "access_token = excluded.access_token, access_expires_at = excluded.access_expires_at, "
+            "scope = excluded.scope, needs_reconnect = 0, studio_error = NULL, "
+            "studio_synced_at = NULL, reporting_job_id = NULL, reach_after = NULL, "
+            "connected_at = datetime('now')",
+            (
+                account["id"],
+                vault.encrypt(tokens.refresh_token),
+                vault.encrypt(tokens.access_token),
+                now + tokens.expires_in,
+                tokens.scope,
+            ),
+        )
+
+
+def disconnect(conn: sqlite3.Connection, settings: Settings, channel_id: int) -> None:
+    """Forget the Google connection of a channel: revoke the token, delete what it fetched."""
+    account = youtube_account(conn, channel_id)
+    if account is None:
+        return
+    row = conn.execute(
+        "SELECT refresh_token FROM google_connections WHERE account_id = ?", (account["id"],)
+    ).fetchone()
+    if row is None:
+        return
+    if settings.secret_key:
+        # A token that can't be read can't be revoked; it is deleted all the same.
+        with contextlib.suppress(VaultError):
+            google.revoke(Vault(settings.secret_key).decrypt(row["refresh_token"]))
+    with conn:
+        conn.execute("DELETE FROM google_connections WHERE account_id = ?", (account["id"],))
+        conn.execute("DELETE FROM video_reach_days WHERE account_id = ?", (account["id"],))
+        conn.execute(
+            "DELETE FROM video_studio_stats WHERE video_id IN "
+            "(SELECT id FROM videos WHERE account_id = ?)",
+            (account["id"],),
+        )
+
+
+def connection_states(conn: sqlite3.Connection) -> dict[int, dict]:
+    """What the pages show about each connection, by account ID. Never any token."""
+    return {
+        row["account_id"]: {
+            "connected": True,
+            "needs_reconnect": bool(row["needs_reconnect"]),
+            "error": row["studio_error"],
+            "synced_at": row["studio_synced_at"],
+        }
+        for row in conn.execute(
+            "SELECT account_id, needs_reconnect, studio_error, studio_synced_at "
+            "FROM google_connections"
+        )
+    }
+
+
+# --- Syncing -----------------------------------------------------------------------------
+
+
+def _access_token(conn: sqlite3.Connection, settings: Settings, vault: Vault, row) -> str:
+    """A valid access token, refreshed with the refresh token when it is about to expire."""
+    now = int(_now().timestamp())
+    if row["access_token"] and (row["access_expires_at"] or 0) > now + EXPIRY_MARGIN_SECONDS:
+        return vault.decrypt(row["access_token"])
+    try:
+        tokens = google.refresh(
+            settings.google_client_id,
+            settings.google_client_secret,
+            vault.decrypt(row["refresh_token"]),
+        )
+    except google.GoogleError as exc:
+        if exc.needs_reconnect:
+            with conn:
+                conn.execute(
+                    "UPDATE google_connections SET needs_reconnect = 1, access_token = NULL, "
+                    "studio_error = ? WHERE account_id = ?",
+                    ("Google no longer accepts this connection. Connect again.", row["account_id"]),
+                )
+        raise
+    with conn:
+        conn.execute(
+            "UPDATE google_connections SET access_token = ?, access_expires_at = ?, "
+            "refresh_token = coalesce(?, refresh_token) WHERE account_id = ?",
+            (
+                vault.encrypt(tokens.access_token),
+                now + tokens.expires_in,
+                vault.encrypt(tokens.refresh_token) if tokens.refresh_token else None,
+                row["account_id"],
+            ),
+        )
+    return tokens.access_token
+
+
+def _ratio_clicks(rows: list[dict]) -> tuple[list[tuple[str, str, int, float]], int]:
+    """Parse the reach CSV into (video, day, impressions, clicks).
+
+    Google documents the rate as a percentage; if no value in the file is above 1, the file
+    holds ratios (0.05 = 5%). Either way the rate is returned as a ratio.
+    """
+    values = []
+    for row in rows:
+        try:
+            values.append(
+                (
+                    row["video_id"],
+                    row["date"],
+                    int(row["video_thumbnail_impressions"]),
+                    float(row["video_thumbnail_impressions_ctr"]),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    scale = 100.0 if any(rate > 1 for *_, rate in values) else 1.0
+    return [(v, d, n, n * rate / scale) for v, d, n, rate in values], len(values)
+
+
+def _store_reach(conn: sqlite3.Connection, account_id: int, csv_text: str) -> None:
+    parsed, _ = _ratio_clicks(list(csv.DictReader(io.StringIO(csv_text))))
+    days = [
+        (account_id, video, day, impressions, clicks) for video, day, impressions, clicks in parsed
+    ]
+    with conn:
+        conn.executemany(
+            "INSERT INTO video_reach_days "
+            "(account_id, video_platform_id, day, impressions, clicks) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT (account_id, video_platform_id, day) "
+            "DO UPDATE SET impressions = excluded.impressions, clicks = excluded.clicks",
+            days,
+        )
+
+
+def _sync_reach(conn: sqlite3.Connection, token: str, row) -> None:
+    job_id = row["reporting_job_id"]
+    if not job_id:
+        job_id = google.ensure_reach_job(token)
+        with conn:
+            conn.execute(
+                "UPDATE google_connections SET reporting_job_id = ? WHERE account_id = ?",
+                (job_id, row["account_id"]),
+            )
+    newest = row["reach_after"]
+    for report in google.list_reach_reports(token, job_id, row["reach_after"]):
+        _store_reach(conn, row["account_id"], google.download_report(token, report["downloadUrl"]))
+        newest = max(newest or "", report.get("createTime", ""))
+        with conn:
+            conn.execute(
+                "UPDATE google_connections SET reach_after = ? WHERE account_id = ?",
+                (newest, row["account_id"]),
+            )
+
+
+def _write_stats(conn: sqlite3.Connection, account_id: int, analytics: dict) -> None:
+    """Merge Analytics figures and the reach days into one row per video."""
+    reach = {
+        row["video_platform_id"]: row
+        for row in conn.execute(
+            "SELECT video_platform_id, sum(impressions) AS impressions, sum(clicks) AS clicks "
+            "FROM video_reach_days WHERE account_id = ? GROUP BY video_platform_id",
+            (account_id,),
+        )
+    }
+    now = _iso(_now())
+    rows = []
+    for video in conn.execute(
+        "SELECT id, platform_id FROM videos WHERE account_id = ? AND removed_at IS NULL",
+        (account_id,),
+    ):
+        duration, gained = analytics.get(video["platform_id"], (None, None))
+        shown = reach.get(video["platform_id"])
+        impressions = int(shown["impressions"]) if shown and shown["impressions"] else None
+        ctr = shown["clicks"] / shown["impressions"] if impressions else None
+        if duration is None and gained is None and impressions is None:
+            continue  # Google has nothing yet for this video
+        rows.append((video["id"], ctr, impressions, duration, gained, now))
+    with conn:
+        conn.executemany(
+            "INSERT INTO video_studio_stats (video_id, ctr, impressions, avg_view_seconds, "
+            "subscribers_gained, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (video_id) DO UPDATE SET ctr = excluded.ctr, "
+            "impressions = excluded.impressions, avg_view_seconds = excluded.avg_view_seconds, "
+            "subscribers_gained = excluded.subscribers_gained, updated_at = excluded.updated_at",
+            rows,
+        )
+
+
+def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) -> None:
+    """Fetch the Studio metrics of one connected account. Raises google.GoogleError."""
+    vault = _require_configured(settings)
+    row = conn.execute(
+        "SELECT * FROM google_connections WHERE account_id = ?", (account_id,)
+    ).fetchone()
+    if row is None:
+        return
+    token = _access_token(conn, settings, vault, row)
+    videos = conn.execute(
+        "SELECT platform_id, published_at FROM videos WHERE account_id = ? AND removed_at IS NULL",
+        (account_id,),
+    ).fetchall()
+    analytics: dict = {}
+    if videos:
+        # Google's newest data is a day or two old: ask up to yesterday, never the future.
+        end = (_now() - timedelta(days=1)).date().isoformat()
+        start = min(min(v["published_at"][:10] for v in videos), end)
+        analytics = google.fetch_analytics(token, [v["platform_id"] for v in videos], start, end)
+    _sync_reach(conn, token, row)
+    _write_stats(conn, account_id, analytics)
+
+
+def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = False) -> list[str]:
+    """Sync every connected, active account whose channel keeps "Studio metrics" on.
+
+    Returns the error messages of the accounts that failed; the others go on. Without
+    `force`, an account synced less than SYNC_EVERY ago is left alone.
+    """
+    if not settings.google_configured:
+        return []
+    off = features.disabled_channels(conn, "studio_metrics")
+    errors: list[str] = []
+    due_before = _iso(_now() - SYNC_EVERY)
+    for row in conn.execute(
+        "SELECT accounts.id, accounts.channel_id, g.studio_synced_at, g.needs_reconnect "
+        "FROM google_connections g JOIN accounts ON accounts.id = g.account_id "
+        "JOIN channels ON channels.id = accounts.channel_id "
+        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL"
+    ).fetchall():
+        if row["channel_id"] in off or row["needs_reconnect"]:
+            continue
+        if not force and row["studio_synced_at"] and row["studio_synced_at"] > due_before:
+            continue
+        try:
+            sync_account(conn, settings, row["id"])
+        except (google.GoogleError, VaultError, StudioError) as exc:
+            message = str(exc)
+            if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
+                with conn:
+                    conn.execute(
+                        "UPDATE google_connections SET needs_reconnect = 1 WHERE account_id = ?",
+                        (row["id"],),
+                    )
+                message = "Google no longer accepts this connection. Connect again."
+        except Exception as exc:  # one account must never stop the others
+            log.exception("Studio sync failed")
+            message = f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
+        else:
+            with conn:
+                conn.execute(
+                    "UPDATE google_connections SET studio_synced_at = ?, studio_error = NULL "
+                    "WHERE account_id = ?",
+                    (_iso(_now()), row["id"]),
+                )
+            continue
+        with conn:
+            conn.execute(
+                "UPDATE google_connections SET studio_error = ? WHERE account_id = ?",
+                (message, row["id"]),
+            )
+        errors.append(message)
+    return errors
