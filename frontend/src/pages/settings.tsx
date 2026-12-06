@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 
 import { ConnectionsSection } from '@/components/connections'
-import { onSetupSignal } from '@/lib/setup-events'
+import { onSetupSignal, openSetupAssistant } from '@/lib/setup-events'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import {
@@ -68,8 +68,8 @@ export function SettingsPage() {
     const outcome = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('google')
     if (!outcome) return
     history.replaceState(null, '', '#/settings')
-    if (outcome === 'connected') {
-      setNotice("Google connected. Studio metrics arrive with Google's 1 to 2 day delay.")
+    if (outcome === 'connected' || outcome === 'added' || outcome === 'archived') {
+      setNotice(GOOGLE_OK[outcome])
       noticeTimer.current = setTimeout(() => setNotice(''), 6000)
     } else {
       setFailure(GOOGLE_OUTCOMES[outcome] ?? GOOGLE_OUTCOMES.failed)
@@ -125,6 +125,7 @@ export function SettingsPage() {
           <h2 className="text-lg font-semibold">Channels</h2>
         )}
         <AddChannelDialog
+          googleSetUp={connectionState.status === 'success' && connectionState.data.google.state !== 'not_set_up'}
           onAdded={(name) => {
             reload()
             setNotice(`${name} added.`)
@@ -196,10 +197,18 @@ export function SettingsPage() {
 const STUDIO_MISSING =
   'Studio stats are missing for this channel: click-through rate, watch time and subscribers gained per video.'
 
+/** What the good outcome words of the Google callback say. */
+const GOOGLE_OK: Record<string, string> = {
+  connected: "Google connected. Studio metrics arrive with Google's 1 to 2 day delay.",
+  added: "Channel added and connected to Google. Studio metrics arrive with Google's 1 to 2 day delay.",
+  archived: 'Google connected, but this channel is archived in ViewFlare. Restore it from the Archived tab to see it.',
+}
+
 /** What each outcome word of the Google callback says. Fixed text: nothing from the address. */
 const GOOGLE_OUTCOMES: Record<string, string> = {
   blocked:
     'Google blocked the sign-in: your Google project is still in Testing. Open Google Auth Platform > Audience and click Publish app, then try again.',
+  no_channel: 'This Google account has no YouTube channel. Pick the account that owns your channel, then try again.',
   denied: 'Google was not connected: both read-only permissions are needed.',
   wrong_channel: 'That Google account does not own this YouTube channel. Pick the right account, then connect again.',
   expired: 'The sign-in link expired. Choose Connect Google again.',
@@ -258,10 +267,41 @@ function TabBar({
 
 type Act = (change: () => Promise<unknown>, done: string) => Promise<boolean>
 
-function AddChannelDialog({ onAdded }: { onAdded: (name: string) => void }) {
+function AddChannelDialog({ onAdded, googleSetUp }: { onAdded: (name: string) => void; googleSetUp: boolean }) {
   const [open, setOpen] = useState(false)
+  const [mode, setMode] = useState<'choose' | 'link'>('choose')
+  const [error, setError] = useState<string | null>(null)
+  const [starting, setStarting] = useState(false)
+
+  async function connectWithGoogle() {
+    if (!googleSetUp) {
+      // Google needs its keys first: the assistant takes the user through them.
+      setOpen(false)
+      openSetupAssistant()
+      return
+    }
+    setStarting(true)
+    setError(null)
+    try {
+      const { url } = await api.connectGoogleNew()
+      window.location.assign(url)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught))
+      setStarting(false)
+    }
+  }
+
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (next) {
+          setMode('choose')
+          setError(null)
+        }
+      }}
+    >
       <DialogTrigger asChild>
         <Button>
           <Plus aria-hidden="true" />
@@ -269,12 +309,43 @@ function AddChannelDialog({ onAdded }: { onAdded: (name: string) => void }) {
         </Button>
       </DialogTrigger>
       <DialogContent>
-        <AddChannelForm
-          onAdded={(name) => {
-            setOpen(false)
-            onAdded(name)
-          }}
-        />
+        {mode === 'link' ? (
+          <AddChannelForm
+            onAdded={(name) => {
+              setOpen(false)
+              onAdded(name)
+            }}
+          />
+        ) : (
+          <div className="flex flex-col gap-5 p-6 pr-12 sm:p-8 sm:pr-14">
+            <div className="flex flex-col gap-2">
+              <DialogTitle className="text-lg font-semibold">Add a channel</DialogTitle>
+              <DialogDescription className="max-w-[60ch] text-pretty text-muted-foreground">
+                Sign in with Google and pick your YouTube channel: it is added and connected in one go, with all its
+                stats.
+              </DialogDescription>
+            </div>
+            <div className="flex flex-col items-start gap-3">
+              <Button size="lg" onClick={() => void connectWithGoogle()} disabled={starting}>
+                {starting ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <KeyRound aria-hidden="true" />}
+                Connect with Google
+              </Button>
+              {error && (
+                <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
+                  <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  {error}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => setMode('link')}
+                className="text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground"
+              >
+                Or paste a link (public stats only)
+              </button>
+            </div>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   )

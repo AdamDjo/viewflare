@@ -570,6 +570,18 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         finally:
             conn.close()
 
+    @api.post("/google/connect", dependencies=[Depends(same_site_only)])
+    def google_connect_new() -> dict[str, str]:
+        """Start Google sign-in to add a channel: Google's user picks which one."""
+        conn = connect(settings.db_path)
+        try:
+            try:
+                return {"url": studio.begin_connect_new(conn, current(conn))}
+            except studio.StudioError as exc:
+                raise _bad_request(None, str(exc), status=400) from exc
+        finally:
+            conn.close()
+
     @api.delete("/channels/{channel_id}/google", dependencies=[Depends(same_site_only)])
     def google_disconnect(channel_id: int) -> dict[str, bool]:
         """Forget a channel's Google connection and the Studio figures it fetched."""
@@ -597,7 +609,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 outcome = "blocked" if error == "access_denied" else "denied"
             else:
                 try:
-                    studio.finish_connect(conn, current(conn), state, code)
+                    outcome = studio.finish_connect(conn, current(conn), state, code)
                     # Connected all the same if this fails; the next refresh retries.
                     with contextlib.suppress(Exception):
                         studio.sync_all(conn, current(conn), force=True)

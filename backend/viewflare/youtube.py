@@ -98,7 +98,11 @@ def fetch_channel(ref: YouTubeRef, api_key: str) -> YouTubeChannel | None:
     if not items:
         return None
 
-    item = items[0]
+    return channel_from_item(items[0])
+
+
+def channel_from_item(item: dict) -> YouTubeChannel:
+    """A channel as `channels.list` returns it (parts snippet and brandingSettings)."""
     snippet = item.get("snippet", {})
     thumbnails = snippet.get("thumbnails", {})
     avatar = next(

@@ -387,6 +387,8 @@ export const api = {
   /** Start Google sign-in for a channel: the address to send the browser to. */
   connectGoogle: (channelId: number) => sendJson<{ url: string }>('POST', `/channels/${channelId}/google/connect`, {}),
   /** Forget a channel's Google connection and the Studio figures it fetched. */
+  /** Start Google sign-in to add a channel: the address to send the browser to. */
+  connectGoogleNew: () => sendJson<{ url: string }>('POST', '/google/connect', {}),
   disconnectGoogle: (channelId: number) => sendJson<{ connected: false }>('DELETE', `/channels/${channelId}/google`, {}),
   updateAccount: (id: number, update: AccountUpdate) => sendJson<Account>('PATCH', `/accounts/${id}`, update),
   /** Comments to answer; reading them spends no API quota. */

@@ -204,6 +204,14 @@ def own_channel_id(token: str) -> str | None:
     return items[0].get("id") if items else None
 
 
+def own_channel(token: str) -> dict | None:
+    """The channel the signed-in Google account (or brand account) chose, with its details."""
+    params = {"part": "snippet,brandingSettings", "mine": "true"}
+    data = _json("GET", f"{CHANNELS_URL}?{urlencode(params)}", token=token)
+    items = data.get("items") or []
+    return items[0] if items and items[0].get("id") else None
+
+
 # --- YouTube Analytics API: average view duration and subscribers gained -----------------
 
 ANALYTICS_BATCH = 200  # the API's page limit for the video dimension

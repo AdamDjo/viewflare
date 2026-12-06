@@ -74,6 +74,16 @@ export function SetupAssistant() {
     }
   }
 
+  async function addWithGoogle() {
+    setFailure(null)
+    try {
+      const { url } = await api.connectGoogleNew()
+      window.location.assign(url)
+    } catch (caught) {
+      setFailure(toApiError(caught).message)
+    }
+  }
+
   async function apisDone() {
     try {
       await api.apisEnabled()
@@ -167,15 +177,23 @@ export function SetupAssistant() {
                 onToggle={() => setShown(expanded === 'channels' ? current : 'channels')}
               >
                 <p className="text-sm">
-                  Each channel signs in to Google once. Pick the Google account that owns it.
+                  Each channel signs in to Google once. Pick the Google account that owns it. To add another channel later, use Add a channel in Settings.
                 </p>
                 {data.google.state === 'not_set_up' && (
                   <p className="text-sm text-muted-foreground">Finish step 3 first.</p>
                 )}
                 {data.channels.length === 0 && (
-                  <p className="text-sm text-muted-foreground">
-                    No channel yet. Add one in Settings, then come back here.
-                  </p>
+                  <>
+                    <p className="text-sm text-muted-foreground">No channel yet. Sign in with Google and pick one.</p>
+                    <div>
+                      <Button
+                        disabled={data.google.state === 'not_set_up'}
+                        onClick={() => void addWithGoogle()}
+                      >
+                        Add a channel with Google
+                      </Button>
+                    </div>
+                  </>
                 )}
                 <ul className="flex flex-col divide-y divide-border">
                   {data.channels.map((channel) => (

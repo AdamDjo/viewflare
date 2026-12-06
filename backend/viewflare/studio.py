@@ -15,7 +15,7 @@ import logging
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
-from viewflare import features, google
+from viewflare import features, google, youtube
 from viewflare.config import Settings
 from viewflare.vault import Vault, VaultError
 
@@ -69,12 +69,10 @@ def youtube_account(conn: sqlite3.Connection, channel_id: int) -> sqlite3.Row | 
 # --- Connecting --------------------------------------------------------------------------
 
 
-def begin_connect(conn: sqlite3.Connection, settings: Settings, channel_id: int) -> str:
-    """Remember a one-time state for the channel's account and return Google's sign-in URL."""
-    _require_configured(settings)
-    account = youtube_account(conn, channel_id)
-    if account is None:
-        raise StudioError("This channel has no YouTube account to connect.")
+def _new_state(
+    conn: sqlite3.Connection, settings: Settings, account_id: int | None, intent: str
+) -> str:
+    """Remember a one-time state (and PKCE verifier) and return Google's sign-in URL."""
     state, verifier = google.new_state()
     now = int(_now().timestamp())
     with conn:
@@ -87,18 +85,35 @@ def begin_connect(conn: sqlite3.Connection, settings: Settings, channel_id: int)
             (MAX_PENDING_STATES - 1,),
         )
         conn.execute(
-            "INSERT INTO google_oauth_states (state, account_id, code_verifier, created_at) "
-            "VALUES (?, ?, ?, ?)",
-            (state, account["id"], verifier, now),
+            "INSERT INTO google_oauth_states (state, account_id, intent, code_verifier, "
+            "created_at) VALUES (?, ?, ?, ?, ?)",
+            (state, account_id, intent, verifier, now),
         )
     return google.authorization_url(
         settings.google_client_id, settings.google_redirect_uri, state, verifier
     )
 
 
-def finish_connect(conn: sqlite3.Connection, settings: Settings, state: str, code: str) -> None:
+def begin_connect(conn: sqlite3.Connection, settings: Settings, channel_id: int) -> str:
+    """Sign-in URL to connect the channel's existing YouTube account."""
+    _require_configured(settings)
+    account = youtube_account(conn, channel_id)
+    if account is None:
+        raise StudioError("This channel has no YouTube account to connect.")
+    return _new_state(conn, settings, account["id"], "account")
+
+
+def begin_connect_new(conn: sqlite3.Connection, settings: Settings) -> str:
+    """Sign-in URL to add the YouTube channel the user picks on Google's screen."""
+    _require_configured(settings)
+    return _new_state(conn, settings, None, "new")
+
+
+def finish_connect(conn: sqlite3.Connection, settings: Settings, state: str, code: str) -> str:
     """Handle Google's reply: check the state, exchange the code, store the tokens.
 
+    Returns what happened, as a word for the page: `connected` (an existing account), `added`
+    (a new channel), or `archived` (connected, but its channel is archived).
     Raises StudioError whose `code` tells the page what to say.
     """
     vault = _require_configured(settings)
@@ -106,17 +121,20 @@ def finish_connect(conn: sqlite3.Connection, settings: Settings, state: str, cod
     with conn:  # single use, and atomic: two callbacks can't both take the same state
         row = conn.execute(
             "DELETE FROM google_oauth_states WHERE state = ? "
-            "RETURNING account_id, code_verifier, created_at",
+            "RETURNING account_id, intent, code_verifier, created_at",
             (state,),
         ).fetchone()
     if row is None or now - row["created_at"] > STATE_MAX_AGE_SECONDS:
         raise StudioError("This sign-in link expired. Start again.", "expired")
-    account = conn.execute(
-        "SELECT id, platform_id FROM accounts WHERE id = ? AND archived_at IS NULL",
-        (row["account_id"],),
-    ).fetchone()
-    if account is None:
-        raise StudioError("This account no longer exists.", "failed")
+    account = None
+    if row["intent"] == "account":
+        account = conn.execute(
+            "SELECT id, platform_id FROM accounts WHERE id = ? AND archived_at IS NULL",
+            (row["account_id"],),
+        ).fetchone()
+        if account is None:
+            raise StudioError("This account no longer exists.", "failed")
+    picked = None
     try:
         tokens = google.exchange_code(
             settings.google_client_id,
@@ -133,20 +151,32 @@ def finish_connect(conn: sqlite3.Connection, settings: Settings, state: str, cod
                 "denied",
             )
         try:
-            owned = google.own_channel_id(tokens.access_token)
+            if account is not None:
+                owned = google.own_channel_id(tokens.access_token)
+            else:
+                picked = google.own_channel(tokens.access_token)
+                owned = picked["id"] if picked else None
         except google.GoogleError:
             google.revoke(tokens.refresh_token)
             raise
     except google.GoogleError as exc:
         raise StudioError(str(exc)) from exc
-    if owned != account["platform_id"]:
+    if account is not None and owned != account["platform_id"]:
         google.revoke(tokens.refresh_token)  # do not keep access to the wrong channel
         raise StudioError(
             "This Google account is not the owner of that YouTube channel. Pick the right "
             "account, or the brand account of the channel, then connect again.",
             "wrong_channel",
         )
-    with conn:
+    if account is None and picked is None:
+        google.revoke(tokens.refresh_token)
+        raise StudioError("This Google account has no YouTube channel.", "no_channel")
+    outcome = "connected"
+    with conn:  # the channel (if new) and its connection are saved together
+        if account is None:
+            account_id, outcome = _account_for_pick(conn, youtube.channel_from_item(picked))
+        else:
+            account_id = account["id"]
         conn.execute(
             "INSERT INTO google_connections (account_id, refresh_token, access_token, "
             "access_expires_at, scope) VALUES (?, ?, ?, ?, ?) "
@@ -156,13 +186,59 @@ def finish_connect(conn: sqlite3.Connection, settings: Settings, state: str, cod
             "studio_synced_at = NULL, reporting_job_id = NULL, reach_after = NULL, "
             "connected_at = datetime('now')",
             (
-                account["id"],
+                account_id,
                 vault.encrypt(tokens.refresh_token),
                 vault.encrypt(tokens.access_token),
                 now + tokens.expires_in,
                 tokens.scope,
             ),
         )
+    return outcome
+
+
+def _account_for_pick(conn: sqlite3.Connection, picked: youtube.YouTubeChannel) -> tuple[int, str]:
+    """The account for a channel picked on Google, by platform ID, never by name.
+
+    A known account is reused (its history stays; an archived one is not restored), and a
+    new channel is created only when the ID is unknown. Returns (account ID, outcome word).
+    """
+    existing = conn.execute(
+        "SELECT accounts.id, accounts.channel_id, accounts.archived_at, "
+        "channels.archived_at AS channel_archived FROM accounts "
+        "LEFT JOIN channels ON channels.id = accounts.channel_id "
+        "WHERE accounts.platform = 'youtube' AND accounts.platform_id = ?",
+        (picked.channel_id,),
+    ).fetchone()
+    if existing is not None and existing["channel_id"] is not None:
+        archived = existing["archived_at"] or existing["channel_archived"]
+        return existing["id"], "archived" if archived else "connected"
+    url = (
+        f"https://www.youtube.com/{picked.handle}"
+        if picked.handle
+        else f"https://www.youtube.com/channel/{picked.channel_id}"
+    )
+    channel_id = conn.execute(
+        "INSERT INTO channels (name, description, avatar_url, banner_url) VALUES (?, ?, ?, ?)",
+        (
+            (picked.title or picked.handle or "YouTube channel")[:100],
+            picked.description,
+            picked.avatar_url,
+            picked.banner_url,
+        ),
+    ).lastrowid
+    if existing is not None:  # a known account that belongs to no channel: take it back
+        conn.execute(
+            "UPDATE accounts SET channel_id = ?, handle = ?, url = ?, archived_at = NULL "
+            "WHERE id = ?",
+            (channel_id, picked.handle, url, existing["id"]),
+        )
+        return existing["id"], "added"
+    account_id = conn.execute(
+        "INSERT INTO accounts (channel_id, platform, platform_id, handle, url) "
+        "VALUES (?, 'youtube', ?, ?, ?)",
+        (channel_id, picked.channel_id, picked.handle, url),
+    ).lastrowid
+    return account_id, "added"
 
 
 def disconnect(conn: sqlite3.Connection, settings: Settings, channel_id: int) -> None:
