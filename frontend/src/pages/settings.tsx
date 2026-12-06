@@ -8,6 +8,7 @@ import {
   ExternalLink,
   KeyRound,
   LoaderCircle,
+  Mail,
   Pencil,
   Plus,
   RotateCw,
@@ -15,7 +16,7 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 
-import { ConnectionsSection } from '@/components/connections'
+import { ConnectionsSection, DialogHeader } from '@/components/connections'
 import { onSetupSignal, openSetupAssistant } from '@/lib/setup-events'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
@@ -535,6 +536,7 @@ function ChannelRow({
   googleReady: boolean
 }) {
   const [renaming, setRenaming] = useState(false)
+  const [editingEmail, setEditingEmail] = useState(false)
   const off = featureList.filter((feature) => channel.features[feature.key] === false)
 
   return (
@@ -552,9 +554,11 @@ function ChannelRow({
               featureList={featureList}
               act={act}
               onRename={() => setRenaming(true)}
+              onEditEmail={() => setEditingEmail(true)}
             />
           </div>
         )}
+        {editingEmail && <EmailDialog channel={channel} onClose={() => setEditingEmail(false)} act={act} />}
         {channel.description && (
           <p className="line-clamp-1 max-w-[60ch] text-sm text-muted-foreground">{channel.description}</p>
         )}
@@ -590,12 +594,14 @@ function ChannelMenu({
   featureList,
   act,
   onRename,
+  onEditEmail,
 }: {
   channel: Channel
   others: Channel[]
   featureList: Feature[]
   act: Act
   onRename: () => void
+  onEditEmail: () => void
 }) {
   return (
     <DropdownMenu>
@@ -608,6 +614,10 @@ function ChannelMenu({
         <DropdownMenuItem onSelect={onRename}>
           <Pencil aria-hidden="true" />
           Rename
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onEditEmail}>
+          <Mail aria-hidden="true" />
+          Channel email
         </DropdownMenuItem>
         <GoogleMenuItems channel={channel} act={act} />
         {featureList.length > 0 && (
@@ -734,6 +744,65 @@ function RenameForm({ channel, onDone, act }: { channel: Channel; onDone: () => 
         </Button>
       </div>
     </form>
+  )
+}
+
+/** Add, change or remove the address whose unread emails are counted for a channel. */
+function EmailDialog({ channel, onClose, act }: { channel: Channel; onClose: () => void; act: Act }) {
+  const suggested = channel.email_alias ? null : channel.email_suggestion
+  const [email, setEmail] = useState(channel.email_alias ?? suggested ?? '')
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    const trimmed = email.trim()
+    setSaving(true)
+    setError(null)
+    try {
+      await api.updateChannel(channel.id, { email_alias: trimmed })
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught))
+      setSaving(false)
+      return
+    }
+    const message = trimmed ? `Email of ${channel.name} saved.` : `Email of ${channel.name} removed.`
+    await act(() => Promise.resolve(), message)
+    onClose()
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <DialogHeader
+          title="Channel email"
+          help={
+            suggested
+              ? 'Found in the channel description: check it, then save.'
+              : 'YouTube does not share it, so type it once. Empty removes it.'
+          }
+        />
+        <form onSubmit={submit} noValidate className="flex flex-col gap-5 p-6 sm:p-8">
+          <Field
+            name="email_alias"
+            label="Email address"
+            type="email"
+            placeholder="channel@example.com"
+            value={email}
+            onChange={setEmail}
+            error={error ?? undefined}
+          />
+          <div className="flex flex-col gap-3 border-t border-border pt-5 sm:flex-row sm:items-center">
+            <Button type="submit" size="lg" disabled={saving}>
+              {saving ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Check aria-hidden="true" />}
+              Save
+            </Button>
+            <Button type="button" variant="outline" size="lg" onClick={onClose}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }
 

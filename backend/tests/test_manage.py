@@ -163,3 +163,84 @@ def test_adding_an_archived_orphan_account_restores_it(tmp_path):
         conn.close()
         channel = add_channel(client, "Lore", "lore")
     assert [(a["id"], a["archived_at"]) for a in channel["accounts"]] == [(account_id, None)]
+
+
+def set_unread(tmp_path, channel_id: int) -> None:
+    conn = connect(tmp_path / "viewflare.db")
+    with conn:
+        conn.execute(
+            "UPDATE channels SET emails_unread = 4, emails_checked_at = '2026-12-06T10:00:00Z' "
+            "WHERE id = ?",
+            (channel_id,),
+        )
+    conn.close()
+
+
+def unread_columns(tmp_path, channel_id: int) -> tuple:
+    conn = connect(tmp_path / "viewflare.db")
+    row = conn.execute(
+        "SELECT emails_unread, emails_checked_at FROM channels WHERE id = ?", (channel_id,)
+    ).fetchone()
+    conn.close()
+    return tuple(row)
+
+
+def test_add_change_and_remove_the_channel_email(tmp_path):
+    with make_client(tmp_path) as client:
+        channel = add_channel(client, "Lore", "lore")
+        url = f"/api/channels/{channel['id']}"
+        before = account_rows(tmp_path)
+
+        added = client.patch(url, json={"email_alias": " media.lore@example.com "})
+        set_unread(tmp_path, channel["id"])
+        changed = client.patch(url, json={"email_alias": "other@example.com"})
+        set_unread(tmp_path, channel["id"])
+        removed = client.patch(url, json={"email_alias": ""})
+
+    assert added.json()["email_alias"] == "media.lore@example.com"
+    assert changed.json()["email_alias"] == "other@example.com"
+    assert removed.json()["email_alias"] is None
+    # The old count is dropped each time, so it never shows for the wrong address.
+    assert unread_columns(tmp_path, channel["id"]) == (None, None)
+    assert account_rows(tmp_path) == before
+
+
+def test_other_changes_keep_the_unread_count(tmp_path):
+    with make_client(tmp_path) as client:
+        channel = add_channel(client, "Lore", "lore")
+        client.patch(f"/api/channels/{channel['id']}", json={"email_alias": "a@example.com"})
+        set_unread(tmp_path, channel["id"])
+        client.patch(f"/api/channels/{channel['id']}", json={"name": "Lore 2"})
+    assert unread_columns(tmp_path, channel["id"])[0] == 4
+
+
+def test_invalid_channel_email_is_refused(tmp_path):
+    with make_client(tmp_path) as client:
+        channel = add_channel(client, "Lore", "lore")
+        url = f"/api/channels/{channel['id']}"
+        client.patch(url, json={"email_alias": "keep@example.com"})
+        bad = client.patch(url, json={"email_alias": "not an email"})
+        kept = client.get("/api/channels").json()[0]
+
+    assert bad.status_code == 422
+    assert bad.json()["detail"] == {
+        "field": "email_alias",
+        "message": "This is not an email address.",
+    }
+    assert kept["email_alias"] == "keep@example.com"
+
+
+def test_email_suggestion_comes_from_the_description(tmp_path):
+    with make_client(tmp_path) as client:
+        channel = add_channel(client, "Lore", "lore")
+        assert client.get("/api/channels").json()[0]["email_suggestion"] is None
+        conn = connect(tmp_path / "viewflare.db")
+        with conn:
+            conn.execute(
+                "UPDATE channels SET description = ? WHERE id = ?",
+                ("WoW stories. Business: (contact@lore.example.com), or hi@x.io", channel["id"]),
+            )
+        conn.close()
+        listed = client.get("/api/channels").json()[0]
+
+    assert listed["email_suggestion"] == "contact@lore.example.com"

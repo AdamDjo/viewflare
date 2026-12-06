@@ -80,6 +80,7 @@ def test_channels_lists_active_channels_only(tmp_path):
             "name": "Lore",
             "email_alias": "lore@x.test",
             "description": None,
+            "email_suggestion": None,
             "avatar_url": None,
             "banner_url": None,
             "archived_at": None,
