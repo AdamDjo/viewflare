@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from viewflare import history, youtube
+from viewflare import features, history, youtube
 
 # The YouTube Data API gives each project 10,000 units a day, reset at midnight Pacific time.
 DAILY_QUOTA = 10_000
@@ -63,9 +63,17 @@ def record_usage(conn: sqlite3.Connection, units: int, platform: str = "youtube"
         )
 
 
-def _store(conn: sqlite3.Connection, account_id: int, videos: list[youtube.YouTubeVideo]) -> None:
+def _store(
+    conn: sqlite3.Connection,
+    account_id: int,
+    videos: list[youtube.YouTubeVideo],
+    keep_history: bool = True,
+) -> None:
     """Replace an account's videos with the ones just fetched and add them to their history,
-    in one transaction; then recompute the figures drawn from that history."""
+    in one transaction; then recompute the figures drawn from that history.
+
+    Without `keep_history` (the channel switched "Stats history" off) no snapshot is stored.
+    """
     now = datetime.now(UTC).replace(microsecond=0)
     synced_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     with conn:
@@ -105,32 +113,42 @@ def _store(conn: sqlite3.Connection, account_id: int, videos: list[youtube.YouTu
             (account_id, synced_at, f"-{REMOVED_KEPT_DAYS} days"),
         )
         taken_at = int(now.timestamp())
-        history.record_snapshots(conn, account_id, taken_at)
-        history.thin_snapshots(conn, account_id, taken_at)
+        if keep_history:
+            history.record_snapshots(conn, account_id, taken_at)
+            history.thin_snapshots(conn, account_id, taken_at)
         conn.execute(
             "UPDATE accounts SET videos_synced_at = ?, videos_error = NULL WHERE id = ?",
             (synced_at, account_id),
         )
-    history.update_metrics(conn, account_id, taken_at)
+    if keep_history:
+        history.update_metrics(conn, account_id, taken_at)
 
 
 def refresh_cost(conn: sqlite3.Connection) -> int:
     """About how many quota units one refresh of every active YouTube account takes."""
     rows = conn.execute(
-        "SELECT (SELECT count(*) FROM videos WHERE videos.account_id = accounts.id "
+        "SELECT accounts.channel_id, "
+        "(SELECT count(*) FROM videos WHERE videos.account_id = accounts.id "
         "AND videos.removed_at IS NULL) AS videos FROM accounts "
         "JOIN channels ON channels.id = accounts.channel_id "
         "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
         "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL"
     ).fetchall()
+    off = features.disabled_channels(conn, "video_stats")
     # The uploads playlist, then a page and its stats for every 50 videos.
-    return sum(1 + 2 * max(1, -(-row["videos"] // youtube.PAGE_SIZE)) for row in rows)
+    return sum(
+        1 + 2 * max(1, -(-row["videos"] // youtube.PAGE_SIZE))
+        for row in rows
+        if row["channel_id"] not in off
+    )
 
 
 def refresh_youtube_videos(
     conn: sqlite3.Connection, api_key: str, budget: int = REFRESH_BUDGET
 ) -> RefreshResult:
     """Fetch the videos of every active YouTube account and store their public stats.
+
+    A channel that switched off "Video stats" is skipped: no call is made for it.
 
     An account that fails keeps its last videos and records the error; the others go on.
     Once `budget` units are spent today, the remaining accounts wait for the next day.
@@ -150,13 +168,17 @@ def refresh_youtube_videos(
         raise RefreshRunning("Videos are already refreshing. Wait for it to finish.")
     try:
         accounts = conn.execute(
-            "SELECT accounts.id, accounts.platform_id FROM accounts "
+            "SELECT accounts.id, accounts.channel_id, accounts.platform_id FROM accounts "
             "JOIN channels ON channels.id = accounts.channel_id "
             "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
             "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
             "ORDER BY accounts.id"
         ).fetchall()
+        no_stats = features.disabled_channels(conn, "video_stats")
+        no_history = features.disabled_channels(conn, "stats_history")
         for account in accounts:
+            if account["channel_id"] in no_stats:
+                continue
             subscribers: list[int | None] = []
             try:
                 videos = youtube.fetch_videos(
@@ -175,7 +197,7 @@ def refresh_youtube_videos(
                     )
                 result.errors.append(message)
                 continue
-            _store(conn, account["id"], videos)
+            _store(conn, account["id"], videos, account["channel_id"] not in no_history)
             with conn:
                 conn.execute(
                     "UPDATE accounts SET subscribers = ? WHERE id = ?",

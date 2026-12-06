@@ -25,7 +25,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, ApiError, type Account, type Channel, type NewChannel, type Platform } from '@/lib/api'
+import { api, ApiError, type Account, type Channel, type Feature, type NewChannel, type Platform } from '@/lib/api'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
 
@@ -40,6 +40,8 @@ const EMPTY_FORM: NewChannel = { youtube_url: '', tiktok_url: '', instagram_url:
 export function SettingsPage() {
   const load = useCallback((signal: AbortSignal) => api.channels(signal, true), [])
   const { state, reload, refresh } = useRequest(load)
+  const { state: featureState } = useRequest(useCallback((signal: AbortSignal) => api.features(signal), []))
+  const featureList = featureState.status === 'success' ? featureState.data : []
   const [notice, setNotice] = useState<string>('')
   const [failure, setFailure] = useState<string | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -98,7 +100,13 @@ export function SettingsPage() {
         {active.length > 0 && (
           <ul className="flex flex-col">
             {active.map((channel) => (
-              <ChannelRow key={channel.id} channel={channel} others={active.filter((c) => c.id !== channel.id)} act={act} />
+              <ChannelRow
+                key={channel.id}
+                channel={channel}
+                others={active.filter((c) => c.id !== channel.id)}
+                featureList={featureList}
+                act={act}
+              />
             ))}
           </ul>
         )}
@@ -304,7 +312,17 @@ function ChannelAvatar({ channel }: { channel: Channel }) {
   )
 }
 
-function ChannelRow({ channel, others, act }: { channel: Channel; others: Channel[]; act: Act }) {
+function ChannelRow({
+  channel,
+  others,
+  featureList,
+  act,
+}: {
+  channel: Channel
+  others: Channel[]
+  featureList: Feature[]
+  act: Act
+}) {
   const [renaming, setRenaming] = useState(false)
 
   return (
@@ -346,8 +364,46 @@ function ChannelRow({ channel, others, act }: { channel: Channel; others: Channe
             <AccountLine key={account.id} account={account} others={others} act={act} />
           ))}
         </ul>
+        <FeatureSwitches channel={channel} featureList={featureList} act={act} />
       </div>
     </li>
+  )
+}
+
+function FeatureSwitches({ channel, featureList, act }: { channel: Channel; featureList: Feature[]; act: Act }) {
+  const id = useId()
+  if (featureList.length === 0) return null
+
+  return (
+    <fieldset className="mt-3 flex min-w-0 flex-col gap-1 border-t border-border pt-3">
+      <legend className="float-left mb-1 w-full text-sm font-medium">Features</legend>
+      {featureList.map((feature) => {
+        const on = channel.features[feature.key] ?? true
+        const descriptionId = `${id}-${feature.key}`
+        return (
+          <label key={feature.key} className="-mx-1 flex cursor-pointer items-start gap-3 rounded-sm px-1 py-1.5">
+            <input
+              type="checkbox"
+              checked={on}
+              aria-describedby={descriptionId}
+              onChange={() =>
+                act(
+                  () => api.updateFeatures(channel.id, { [feature.key]: !on }),
+                  `${feature.label} turned ${on ? 'off' : 'on'} for ${channel.name}.`,
+                )
+              }
+              className="mt-0.5 size-4 shrink-0 cursor-pointer accent-primary"
+            />
+            <span className="flex min-w-0 flex-col">
+              <span className="text-sm font-medium">{feature.label}</span>
+              <span id={descriptionId} className="max-w-[60ch] text-sm text-pretty text-muted-foreground">
+                {feature.description}
+              </span>
+            </span>
+          </label>
+        )
+      })}
+    </fieldset>
   )
 }
 
