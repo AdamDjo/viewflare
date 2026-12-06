@@ -12,12 +12,13 @@ The only request ever sent is the summary itself, to that webhook.
 from __future__ import annotations
 
 import dataclasses
+import http.client
 import json
 import logging
 import re
 import sqlite3
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -29,6 +30,8 @@ JOB = "discord"
 DEFAULT_TIME = "08:00"
 # A summary missed by more than this (computer asleep or off) waits for the next day.
 GRACE = timedelta(hours=3)
+# After a failed send (network not up yet after sleep), try again this much later.
+RETRY = timedelta(minutes=15)
 TIMEOUT_SECONDS = 15
 # Discord refuses messages longer than this.
 MAX_CHARS = 2000
@@ -152,9 +155,10 @@ def _plain(text: str) -> str:
     return re.sub(r"([\\*_`~|\[\]()<])", r"\\\1", " ".join(text.split()))
 
 
-def to_text(channels: list[ChannelSummary], day: datetime) -> str:
-    """The message, in Discord's markdown, at most MAX_CHARS long."""
-    lines = [f"**ViewFlare · {day:%A} {day.day} {day:%B}**"]
+def to_text(channels: list[ChannelSummary], day: datetime, note: str = "") -> str:
+    """The message, in Discord's markdown, at most MAX_CHARS long. `note` goes on top."""
+    lines = [note] if note else []
+    lines.append(f"**ViewFlare · {day:%A} {day.day} {day:%B}**")
     if not channels:
         lines.append("No channel to report on.")
     for channel in channels:
@@ -180,12 +184,12 @@ def to_text(channels: list[ChannelSummary], day: datetime) -> str:
     return text
 
 
-def preview(conn: sqlite3.Connection, now: datetime | None = None) -> dict:
+def preview(conn: sqlite3.Connection, now: datetime | None = None, note: str = "") -> dict:
     """The summary as the app shows it: the same text Discord gets, plus its parts."""
     now = now or datetime.now(UTC)
     channels = build(conn, int(now.timestamp()))
     return {
-        "text": to_text(channels, now.astimezone()),
+        "text": to_text(channels, now.astimezone(), note),
         "channels": [dataclasses.asdict(channel) for channel in channels],
     }
 
@@ -205,16 +209,17 @@ def send(webhook_url: str, text: str, opener: Opener | None = None) -> None:
             "allowed_mentions": {"parse": []},
         }
     ).encode()
-    request = Request(
-        webhook_url,
-        data=body,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "User-Agent": f"ViewFlare/{__version__} (+https://github.com/AdamDjo/viewflare)",
-        },
-    )
     try:
+        # Only Discord's own webhook addresses are ever called.
+        request = Request(
+            clean_webhook(webhook_url),
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": f"ViewFlare/{__version__} (+https://github.com/AdamDjo/viewflare)",
+            },
+        )
         with (opener or urlopen)(request, timeout=TIMEOUT_SECONDS):
             pass
     except HTTPError as exc:
@@ -225,7 +230,11 @@ def send(webhook_url: str, text: str, opener: Opener | None = None) -> None:
         if exc.code == 429:
             raise DiscordError("Discord asks to wait a moment. Try again later.") from None
         raise DiscordError(f"Discord refused the message (error {exc.code}).") from None
-    except (URLError, OSError):
+    except SetupError:
+        raise DiscordError(
+            "This is not a Discord webhook URL. Copy it again from Discord."
+        ) from None
+    except (URLError, OSError, ValueError, http.client.HTTPException):
         # The error text can quote the address: leave it out.
         raise DiscordError("Discord could not be reached.") from None
 
@@ -247,18 +256,24 @@ def last_run(conn: sqlite3.Connection) -> dict | None:
 
 
 def is_due(conn: sqlite3.Connection, at: str, now: datetime | None = None) -> bool:
-    """True from the set time until GRACE later, once a day. `now` is an aware datetime."""
-    now = (now or datetime.now(UTC)).astimezone()
+    """True from the set time until GRACE later, once a day; again RETRY after a failure.
+
+    Compared on the local wall clock, so a daylight saving change neither skips the day nor
+    sends twice. `now` is an aware datetime.
+    """
+    now = (now or datetime.now(UTC)).astimezone().replace(tzinfo=None)
     hour, minute = (int(part) for part in at.split(":"))
-    scheduled = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    scheduled = datetime.combine(now.date(), time(hour, minute))
     if not scheduled <= now < scheduled + GRACE:
         return False
     run = last_run(conn)
     if run is None:
         return True
-    started = datetime.fromisoformat(run["started_at"])
+    started = datetime.fromisoformat(run["started_at"]).astimezone().replace(tzinfo=None)
     # A start in the future means the clock was moved back: do not wait for it.
-    return started < scheduled or started > now
+    if started < scheduled or started > now:
+        return True
+    return run["ok"] is False and started + RETRY <= now
 
 
 def run_once(conn: sqlite3.Connection, settings: Settings, opener: Opener | None = None) -> None:
