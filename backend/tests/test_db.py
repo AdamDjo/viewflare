@@ -134,7 +134,7 @@ def test_migrations_are_found_sorted_and_the_legacy_names_come_first():
     assert all(db.NAME_PATTERN.match(n) for n in names[len(db.LEGACY_NAMES) :])
 
 
-def test_database_at_the_latest_old_version_runs_nothing_and_keeps_its_data(tmp_path):
+def test_database_at_the_latest_old_version_runs_only_new_files_and_keeps_its_data(tmp_path):
     path = tmp_path / "viewflare.db"
     old = legacy_database(path, len(db.LEGACY_NAMES))
     old.execute("INSERT INTO channels (name) VALUES ('Lore')")
@@ -145,7 +145,7 @@ def test_database_at_the_latest_old_version_runs_nothing_and_keeps_its_data(tmp_
     init_db(path)
 
     conn = connect(path)
-    assert applied_names(conn) == set(db.LEGACY_NAMES)
+    assert applied_names(conn) == {migration.name for migration in MIGRATIONS}
     assert conn.execute("SELECT name FROM channels").fetchone()[0] == "Lore"
     assert conn.execute("SELECT platform_id FROM accounts").fetchone()[0] == "UC1"
     assert migrate(conn) == []

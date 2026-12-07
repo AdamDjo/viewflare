@@ -55,6 +55,12 @@ REGISTRY: dict[str, Feature] = {
             "Include this channel in the morning summary sent to Discord.",
         ),
         Feature(
+            "search_terms",
+            "Search terms",
+            "See the YouTube searches that bring viewers to each video and to the channel, "
+            "via Google.",
+        ),
+        Feature(
             "change_log",
             "Title and thumbnail changes",
             "Note each change of a video's title or thumbnail, with the click-through rate "

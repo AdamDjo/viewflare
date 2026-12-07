@@ -220,6 +220,28 @@ export type CommentChannel = {
 
 export type CommentList = { channels: CommentChannel[] }
 
+/** One YouTube search that brought viewers, with the views it brought. */
+export type SearchTerm = { term: string; views: number }
+
+/** A channel's top search terms and each video's, most views first; empty until Google has data. */
+export type SearchTermChannel = {
+  id: number
+  name: string
+  /** The "Search terms" feature of the channel, in Settings. */
+  enabled: boolean
+  connected: boolean
+  needs_reconnect: boolean
+  synced_at: string | null
+  error: string | null
+  /** The channel's terms cover this many last days; a video's cover its whole life. */
+  days: number
+  total: SearchTerm[]
+  /** By video ID (as a string, JSON keys are). A video without data is missing. */
+  videos: Record<string, SearchTerm[]>
+}
+
+export type SearchTermList = { channels: SearchTermChannel[] }
+
 /** Click-through rate before and after a change, over the same number of days on each side. */
 export type ChangeCtr = {
   /** `no_studio`: the channel has no Studio metrics; `not_enough_data`: a side has no days yet. */
@@ -433,6 +455,8 @@ export const api = {
   forgetDiscord: () => sendJson<Connections>('DELETE', '/connections/discord', {}),
   /** Send today's summary now, marked as a test, to the typed webhook or the saved one. */
   testDiscord: (webhook_url = '') => sendJson<{ sent: boolean }>('POST', '/connections/discord/test', { webhook_url }),
+  /** The YouTube searches that bring viewers; reading them spends no API quota. */
+  searchTerms: (signal?: AbortSignal) => getJson<SearchTermList>('/search-terms', signal),
   summary: (signal?: AbortSignal) => getJson<Summary>('/summary', signal),
   /** Fetch every video's stats from YouTube now. */
   refreshVideos: () => sendJson<VideoList>('POST', '/videos/refresh', {}),

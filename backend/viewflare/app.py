@@ -31,6 +31,7 @@ from viewflare import (
     history,
     overview,
     scheduler,
+    search_terms,
     studio,
     videos,
     youtube,
@@ -1049,6 +1050,18 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         conn = connect(settings.db_path)
         try:
             return {"channels": comments.list_by_channel(conn)}
+        finally:
+            conn.close()
+
+    @api.get("/search-terms")
+    def list_search_terms() -> dict:
+        """The YouTube searches that bring viewers, per channel and per video.
+
+        Reads the database only: it never calls Google.
+        """
+        conn = connect(settings.db_path)
+        try:
+            return {"channels": search_terms.list_by_channel(conn)}
         finally:
             conn.close()
 
