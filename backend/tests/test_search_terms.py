@@ -168,15 +168,6 @@ def test_a_quota_error_stops_the_sync_and_is_shown(client, search_google, tmp_pa
     assert body["total"]  # what was fetched before the error is kept
 
 
-def test_an_empty_answer_keeps_the_stored_terms(client, search_google, tmp_path):
-    channel, _ = seed(tmp_path)
-    sign_in(client, channel)
-    _sync(tmp_path)
-    search_google["channel"] = []
-    _sync(tmp_path, force=True)
-    assert client.get("/api/search-terms").json()["channels"][0]["total"]
-
-
 def test_disconnecting_google_deletes_the_terms(client, search_google, tmp_path):
     channel, _ = seed(tmp_path)
     sign_in(client, channel)
@@ -202,3 +193,31 @@ def test_the_hourly_refresh_syncs_the_search_terms(client, search_google, tmp_pa
 
 def _no_refresh():
     return scheduler.videos.RefreshResult(refreshed=1, errors=[])
+
+
+def test_the_channel_terms_are_cleared_when_nobody_searched_lately(client, search_google, tmp_path):
+    channel, _ = seed(tmp_path)
+    sign_in(client, channel)
+    _sync(tmp_path)
+    search_google["channel"] = []
+    search_google["video"] = []
+    _sync(tmp_path, force=True)
+    body = client.get("/api/search-terms").json()["channels"][0]
+    assert body["total"] == []  # the 28-day window moved on
+    assert body["videos"]  # a video's terms are kept
+
+
+def test_a_lost_connection_is_not_kept_as_an_error(client, search_google, tmp_path, monkeypatch):
+    channel, _ = seed(tmp_path)
+    sign_in(client, channel)
+
+    def revoked(*args, **kwargs):
+        raise google.GoogleError("Google error 401: unauthorized", 401)
+
+    monkeypatch.setattr(google, "send", revoked)
+    assert _sync(tmp_path, force=True) == [
+        "Google no longer accepts this connection. Connect again."
+    ]
+    body = client.get("/api/search-terms").json()["channels"][0]
+    assert body["needs_reconnect"] is True
+    assert body["error"] is None and body["synced_at"] is None

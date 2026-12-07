@@ -70,10 +70,11 @@ def fetch(token: str, start_date: str, end_date: str, video: str | None) -> list
 
 
 def _store(conn: sqlite3.Connection, account_id: int, video: str, rows: list) -> None:
-    """Replace the terms of a video (or the channel). An empty answer keeps the stored
-    terms: Google sometimes answers nothing for a while, and that must not erase them."""
+    """Replace the terms of a video (or the channel). An empty answer keeps a video's stored
+    terms: Google sometimes answers nothing for a while, and that must not erase them. The
+    channel's window moves, so an empty answer there means no search views lately."""
     with conn:
-        if rows:
+        if rows or video == CHANNEL:
             conn.execute(
                 "DELETE FROM search_terms WHERE account_id = ? AND video_platform_id = ?",
                 (account_id, video),
@@ -150,13 +151,16 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
         _store(conn, account_id, video["platform_id"], rows)
 
 
-def _record(conn: sqlite3.Connection, account_id: int, error: str | None) -> None:
+def _record(
+    conn: sqlite3.Connection, account_id: int, error: str | None, *, synced: bool = True
+) -> None:
+    """Keep how the last sync went; `synced_at` moves only when a sync worked."""
     with conn:
         conn.execute(
             "INSERT INTO search_term_syncs (account_id, synced_at, error) VALUES (?, ?, ?) "
             "ON CONFLICT (account_id) DO UPDATE SET error = excluded.error, "
             "synced_at = coalesce(excluded.synced_at, synced_at)",
-            (account_id, None if error else _iso(_now()), error),
+            (account_id, _iso(_now()) if synced and not error else None, error),
         )
 
 
@@ -199,7 +203,12 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
         else:
             _record(conn, row["id"], None)
             continue
-        _record(conn, row["id"], message)
+        # A lost connection is shown by `needs_reconnect`; storing it as an error would
+        # outlive the reconnection until the next sync.
+        if message.startswith("Google no longer"):
+            _record(conn, row["id"], None, synced=False)
+        else:
+            _record(conn, row["id"], message)
         errors.append(message)
     return errors
 
