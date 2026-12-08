@@ -124,6 +124,18 @@ def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None =
     except Exception as exc:  # the schedule must survive anything, and say what happened
         log.exception("Automatic refresh failed")
         ok, message = False, f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
+    if settings is not None and settings.google_configured:
+        # Imported here so this job does not edit the shared import line above.
+        from viewflare import search_terms
+
+        try:
+            search_errors = search_terms.sync_all(conn, settings)
+        except Exception as exc:  # the schedule must survive anything
+            log.exception("Search terms sync failed")
+            search_errors = [f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."]
+        if search_errors:
+            ok = False
+            message += f" Search terms failed: {search_errors[0]}"
     with conn:
         conn.execute(
             "UPDATE job_runs SET finished_at = ?, ok = ?, message = ? WHERE job = ?",

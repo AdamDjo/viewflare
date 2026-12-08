@@ -26,6 +26,7 @@ import {
   type VideoQuery,
   type VideoSort,
 } from '@/lib/api'
+import { SearchTerms } from '@/pages/search-terms'
 import { useRequest } from '@/lib/use-request'
 import { ApiError } from '@/pages/overview'
 import { RetentionCurves } from '@/pages/retention'
@@ -124,6 +125,7 @@ export function VideosPage() {
           <HistoryNotes />
         </Disclosure>
       )}
+      <SearchTerms videos={list.videos} channelId={query.channel_id} />
     </div>
   )
 }
