@@ -43,7 +43,8 @@ REGISTRY: dict[str, Feature] = {
         Feature(
             "studio_metrics",
             "Studio metrics",
-            "Get click-through rate, watch time and new subscribers per video, via Google.",
+            "Get click-through rate, watch time, new subscribers and the retention curve per "
+            "video, via Google.",
         ),
         Feature(
             "traffic_sources",

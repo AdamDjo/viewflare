@@ -28,6 +28,7 @@ import {
 } from '@/lib/api'
 import { useRequest } from '@/lib/use-request'
 import { ApiError } from '@/pages/overview'
+import { RetentionCurves } from '@/pages/retention'
 import { ChangeLog } from '@/pages/change-log'
 import { TrafficSources } from '@/pages/traffic-sources'
 
@@ -117,6 +118,7 @@ export function VideosPage() {
       <Pager list={list} onPage={(page) => setQuery((current) => ({ ...current, page }))} />
       <TrafficSources videos={list.videos} channelId={query.channel_id} />
       <ChangeLog />
+      <RetentionCurves videos={list.videos} />
       {list.total > 0 && (
         <Disclosure summary="How Last 24h, Trend, Rising and Score work">
           <HistoryNotes />

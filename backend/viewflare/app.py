@@ -30,6 +30,7 @@ from viewflare import (
     features,
     history,
     overview,
+    retention,
     scheduler,
     studio,
     traffic,
@@ -1038,6 +1039,20 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         try:
             now = int(datetime.now(UTC).timestamp())
             return overview.build(conn, _auto_refresh_status(conn, settings), now)
+        finally:
+            conn.close()
+
+    @api.get("/retention")
+    def list_retention(
+        video_id: Annotated[list[int], Query(max_length=200)] = [],  # noqa: B006
+    ) -> dict:
+        """The retention curves of the given videos, with their channels' state.
+
+        Reads the database only: it never calls Google.
+        """
+        conn = connect(settings.db_path)
+        try:
+            return {"channels": retention.list_curves(conn, video_id)}
         finally:
             conn.close()
 
