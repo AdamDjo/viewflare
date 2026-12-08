@@ -1,7 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
 import test_studio
-from test_studio import rows, seed, settings_for, sign_in
 
 from viewflare import google, traffic
 from viewflare.db import connect
@@ -14,7 +13,7 @@ fake_google = test_studio.fake_google
 def _sync(tmp_path, **kwargs) -> list[str]:
     conn = connect(tmp_path / "viewflare.db")
     try:
-        return traffic.sync_all(conn, settings_for(tmp_path), **kwargs)
+        return traffic.sync_all(conn, test_studio.settings_for(tmp_path), **kwargs)
     finally:
         conn.close()
 
@@ -40,8 +39,8 @@ def test_google_codes_become_plain_sources_most_views_first():
 
 
 def test_sync_fetches_the_channel_and_each_video(client, fake_google, tmp_path):
-    channel, _ = seed(tmp_path)
-    sign_in(client, channel)
+    channel, _ = test_studio.seed(tmp_path)
+    test_studio.sign_in(client, channel)
     assert _sync(tmp_path) == []
     filters = [query.get("filters", [None])[0] for query in fake_google.traffic_queries]
     assert filters[0] is None  # the whole channel first
@@ -59,8 +58,8 @@ def test_sync_fetches_the_channel_and_each_video(client, fake_google, tmp_path):
 
 
 def test_sync_is_throttled_and_recent_videos_are_not_fetched_twice(client, fake_google, tmp_path):
-    channel, _ = seed(tmp_path)
-    sign_in(client, channel)
+    channel, _ = test_studio.seed(tmp_path)
+    test_studio.sign_in(client, channel)
     _sync(tmp_path)
     fake_google.traffic_queries.clear()
     _sync(tmp_path)
@@ -71,8 +70,8 @@ def test_sync_is_throttled_and_recent_videos_are_not_fetched_twice(client, fake_
 
 
 def test_old_videos_are_fetched_again_after_a_week(client, fake_google, tmp_path):
-    channel, account = seed(tmp_path)
-    sign_in(client, channel)
+    channel, account = test_studio.seed(tmp_path)
+    test_studio.sign_in(client, channel)
     _sync(tmp_path)
     conn = connect(tmp_path / "viewflare.db")
     week_ago = (datetime.now(UTC) - timedelta(days=8)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -85,21 +84,21 @@ def test_old_videos_are_fetched_again_after_a_week(client, fake_google, tmp_path
 
 
 def test_a_video_released_today_is_not_asked_yet(client, fake_google, tmp_path):
-    channel, account = seed(tmp_path)
+    channel, account = test_studio.seed(tmp_path)
     conn = connect(tmp_path / "viewflare.db")
     today = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     with conn:
         conn.execute("UPDATE videos SET published_at = ? WHERE platform_id = 'v2'", (today,))
     conn.close()
-    sign_in(client, channel)
+    test_studio.sign_in(client, channel)
     _sync(tmp_path)
     filters = [q.get("filters", [None])[0] for q in fake_google.traffic_queries]
     assert "video==v2" not in filters
 
 
 def test_a_channel_with_traffic_sources_off_is_never_called(client, fake_google, tmp_path):
-    channel, _ = seed(tmp_path)
-    sign_in(client, channel)
+    channel, _ = test_studio.seed(tmp_path)
+    test_studio.sign_in(client, channel)
     client.patch(f"/api/channels/{channel}/features", json={"features": {"traffic_sources": False}})
     fake_google.traffic_queries.clear()
     assert _sync(tmp_path, force=True) == []
@@ -108,7 +107,7 @@ def test_a_channel_with_traffic_sources_off_is_never_called(client, fake_google,
 
 
 def test_without_google_the_channel_is_listed_with_nothing(client, tmp_path):
-    seed(tmp_path)
+    test_studio.seed(tmp_path)
     body = client.get("/api/traffic").json()["channels"]
     assert body == [
         {
@@ -126,8 +125,8 @@ def test_without_google_the_channel_is_listed_with_nothing(client, tmp_path):
 
 
 def test_a_failing_call_is_kept_and_reported(client, fake_google, tmp_path, monkeypatch):
-    channel, _ = seed(tmp_path)
-    sign_in(client, channel)
+    channel, _ = test_studio.seed(tmp_path)
+    test_studio.sign_in(client, channel)
 
     def broken(*args, **kwargs):
         raise google.GoogleError("Can't reach Google (URLError).")
@@ -139,18 +138,18 @@ def test_a_failing_call_is_kept_and_reported(client, fake_google, tmp_path, monk
 
 
 def test_disconnecting_google_deletes_the_traffic_rows(client, fake_google, tmp_path):
-    channel, _ = seed(tmp_path)
-    sign_in(client, channel)
+    channel, _ = test_studio.seed(tmp_path)
+    test_studio.sign_in(client, channel)
     _sync(tmp_path)
-    assert rows(tmp_path, "SELECT * FROM traffic_views")
+    assert test_studio.rows(tmp_path, "SELECT * FROM traffic_views")
     client.delete(f"/api/channels/{channel}/google")
     for table in ("traffic_views", "traffic_fetches", "traffic_syncs"):
-        assert rows(tmp_path, f"SELECT * FROM {table}") == []
+        assert test_studio.rows(tmp_path, f"SELECT * FROM {table}") == []
 
 
 def test_one_refused_video_does_not_block_the_others(client, fake_google, tmp_path):
-    channel, _ = seed(tmp_path)
-    sign_in(client, channel)
+    channel, _ = test_studio.seed(tmp_path)
+    test_studio.sign_in(client, channel)
     answer = fake_google.__call__
 
     def refuse_v1(method, url, **kwargs):
@@ -163,17 +162,18 @@ def test_one_refused_video_does_not_block_the_others(client, fake_google, tmp_pa
         assert _sync(tmp_path) == []
     finally:
         google.send = fake_google
-    assert {r["video_platform_id"] for r in rows(tmp_path, "SELECT * FROM traffic_fetches")} == {
+    fetches = test_studio.rows(tmp_path, "SELECT * FROM traffic_fetches")
+    assert {r["video_platform_id"] for r in fetches} == {
         "",
         "v1",
         "v2",
     }
-    assert rows(tmp_path, "SELECT * FROM traffic_views WHERE video_platform_id = 'v2'")
+    assert test_studio.rows(tmp_path, "SELECT * FROM traffic_views WHERE video_platform_id = 'v2'")
 
 
 def test_an_empty_answer_keeps_the_stored_split(client, fake_google, tmp_path):
-    channel, _ = seed(tmp_path)
-    sign_in(client, channel)
+    channel, _ = test_studio.seed(tmp_path)
+    test_studio.sign_in(client, channel)
     _sync(tmp_path)
     fake_google.traffic_rows = []
     _sync(tmp_path, force=True)
