@@ -32,6 +32,7 @@ from viewflare import (
     overview,
     scheduler,
     studio,
+    traffic,
     videos,
     youtube,
 )
@@ -1065,6 +1066,18 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         finally:
             conn.close()
 
+    @api.get("/traffic")
+    def list_traffic() -> dict:
+        """Where views come from, per channel and per video.
+
+        Reads the database only: it never calls Google.
+        """
+        conn = connect(settings.db_path)
+        try:
+            return {"channels": traffic.list_by_channel(conn)}
+        finally:
+            conn.close()
+
     @api.get("/videos")
     def list_videos(query: Annotated[VideoQuery, Query()]) -> dict:
         """One page of videos of every active YouTube account, filtered and sorted.
@@ -1092,6 +1105,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             except videos.RefreshRunning as exc:
                 raise _bad_request(None, str(exc), status=409) from exc
             studio.sync_all(conn, current(conn), force=True)  # errors are kept on the connection
+            traffic.sync_all(conn, current(conn), force=True)  # errors are kept per account
             comments.sync_all(conn, api_key)  # errors are kept on the account
             return _list_videos(conn, VideoQuery(), settings)
         finally:

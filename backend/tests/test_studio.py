@@ -40,6 +40,8 @@ class FakeGoogle:
         ]
         self.csv = CSV
         self.analytics_rows = [["v1", 312.5, 14], ["v2", 80.0, 0]]
+        self.traffic_rows = [["YT_SEARCH", 600], ["RELATED_VIDEO", 300], ["NOTIFICATION", 100]]
+        self.traffic_queries: list[dict] = []
 
     def __call__(self, method, url, *, token=None, form=None, body=None) -> bytes:
         parsed = urlparse(url)
@@ -64,6 +66,9 @@ class FakeGoogle:
             return json.dumps({"items": [{"id": self.owned, **self.details}]}).encode()
         if url.startswith(google.ANALYTICS_URL):
             query = parse_qs(parsed.query)
+            if query.get("dimensions") == ["insightTrafficSourceType"]:
+                self.traffic_queries.append(query)
+                return json.dumps({"rows": self.traffic_rows}).encode()
             assert query["metrics"] == ["averageViewDuration,subscribersGained"]
             return json.dumps({"rows": self.analytics_rows}).encode()
         if url == f"{google.REPORTING_URL}/jobs":
