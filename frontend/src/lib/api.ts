@@ -132,7 +132,7 @@ export type VideoChannel = {
 
 /** One line of the Today list. */
 export type TodayItem = {
-  kind: 'rising' | 'sinking' | 'launch' | 'comments' | 'problem'
+  kind: 'rising' | 'sinking' | 'launch' | 'launch_above' | 'launch_below' | 'comments' | 'problem'
   title: string
   detail: string
   channel: string | null
