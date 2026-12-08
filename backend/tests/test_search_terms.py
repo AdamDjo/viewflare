@@ -4,7 +4,6 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 import test_studio
-from test_studio import rows, seed, settings_for, sign_in
 
 from viewflare import google, scheduler, search_terms
 from viewflare.db import connect
@@ -12,6 +11,12 @@ from viewflare.db import connect
 # The Studio tests' fake Google and app, shared as fixtures.
 client = test_studio.client
 fake_google = test_studio.fake_google
+rows, seed, settings_for, sign_in = (
+    test_studio.rows,
+    test_studio.seed,
+    test_studio.settings_for,
+    test_studio.sign_in,
+)
 
 CHANNEL_TERMS = [["wow classic", 120], ["wow forever", 80], ["", 9], ["odd"], ["lore", 0]]
 VIDEO_TERMS = [["hardcore guide", 40], ["wow classic", 25]]
