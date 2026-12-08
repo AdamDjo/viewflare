@@ -9,6 +9,7 @@ that has shipped: add a new one. See CONTRIBUTING.md.
 from __future__ import annotations
 
 import importlib
+import logging
 import pkgutil
 import re
 import sqlite3
@@ -16,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import migrations as migrations_package
+
+logger = logging.getLogger(__name__)
 
 NAME_PATTERN = re.compile(r"^[0-9]{8}_[0-9]{4}_[a-z0-9_]+$")
 
@@ -109,13 +112,27 @@ def prepare_tracking(conn: sqlite3.Connection) -> None:
             raise
 
 
-def migrate(conn: sqlite3.Connection, migrations: list[Migration] | None = None) -> list[str]:
-    """Apply every migration the database has not run yet; return the names applied now."""
+def migrate(
+    conn: sqlite3.Connection,
+    migrations: list[Migration] | None = None,
+    *,
+    dev_mode: bool = False,
+) -> list[str]:
+    """Apply every migration the database has not run yet; return the names applied now.
+
+    In dev mode, migrations recorded by another branch are only logged: one dev database can
+    then follow several branches.
+    """
     available = MIGRATIONS if migrations is None else migrations
     prepare_tracking(conn)
     known = {migration.name for migration in available}
     unknown = sorted(applied_names(conn) - known)
-    if unknown:
+    if unknown and dev_mode:
+        logger.warning(
+            "Dev mode: the database has migrations this branch does not know: %s",
+            ", ".join(unknown),
+        )
+    elif unknown:
         raise RuntimeError(
             "The database was made by a newer ViewFlare "
             f"(unknown migrations: {', '.join(unknown)}). Update ViewFlare."
@@ -140,13 +157,13 @@ def migrate(conn: sqlite3.Connection, migrations: list[Migration] | None = None)
     return applied_now
 
 
-def init_db(db_path: Path) -> None:
+def init_db(db_path: Path, *, dev_mode: bool = False) -> None:
     """Create the database on first run and bring its schema up to date."""
     conn = connect(db_path)
     try:
         # Write-ahead logging, remembered by the database file: pages keep reading while a
         # refresh writes.
         conn.execute("PRAGMA journal_mode = WAL")
-        migrate(conn)
+        migrate(conn, dev_mode=dev_mode)
     finally:
         conn.close()

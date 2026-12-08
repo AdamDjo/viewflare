@@ -25,6 +25,9 @@ class Settings:
     # Off unless asked for, so tests and scripts never start fetching on their own;
     # load_settings turns it on for the app.
     auto_refresh: bool = False
+    # Development only: one database shared by several branches starts even when it holds
+    # migrations from another branch (see CONTRIBUTING.md).
+    dev_mode: bool = False
     # Google sign-in for Studio metrics. All secret except the client ID and redirect URI.
     google_client_id: str = ""
     google_client_secret: str = field(default="", repr=False)
@@ -107,6 +110,7 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
         db_path=Path(_get(env, "VIEWFLARE_DB_PATH", DEFAULT_DB_PATH)),
         youtube_api_key=_get(env, "YOUTUBE_API_KEY", ""),
         auto_refresh=auto_refresh == "on",
+        dev_mode=_get(env, "VIEWFLARE_DEV_MODE", "").lower() in ("1", "true", "on", "yes"),
         google_client_id=_get(env, "GOOGLE_CLIENT_ID", ""),
         google_client_secret=_get(env, "GOOGLE_CLIENT_SECRET", ""),
         google_redirect_uri=_get(
