@@ -401,7 +401,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        init_db(settings.db_path)
+        init_db(settings.db_path, dev_mode=settings.dev_mode)
         refresher = None
         if settings.auto_refresh:
             # Always started: Google and the mailbox can be set up in Settings later on.

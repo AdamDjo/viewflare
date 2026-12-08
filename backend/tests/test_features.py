@@ -33,6 +33,7 @@ def test_migration_adds_the_table_and_keeps_existing_channels_on(tmp_path):
     assert features.enabled_for(conn, channel_id) == {
         "video_stats": True,
         "stats_history": True,
+        "launch_alert": True,
         "studio_metrics": True,
         "traffic_sources": True,
         "comments_to_answer": True,
@@ -69,6 +70,7 @@ def test_everything_is_on_by_default(tmp_path):
     assert state == {
         "video_stats": True,
         "stats_history": True,
+        "launch_alert": True,
         "studio_metrics": True,
         "traffic_sources": True,
         "comments_to_answer": True,
@@ -89,6 +91,7 @@ def test_switch_a_feature_off_and_on(tmp_path):
         assert off.json() == {
             "video_stats": False,
             "stats_history": True,
+            "launch_alert": True,
             "studio_metrics": True,
             "traffic_sources": True,
             "comments_to_answer": True,
@@ -104,6 +107,7 @@ def test_switch_a_feature_off_and_on(tmp_path):
         assert on.json() == {
             "video_stats": True,
             "stats_history": True,
+            "launch_alert": True,
             "studio_metrics": True,
             "traffic_sources": True,
             "comments_to_answer": True,

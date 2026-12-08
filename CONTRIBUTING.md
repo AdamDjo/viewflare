@@ -40,6 +40,13 @@ same lines.
 Never edit a migration that has shipped: add a new one. The `0001_` to `0014_` files are the old
 numbered migrations; do not add files with that style of name.
 
+### Working on several branches with one dev database
+
+A migration applied on one branch is unknown on the others, and ViewFlare refuses to start on a
+database with unknown migrations. On your dev machine, set `VIEWFLARE_DEV_MODE=1` in `.env`: the
+unknown migrations are then logged as a warning, the app starts and applies its own missing
+migrations. A migration already recorded is never run twice. Never set it on a real install.
+
 ## Shared lists
 
 Keep additions to shared lists from colliding with other tickets. In `features.py`, add a new

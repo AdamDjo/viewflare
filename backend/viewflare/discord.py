@@ -23,7 +23,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from viewflare import __version__, features, history
+from viewflare import __version__, features, history, launches, overview
 from viewflare.config import Settings
 
 FEATURE = "discord_summary"
@@ -116,6 +116,7 @@ class ChannelSummary:
     id: int
     name: str
     growing: list[dict]
+    launches: list[dict]
     comments: int | None
     questions: int
     emails: int | None
@@ -124,6 +125,7 @@ class ChannelSummary:
 def build(conn: sqlite3.Connection, now: int) -> list[ChannelSummary]:
     """What the summary says, per active channel with the feature on. Reads the database only."""
     off = features.disabled_channels(conn, FEATURE)
+    alerts = _launches(conn, now)
     no_comments = features.disabled_channels(conn, "comments_to_answer")
     no_emails = features.disabled_channels(conn, "unread_emails")
     found: list[ChannelSummary] = []
@@ -138,7 +140,13 @@ def build(conn: sqlite3.Connection, now: int) -> list[ChannelSummary]:
             ChannelSummary(
                 id=row["id"],
                 name=row["name"],
-                growing=_growing(conn, row["id"], now),
+                growing=[
+                    video
+                    for video in _growing(conn, row["id"], now)
+                    # A launch alert already speaks of that video.
+                    if video["url"] not in {a["url"] for a in alerts.get(row["id"], [])}
+                ],
+                launches=alerts.get(row["id"], []),
                 comments=None if row["id"] in no_comments else 0,
                 questions=0,
                 emails=(row["emails_unread"] if has_alias and row["id"] not in no_emails else None),
@@ -155,6 +163,26 @@ def build(conn: sqlite3.Connection, now: int) -> list[ChannelSummary]:
             channel.comments = row["total"]
             channel.questions = row["questions"] or 0
     return found
+
+
+def _launches(conn: sqlite3.Connection, now: int) -> dict[int, list[dict]]:
+    """Launch alerts by channel, below usual first."""
+    videos = overview._load_videos(conn, now)
+    found = launches.find(videos, now, features.disabled_channels(conn, launches.FEATURE))
+    by_channel: dict[int, list[dict]] = {}
+    alerted = [video for video in videos if video.id in found]
+    for video in sorted(alerted, key=lambda v: (found[v.id].above, -v.published)):
+        words = launches.describe(found[video.id], video)
+        by_channel.setdefault(video.channel_id, []).append(
+            {
+                "title": video.title,
+                "url": video.url,
+                "above": found[video.id].above,
+                "detail": words["detail"],
+                "advice": words["advice"],
+            }
+        )
+    return by_channel
 
 
 def _growing(conn: sqlite3.Connection, channel_id: int, now: int) -> list[dict]:
@@ -202,6 +230,13 @@ def to_text(channels: list[ChannelSummary], day: datetime, note: str = "") -> st
     for channel in channels:
         lines.append("")
         lines.append(f"**{_plain(channel.name)}**")
+        for launch in channel.launches:
+            side = "above" if launch["above"] else "below"
+            lines.append(
+                f"{'🚀' if launch['above'] else '⚠️'} {_plain(launch['title'])}: launching "
+                f"{side} your usual videos. {launch['detail']}. {launch['advice']} "
+                f"<{launch['url']}>"
+            )
         for video in channel.growing:
             mark = "🔥" if video["rising"] else "📈"
             lines.append(
@@ -213,7 +248,7 @@ def to_text(channels: list[ChannelSummary], day: datetime, note: str = "") -> st
             lines.append(f"💬 {_plural(channel.comments, 'comment')} to answer{questions}")
         if channel.emails:
             lines.append(f"✉️ {_plural(channel.emails, 'unread email')}")
-        if not (channel.growing or channel.comments or channel.emails):
+        if not (channel.growing or channel.launches or channel.comments or channel.emails):
             lines.append("Nothing new.")
     text = "\n".join(lines)
     if len(text) > MAX_CHARS:
