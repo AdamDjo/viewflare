@@ -102,6 +102,33 @@ export type StudioFigures = {
   subscribers_gained: number | null
 }
 
+/** Where viewers leave a video: Google's audience retention curve, with its biggest drop. */
+export type RetentionCurve = {
+  /** [share of the video elapsed, share of the starting audience still watching], 0 to 1. */
+  points: [number, number][]
+  /** The largest fall between two points, its first and last 3% left out; null if none. */
+  biggest_drop: { at: number; fall: number } | null
+  /** Google's rank against videos of a similar length, 0 to 1; 0.5 is typical. */
+  relative: number | null
+  duration_seconds: number | null
+}
+
+/** A channel's state for retention curves, and the curves of the videos asked for. */
+export type RetentionChannel = {
+  id: number
+  name: string
+  /** The "Studio metrics" feature of the channel, in Settings. */
+  enabled: boolean
+  connected: boolean
+  needs_reconnect: boolean
+  synced_at: string | null
+  error: string | null
+  /** By video ID. Null: fetched, but Google has no curve yet. Missing: not fetched yet. */
+  videos: Record<string, RetentionCurve | null>
+}
+
+export type RetentionList = { channels: RetentionChannel[] }
+
 /** The hourly refresh ViewFlare runs on its own. */
 export type AutoRefresh = {
   enabled: boolean
@@ -132,7 +159,7 @@ export type VideoChannel = {
 
 /** One line of the Today list. */
 export type TodayItem = {
-  kind: 'rising' | 'sinking' | 'launch' | 'comments' | 'problem'
+  kind: 'rising' | 'sinking' | 'launch' | 'launch_above' | 'launch_below' | 'comments' | 'problem'
   title: string
   detail: string
   channel: string | null
@@ -267,6 +294,37 @@ export type VideoChange = {
 export type ChangeChannel = { id: number; name: string; changes: VideoChange[] }
 
 export type ChangeList = { channels: ChangeChannel[] }
+
+/** Where views come from, in plain groups; Google's own codes are grouped by the API. */
+export type TrafficSourceKey =
+  | 'search'
+  | 'suggested'
+  | 'shorts'
+  | 'browse'
+  | 'external'
+  | 'channel'
+  | 'playlists'
+  | 'other'
+
+/** Views from one source over the whole life of a video (or of the channel). */
+export type TrafficSource = { source: TrafficSourceKey; label: string; views: number }
+
+/** A channel's split and each of its videos' split, most views first; empty until Google has data. */
+export type TrafficChannel = {
+  id: number
+  name: string
+  /** The "Traffic sources" feature of the channel, in Settings. */
+  enabled: boolean
+  connected: boolean
+  needs_reconnect: boolean
+  synced_at: string | null
+  error: string | null
+  total: TrafficSource[]
+  /** By video ID (as a string, JSON keys are). A video without data is missing. */
+  videos: Record<string, TrafficSource[]>
+}
+
+export type TrafficList = { channels: TrafficChannel[] }
 
 export type VideoSort = 'published' | 'views' | 'views_24h' | 'likes' | 'comments'
 
@@ -428,10 +486,15 @@ export const api = {
   connectGoogleNew: () => sendJson<{ url: string }>('POST', '/google/connect', {}),
   disconnectGoogle: (channelId: number) => sendJson<{ connected: false }>('DELETE', `/channels/${channelId}/google`, {}),
   updateAccount: (id: number, update: AccountUpdate) => sendJson<Account>('PATCH', `/accounts/${id}`, update),
+  /** Retention curves of the given videos; reading them spends no API quota. */
+  retention: (videoIds: number[], signal?: AbortSignal) =>
+    getJson<RetentionList>(`/retention?${videoIds.map((id) => `video_id=${id}`).join('&')}`, signal),
   /** Comments to answer; reading them spends no API quota. */
   comments: (signal?: AbortSignal) => getJson<CommentList>('/comments', signal),
   /** Latest title and thumbnail changes; reading them spends no API quota. */
   changes: (signal?: AbortSignal) => getJson<ChangeList>('/changes', signal),
+  /** Where views come from, per channel and per video; reading it spends no API quota. */
+  traffic: (signal?: AbortSignal) => getJson<TrafficList>('/traffic', signal),
   /** Stored videos; reading them spends no API quota. */
   videos: (query: VideoQuery, signal?: AbortSignal) => getJson<VideoList>(`/videos${videoParams(query)}`, signal),
   connections: (signal?: AbortSignal) => getJson<Connections>('/connections', signal),
