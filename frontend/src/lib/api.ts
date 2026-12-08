@@ -159,7 +159,7 @@ export type VideoChannel = {
 
 /** One line of the Today list. */
 export type TodayItem = {
-  kind: 'rising' | 'sinking' | 'launch' | 'comments' | 'problem'
+  kind: 'rising' | 'sinking' | 'launch' | 'launch_above' | 'launch_below' | 'comments' | 'problem'
   title: string
   detail: string
   channel: string | null
@@ -272,6 +272,37 @@ export type VideoChange = {
 export type ChangeChannel = { id: number; name: string; changes: VideoChange[] }
 
 export type ChangeList = { channels: ChangeChannel[] }
+
+/** Where views come from, in plain groups; Google's own codes are grouped by the API. */
+export type TrafficSourceKey =
+  | 'search'
+  | 'suggested'
+  | 'shorts'
+  | 'browse'
+  | 'external'
+  | 'channel'
+  | 'playlists'
+  | 'other'
+
+/** Views from one source over the whole life of a video (or of the channel). */
+export type TrafficSource = { source: TrafficSourceKey; label: string; views: number }
+
+/** A channel's split and each of its videos' split, most views first; empty until Google has data. */
+export type TrafficChannel = {
+  id: number
+  name: string
+  /** The "Traffic sources" feature of the channel, in Settings. */
+  enabled: boolean
+  connected: boolean
+  needs_reconnect: boolean
+  synced_at: string | null
+  error: string | null
+  total: TrafficSource[]
+  /** By video ID (as a string, JSON keys are). A video without data is missing. */
+  videos: Record<string, TrafficSource[]>
+}
+
+export type TrafficList = { channels: TrafficChannel[] }
 
 export type VideoSort = 'published' | 'views' | 'views_24h' | 'likes' | 'comments'
 
@@ -440,6 +471,8 @@ export const api = {
   comments: (signal?: AbortSignal) => getJson<CommentList>('/comments', signal),
   /** Latest title and thumbnail changes; reading them spends no API quota. */
   changes: (signal?: AbortSignal) => getJson<ChangeList>('/changes', signal),
+  /** Where views come from, per channel and per video; reading it spends no API quota. */
+  traffic: (signal?: AbortSignal) => getJson<TrafficList>('/traffic', signal),
   /** Stored videos; reading them spends no API quota. */
   videos: (query: VideoQuery, signal?: AbortSignal) => getJson<VideoList>(`/videos${videoParams(query)}`, signal),
   connections: (signal?: AbortSignal) => getJson<Connections>('/connections', signal),

@@ -191,3 +191,41 @@ def test_a_new_migration_file_runs_after_the_existing_ones(tmp_path):
     assert migrate(conn, extra) == ["20991231_2359_extra"]
     assert "extra" in table_names(conn)
     conn.close()
+
+
+def test_dev_mode_logs_other_branches_migrations_and_applies_its_own(tmp_path, caplog):
+    conn = connect(tmp_path / "viewflare.db")
+    migrate(conn, MIGRATIONS)
+    conn.execute("INSERT INTO schema_migrations (name) VALUES ('29990101_0000_other_branch')")
+    conn.commit()
+    extra = [*MIGRATIONS, Migration("20991231_2359_extra", "CREATE TABLE extra (id INTEGER);")]
+
+    with caplog.at_level("WARNING", logger="viewflare.db"):
+        assert migrate(conn, extra, dev_mode=True) == ["20991231_2359_extra"]
+
+    assert "29990101_0000_other_branch" in caplog.text
+    assert "extra" in table_names(conn)
+    assert "29990101_0000_other_branch" in applied_names(conn)
+    conn.close()
+
+
+def test_without_dev_mode_other_branches_migrations_still_stop_the_app(tmp_path):
+    init_db(tmp_path / "viewflare.db")
+    conn = connect(tmp_path / "viewflare.db")
+    conn.execute("INSERT INTO schema_migrations (name) VALUES ('29990101_0000_other_branch')")
+    conn.commit()
+    with pytest.raises(RuntimeError, match="unknown migrations: 29990101_0000_other_branch"):
+        migrate(conn, dev_mode=False)
+    conn.close()
+
+
+@pytest.mark.parametrize("dev_mode", [False, True])
+def test_an_applied_migration_never_runs_twice(tmp_path, dev_mode):
+    conn = connect(tmp_path / "viewflare.db")
+    # Would fail if run again: the table already exists.
+    extra = [*MIGRATIONS, Migration("20991231_2359_extra", "CREATE TABLE extra (id INTEGER);")]
+    migrate(conn, extra, dev_mode=dev_mode)
+    # Back on a branch without it, then on a branch with it again.
+    assert migrate(conn, MIGRATIONS, dev_mode=True) == []
+    assert migrate(conn, extra, dev_mode=dev_mode) == []
+    conn.close()

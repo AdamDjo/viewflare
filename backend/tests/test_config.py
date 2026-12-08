@@ -42,6 +42,7 @@ def test_env_example_lists_every_setting():
         "VIEWFLARE_DB_PATH=",
         "YOUTUBE_API_KEY=",
         "VIEWFLARE_AUTO_REFRESH=",
+        "VIEWFLARE_DEV_MODE=",
         "GOOGLE_CLIENT_ID=",
         "GOOGLE_CLIENT_SECRET=",
         "GOOGLE_REDIRECT_URI=",
@@ -104,6 +105,12 @@ def test_environment_wins_over_dotenv(tmp_path, monkeypatch):
 )
 def test_is_local_only(host, local):
     assert load_settings({"VIEWFLARE_HOST": host}).is_local_only is local
+
+
+def test_dev_mode_is_off_unless_turned_on():
+    assert load_settings({}).dev_mode is False
+    assert load_settings({"VIEWFLARE_DEV_MODE": ""}).dev_mode is False
+    assert load_settings({"VIEWFLARE_DEV_MODE": "1"}).dev_mode is True
 
 
 def test_auto_refresh_is_on_unless_turned_off():

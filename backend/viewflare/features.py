@@ -35,10 +35,22 @@ REGISTRY: dict[str, Feature] = {
             "Save the numbers at each update to show gains and trends.",
         ),
         Feature(
+            "launch_alert",
+            "Launch alert",
+            "Compare a new video's first 24 hours with your usual launch, and say when it is "
+            "clearly above or below.",
+        ),
+        Feature(
             "studio_metrics",
             "Studio metrics",
             "Get click-through rate, watch time, new subscribers and the retention curve per "
             "video, via Google.",
+        ),
+        Feature(
+            "traffic_sources",
+            "Traffic sources",
+            "See where views come from (search, suggested videos, Shorts feed...) per video "
+            "and per channel, via Google.",
         ),
         Feature(
             "comments_to_answer",
