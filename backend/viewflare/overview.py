@@ -11,7 +11,7 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 from statistics import median
 
-from viewflare import comments, emails, features, history, launches
+from viewflare import comments, emails, features, history, launches, publishing_time
 from viewflare.history import DAY, HOUR
 
 WEEK = 7 * DAY
@@ -470,6 +470,7 @@ def _card(
     videos: list[Video],
     now: int,
     show_emails: bool = True,
+    show_publishing_time: bool = True,
 ) -> dict:
     month = total_gain(videos, now - MONTH, now)
     change = _change(month, total_gain(videos, now - 2 * MONTH, now - MONTH))
@@ -500,6 +501,9 @@ def _card(
         "daily_views": _daily_views(videos, now),
         "star": _star(videos, now) if enough else None,
         "advice": advice(videos, now) if enough else None,
+        "publishing_time": (
+            publishing_time.recommend(videos, now) if accounts and show_publishing_time else None
+        ),
         "subscribers": sum(counts) if counts and None not in counts else None,
         "subscribers_goal": GOAL_SUBSCRIBERS,
         "min_videos": MIN_VIDEOS,
@@ -525,13 +529,15 @@ def build(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> dict:
     videos = _load_videos(conn, now)
     names = {channel["id"]: channel["name"] for channel in channels}
     emails_off = features.disabled_channels(conn, emails.FEATURE)
+    publishing_time_off = features.disabled_channels(conn, publishing_time.FEATURE)
     cards = [
         _card(
             channel,
             [a for a in accounts if a["channel_id"] == channel["id"]],
             [v for v in videos if v.channel_id == channel["id"]],
             now,
-            channel["id"] not in emails_off,
+            show_emails=channel["id"] not in emails_off,
+            show_publishing_time=channel["id"] not in publishing_time_off,
         )
         for channel in channels
     ]
