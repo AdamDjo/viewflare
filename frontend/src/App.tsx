@@ -8,6 +8,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { useRoute } from '@/lib/routes'
 import { CommentsPage } from '@/pages/comments'
 import { ComingSoonPage } from '@/pages/coming-soon'
+import { InsightsPage } from '@/pages/insights'
 import { OverviewPage } from '@/pages/overview'
 import { SettingsPage } from '@/pages/settings'
 import { VideosPage } from '@/pages/videos'
@@ -58,6 +59,8 @@ export default function App() {
               <CommentsPage />
             ) : route.id === 'settings' ? (
               <SettingsPage />
+            ) : route.id === 'insights' ? (
+              <InsightsPage />
             ) : (
               <ComingSoonPage route={route} />
             )}

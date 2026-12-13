@@ -137,7 +137,9 @@ def _change(current: tuple[int | None, bool], previous: tuple[int | None, bool])
     return round(current[0] / previous[0] - 1, 3)
 
 
-def _load_videos(conn: sqlite3.Connection, now: int) -> list[Video]:
+def _load_videos(
+    conn: sqlite3.Connection, now: int, history_since: int | None = None
+) -> list[Video]:
     """Every listed video of the active YouTube accounts, with its history."""
     active = (
         "FROM videos JOIN accounts ON accounts.id = videos.account_id "
@@ -168,11 +170,13 @@ def _load_videos(conn: sqlite3.Connection, now: int) -> list[Video]:
             score=row["score"],
             synced=synced,
         )
+    recent = "AND video_snapshots.taken_at >= ? " if history_since is not None else ""
     for row in conn.execute(
         "SELECT video_snapshots.video_id, taken_at, video_snapshots.views FROM video_snapshots "
         "JOIN videos AS listed ON listed.id = video_snapshots.video_id "
         f"WHERE video_snapshots.views IS NOT NULL AND listed.id IN (SELECT videos.id {active}) "
-        "ORDER BY video_snapshots.video_id, taken_at"
+        f"{recent}ORDER BY video_snapshots.video_id, taken_at",
+        (history_since,) if history_since is not None else (),
     ):
         found[row["video_id"]].points.append((row["taken_at"], row["views"]))
     return list(found.values())
@@ -472,7 +476,7 @@ def _card(
     show_emails: bool = True,
 ) -> dict:
     month = total_gain(videos, now - MONTH, now)
-    change = _change(month, total_gain(videos, now - 2 * MONTH, now - MONTH))
+    change = monthly_change(videos, now, month)
     if not accounts:
         momentum = "no_youtube"
     elif len(videos) < MIN_VIDEOS:
@@ -506,6 +510,10 @@ def _card(
         # None until the mailbox was read, and while the feature is off for the channel.
         "unread_emails": channel["emails_unread"] if show_emails else None,
     }
+
+
+def monthly_change(videos: list[Video], now: int, current: tuple[int | None, bool]) -> float | None:
+    return _change(current, total_gain(videos, now - 2 * MONTH, now - MONTH))
 
 
 def build(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> dict:

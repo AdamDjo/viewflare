@@ -29,6 +29,7 @@ from viewflare import (
     emails,
     features,
     history,
+    insights,
     overview,
     retention,
     scheduler,
@@ -1040,6 +1041,16 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         try:
             now = int(datetime.now(UTC).timestamp())
             return overview.build(conn, _auto_refresh_status(conn, settings), now)
+        finally:
+            conn.close()
+
+    @api.get("/insights")
+    def get_insights() -> dict:
+        """Channel and video diagnoses from stored metrics, without calling any platform."""
+        conn = connect(settings.db_path)
+        try:
+            conn.execute("BEGIN")  # Keep channel membership and recorded figures in one snapshot.
+            return {"channels": insights.build(conn, int(datetime.now(UTC).timestamp()))}
         finally:
             conn.close()
 
