@@ -216,6 +216,32 @@ export type Overview = {
   channels: LineupChannel[]
 }
 
+export type VideoDiagnosis = {
+  kind: 'reach' | 'clicks' | 'watch'
+  action: boolean
+  title: string
+  url: string
+  value: number
+  typical: number
+  peers: number
+  format: 'shorts' | 'long'
+}
+
+export type InsightFinding = VideoDiagnosis | {
+  kind: 'best'
+  common: string | null
+  videos: { title: string; url: string; score: number }[]
+}
+
+export type InsightChannel = {
+  id: number
+  name: string
+  avatar_url: string | null
+  state: 'growing' | 'early' | 'watch'
+  studio_state: 'ready' | 'no_youtube' | 'off' | 'connect' | 'studio_off' | 'partial'
+  findings: InsightFinding[]
+}
+
 /** A comment the channel owner has not replied to. */
 export type CommentToAnswer = {
   id: string
@@ -472,6 +498,7 @@ export const api = {
   channels: (signal?: AbortSignal, includeArchived = false) =>
     getJson<Channel[]>(includeArchived ? '/channels?include_archived=true' : '/channels', signal),
   overview: (signal?: AbortSignal) => getJson<Overview>('/overview', signal),
+  insights: (signal?: AbortSignal) => getJson<{ channels: InsightChannel[] }>('/insights', signal),
   createChannel: (channel: NewChannel) => sendJson<Channel>('POST', '/channels', channel),
   updateChannel: (id: number, update: ChannelUpdate) => sendJson<Channel>('PATCH', `/channels/${id}`, update),
   /** Every optional feature, as the API knows them. */

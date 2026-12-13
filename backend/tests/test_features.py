@@ -40,6 +40,10 @@ def test_migration_adds_the_table_and_keeps_existing_channels_on(tmp_path):
         "unread_emails": True,
         "discord_summary": True,
         "search_terms": True,
+        "insights_reach": True,
+        "insights_clicks": True,
+        "insights_watch": True,
+        "insights_best": True,
         "change_log": True,
     }
     conn.close()
@@ -78,6 +82,10 @@ def test_everything_is_on_by_default(tmp_path):
         "unread_emails": True,
         "discord_summary": True,
         "search_terms": True,
+        "insights_reach": True,
+        "insights_clicks": True,
+        "insights_watch": True,
+        "insights_best": True,
         "change_log": True,
     }
     assert listed[0]["features"] == state
@@ -100,6 +108,10 @@ def test_switch_a_feature_off_and_on(tmp_path):
             "unread_emails": True,
             "discord_summary": True,
             "search_terms": True,
+            "insights_reach": True,
+            "insights_clicks": True,
+            "insights_watch": True,
+            "insights_best": True,
             "change_log": True,
         }
         assert client.get(f"/api/channels/{raid}/features").json()["video_stats"] is True
@@ -117,6 +129,10 @@ def test_switch_a_feature_off_and_on(tmp_path):
             "unread_emails": True,
             "discord_summary": True,
             "search_terms": True,
+            "insights_reach": True,
+            "insights_clicks": True,
+            "insights_watch": True,
+            "insights_best": True,
             "change_log": True,
         }
 

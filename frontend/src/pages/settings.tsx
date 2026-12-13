@@ -64,6 +64,17 @@ export function SettingsPage() {
   const [tab, setTab] = useState<Tab>('channels')
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
 
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
+    if (query.get('section') !== 'connections') return
+    const frame = requestAnimationFrame(() => {
+      const heading = document.getElementById('connections-heading')
+      heading?.focus({ preventScroll: true })
+      heading?.scrollIntoView()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
+
   // Google sends the browser back here with the outcome word in the address.
   useEffect(() => {
     const outcome = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('google')
