@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_videos import LORE, RAID, FakeYouTube, add_channel, make_client, video_item
 
-from viewflare import overview, youtube
+from viewflare import overview, publishing_time, youtube
 from viewflare.app import create_app
 from viewflare.config import Settings
 from viewflare.db import connect
@@ -85,6 +85,44 @@ def test_a_video_without_a_view_count_does_not_block_totals():
     assert overview.total_gain([counted, hidden], NOW - 7 * DAY, NOW) == (70, True)
 
 
+def timed_launch(days_ago: int, hour: int, first_day_views: int, **values) -> overview.Video:
+    published = (NOW // DAY - days_ago) * DAY + hour * HOUR
+    age = NOW - published
+    return make_video(age, {age - DAY: first_day_views}, **values)
+
+
+def test_publishing_time_uses_first_day_views_from_the_same_channel_and_format():
+    videos = [
+        timed_launch(day, 18, count, views=10_000)
+        for day, count in zip((4, 5, 6), (90, 100, 1000), strict=True)
+    ]
+    videos += [timed_launch(day, 10, 40, views=25_000) for day in (7, 8, 9)]
+    videos += [timed_launch(day, 10, 1000, duration=60) for day in (10, 11, 12)]
+    videos += [timed_launch(day, 10, 1000, account_id=2) for day in (13, 14, 15)]
+    videos += [timed_launch(16, 3, 1000)]
+    videos += [make_video(10 * DAY, {0: 9999})]
+
+    assert publishing_time.recommend(videos, NOW) == {
+        "status": "recommended",
+        "start_hour": 16,
+        "end_hour": 20,
+        "format": "long",
+        "views": 100,
+        "launches": 3,
+        "other_views": 40,
+        "other_launches": 3,
+    }
+
+
+def test_publishing_time_needs_comparable_windows_and_a_clear_difference():
+    videos = [timed_launch(day, 18, 50) for day in (4, 5, 6)]
+    videos += [timed_launch(day, 10, 45) for day in (7, 8)]
+    assert publishing_time.recommend(videos, NOW) == {"status": "insufficient_history"}
+
+    videos += [timed_launch(9, 10, 45)]
+    assert publishing_time.recommend(videos, NOW) == {"status": "no_clear_window"}
+
+
 @pytest.fixture
 def fake_youtube(monkeypatch):
     old = iso(NOW - 40 * DAY)
@@ -108,6 +146,19 @@ def test_empty_overview(tmp_path):
 
     assert (body["channels"], body["today"], body["updated_at"]) == ([], [], None)
     assert body["kpis"]["views"] is None
+
+
+def test_overview_respects_the_publishing_time_switch_per_channel(tmp_path):
+    with make_client(tmp_path) as client:
+        disabled = add_channel(tmp_path, "Lore", LORE)
+        enabled = add_channel(tmp_path, "Raid", RAID)
+        client.patch(
+            f"/api/channels/{disabled}/features", json={"features": {"publishing_time": False}}
+        ).raise_for_status()
+        channels = {row["id"]: row for row in client.get("/api/overview").json()["channels"]}
+
+    assert channels[disabled]["publishing_time"] is None
+    assert channels[enabled]["publishing_time"] == {"status": "insufficient_history"}
 
 
 def test_overview_reads_only_the_database(tmp_path, fake_youtube):

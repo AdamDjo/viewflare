@@ -64,7 +64,7 @@ class Launch:
         return self.peers == 1
 
 
-def _views_at(video: Video, age: int) -> int | None:
+def views_at(video: Video, age: int) -> int | None:
     """A video's views when it was `age` seconds old, or None if its history has no snapshot
     close enough. A video tracked from its first day had no views when it came out."""
     points = video.points
@@ -84,7 +84,7 @@ def _measure(video: Video, now: int) -> tuple[int, int] | None:
     age = video.synced - video.published
     if age <= MEASURE_AGE:
         return age, video.views
-    views = _views_at(video, MEASURE_AGE)
+    views = views_at(video, MEASURE_AGE)
     return None if views is None else (MEASURE_AGE, views)
 
 
@@ -100,7 +100,7 @@ def judge(video: Video, earlier: list[Video], now: int) -> Launch | None:
         for other in sorted(earlier, key=lambda v: -v.published)
         if other.published < video.published
         and other.is_short == video.is_short
-        and (value := _views_at(other, age)) is not None
+        and (value := views_at(other, age)) is not None
     ]
     if not found:
         return None
