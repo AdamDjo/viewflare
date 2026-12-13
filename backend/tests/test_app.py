@@ -95,11 +95,11 @@ def test_channels_lists_active_channels_only(tmp_path):
                 "unread_emails": True,
                 "discord_summary": True,
                 "search_terms": True,
+                "change_log": True,
                 "insights_reach": True,
                 "insights_clicks": True,
                 "insights_watch": True,
                 "insights_best": True,
-                "change_log": True,
             },
         }
     ]
