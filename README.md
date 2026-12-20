@@ -48,7 +48,7 @@ Open http://localhost:5173. Press Ctrl+C to stop. Keys and accounts are added in
 
 `npm run dev` starts two programs, both reloading when you change the code: the API (Python, http://127.0.0.1:8000/api, interactive docs at `/api/docs`) and the web interface (Vite, port 5173, which forwards `/api` to the API). `npm run dev:api` and `npm run dev:web` start one of them.
 
-The SQLite database is created on first run in `data/viewflare.db`. A `.env` file is optional: copy `.env.example` only for a server or to override what Settings holds.
+`npm run dev` uses its own database, `data/dev.db`, so development never touches the real one (`data/viewflare.db`, used by `python -m viewflare`). `VIEWFLARE_DB_PATH` overrides both. A `.env` file is optional: copy `.env.example` only for a server or to override what Settings holds.
 
 ### Setup assistant
 
