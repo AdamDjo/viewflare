@@ -25,21 +25,30 @@ You run your own copy with your own API keys. Your data stays on your machine.
 - `frontend/`: the web interface (React, TypeScript, Vite, Tailwind, shadcn/ui).
 - `pyproject.toml`: Python dependencies and tool settings, at the root so every command runs from here.
 
-## Run it locally (development)
+## Quick start
 
-Needs Python 3.12 or newer, and Node.js 24 or newer for the web interface.
+Install [Python](https://www.python.org/downloads/) 3.12 or newer and [Node.js](https://nodejs.org) 24 or newer. Then, from the project folder:
 
-### Backend (API)
+**Once, on a new machine:**
 
 ```sh
-python -m venv .venv
-.venv/Scripts/activate      # Windows; on macOS/Linux: source .venv/bin/activate
-pip install -e ".[dev]"
-cp .env.example .env        # optional: only for servers; Google and the mailbox are set up in Settings
-python -m viewflare
+npm install
+npm run setup
 ```
 
-The API answers on http://127.0.0.1:8000/api (interactive docs at `/api/docs`). The SQLite database is created on first run in `data/viewflare.db`.
+**Every time:**
+
+```sh
+npm run dev
+```
+
+Open http://localhost:5173. Press Ctrl+C to stop. Keys and accounts are added in the app, by the setup assistant.
+
+## Run it locally (development)
+
+`npm run dev` starts two programs, both reloading when you change the code: the API (Python, http://127.0.0.1:8000/api, interactive docs at `/api/docs`) and the web interface (Vite, port 5173, which forwards `/api` to the API). `npm run dev:api` and `npm run dev:web` start one of them.
+
+The SQLite database is created on first run in `data/viewflare.db`. A `.env` file is optional: copy `.env.example` only for a server or to override what Settings holds.
 
 ### Setup assistant
 
@@ -78,17 +87,9 @@ Open **Settings > Connections > Mailbox > Set up** and enter the email address a
 
 For servers, set `IMAP_HOST`, `IMAP_USER` and `IMAP_PASSWORD` in `.env` (and `IMAP_PORT` if it is not 993). They win over what is saved in Settings.
 
-### Web interface
+### Built interface
 
-The interface lives in `frontend/` (React, TypeScript, Vite, Tailwind CSS, shadcn/ui). With the backend running:
-
-```sh
-cd frontend
-npm install
-npm run dev                 # http://localhost:5173, /api is proxied to the backend
-```
-
-`npm run build` writes the interface into `backend/viewflare/web/`, and the backend then serves it at http://127.0.0.1:8000. Releases will ship this built interface, so people who install ViewFlare will never need Node.
+In `frontend/`, `npm run build` writes the interface into `backend/viewflare/web/`, and the backend then serves it at http://127.0.0.1:8000. Releases will ship this built interface, so people who install ViewFlare will never need Node.
 
 ### Checks
 

@@ -1,6 +1,9 @@
-"""Entry point: `python -m viewflare` starts the app."""
+"""Entry point: `python -m viewflare` starts the app (`--reload` for development)."""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
 
 import uvicorn
 
@@ -17,7 +20,18 @@ def main() -> None:
             "devices, and it has no login yet. Keep it on 127.0.0.1 unless a password-protected "
             "proxy sits in front of it."
         )
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
+    if "--reload" not in sys.argv[1:]:
+        uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
+        return
+    # Development: restart on code changes. Uvicorn needs an import string to do that.
+    uvicorn.run(
+        "viewflare.app:create_app",
+        factory=True,
+        reload=True,
+        reload_dirs=[str(Path(__file__).parent)],
+        host=settings.host,
+        port=settings.port,
+    )
 
 
 if __name__ == "__main__":
