@@ -1,0 +1,13 @@
+{
+  "name": "viewflare",
+  "private": true,
+  "scripts": {
+    "setup": "node scripts/python.mjs setup && npm ci --prefix frontend",
+    "dev": "concurrently --kill-others --names api,web \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:api": "node scripts/python.mjs api",
+    "dev:web": "npm run dev --prefix frontend"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}
