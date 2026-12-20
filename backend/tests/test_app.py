@@ -95,6 +95,7 @@ def test_channels_lists_active_channels_only(tmp_path):
                 "unread_emails": True,
                 "discord_summary": True,
                 "search_terms": True,
+                "publishing_time": True,
                 "change_log": True,
             },
         }

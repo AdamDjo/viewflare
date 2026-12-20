@@ -191,12 +191,26 @@ export type LineupChannel = {
     score: number | null
   } | null
   advice: { title: string; text: string } | null
+  publishing_time: PublishingTime | null
   subscribers: number | null
   subscribers_goal: number
   min_videos: number
   /** Unread emails sent to the channel's alias; null when unknown or turned off. */
   unread_emails: number | null
 }
+
+export type PublishingTime =
+  | { status: 'insufficient_history' | 'no_clear_window' }
+  | {
+      status: 'recommended'
+      start_hour: number
+      end_hour: number
+      format: 'shorts' | 'long'
+      views: number
+      launches: number
+      other_views: number
+      other_launches: number
+    }
 
 export type Overview = {
   updated_at: string | null
