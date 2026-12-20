@@ -4,7 +4,7 @@ import { Area, AreaChart, ResponsiveContainer, YAxis } from 'recharts'
 
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, type LineupChannel, type Overview, type TodayItem } from '@/lib/api'
+import { api, type LineupChannel, type Overview, type PublishingTime, type TodayItem } from '@/lib/api'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
 
@@ -333,6 +333,8 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
         </a>
       )}
 
+      {channel.publishing_time && <PublishingWindow timing={channel.publishing_time} />}
+
       {channel.momentum === 'no_youtube' ? (
         <p className="px-4 pt-2 pb-4 text-sm text-muted-foreground">
           Figures need a YouTube account. <a href="#/settings" className={cn(LINK, 'text-foreground')}>Settings</a>
@@ -349,6 +351,34 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
         </a>
       )}
     </article>
+  )
+}
+
+function formatHour(hour: number) {
+  return `${String(hour).padStart(2, '0')}:00`
+}
+
+function PublishingWindow({ timing }: { timing: PublishingTime }) {
+  return (
+    <div className="mx-4 mt-3 border-t pt-3 text-sm tabular-nums">
+      <p className="font-semibold">Best time to post</p>
+      {timing.status === 'recommended' ? (
+        <>
+          <p>Try {formatHour(timing.start_hour)}–{formatHour(timing.end_hour)} UTC</p>
+          <p className="text-xs text-muted-foreground">
+            {timing.format === 'shorts' ? 'Shorts' : 'Long videos'} typically had{' '}
+            {numbers.format(timing.views)} views around 24 h in this window ({numbers.format(timing.launches)} launches),
+            compared with {numbers.format(timing.other_views)} views at other times ({numbers.format(timing.other_launches)} launches).
+          </p>
+        </>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {timing.status === 'insufficient_history'
+            ? 'Not enough first-day history across different times yet.'
+            : 'No publishing time stands out in the first-day views.'}
+        </p>
+      )}
+    </div>
   )
 }
 

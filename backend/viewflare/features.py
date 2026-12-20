@@ -41,6 +41,11 @@ REGISTRY: dict[str, Feature] = {
             "clearly above or below.",
         ),
         Feature(
+            "publishing_time",
+            "Best time to post",
+            "Suggest a publishing window from views around the first day.",
+        ),
+        Feature(
             "studio_metrics",
             "Studio metrics",
             "Get click-through rate, watch time, new subscribers and the retention curve per "
