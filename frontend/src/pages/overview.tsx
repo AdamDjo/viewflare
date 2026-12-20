@@ -319,10 +319,6 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
         <div className="mx-4 mt-3 rounded-r-lg border-l-4 border-pop bg-pop/20 px-3.5 py-3 text-sm">
           <b className="mb-0.5 block text-[0.6875rem] tracking-wide uppercase">{channel.advice.title}</b>
           {channel.advice.text}
-          <br />
-          <a href="#/insights" className={cn(LINK, 'mt-1.5 inline-block')}>
-            See why in Insights →
-          </a>
         </div>
       )}
 

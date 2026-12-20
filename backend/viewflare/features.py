@@ -79,6 +79,14 @@ REGISTRY: dict[str, Feature] = {
             "via Google.",
         ),
         Feature(
+            "insights_reach", "Insights: how often shown", "Compare how often thumbnails appear."
+        ),
+        Feature(
+            "insights_clicks", "Insights: what gets clicked", "Compare how often people click."
+        ),
+        Feature("insights_watch", "Insights: what gets watched", "Compare how much people watch."),
+        Feature("insights_best", "Insights: best videos", "Show what the strongest videos share."),
+        Feature(
             "change_log",
             "Title and thumbnail changes",
             "Note each change of a video's title or thumbnail, with the click-through rate "

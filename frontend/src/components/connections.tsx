@@ -92,7 +92,7 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
   return (
     <section aria-labelledby="connections-heading" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="connections-heading" className="text-lg font-semibold">
+        <h2 id="connections-heading" tabIndex={-1} className="scroll-mt-20 text-lg font-semibold">
           Connections
         </h2>
         <Button variant="outline" size="sm" onClick={openSetupAssistant}>

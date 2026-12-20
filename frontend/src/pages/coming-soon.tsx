@@ -1,7 +1,6 @@
 import type { Route, RouteId } from '@/lib/routes'
 
 const PLANS: Partial<Record<RouteId, string>> = {
-  insights: 'What works on each channel: formats, lengths and titles compared, with the reasons behind the advice.',
   inbox: 'Unread emails for each channel’s contact address.',
 }
 
