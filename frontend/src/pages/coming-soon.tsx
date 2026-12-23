@@ -9,10 +9,10 @@ export function ComingSoonPage({ route }: { route: Route }) {
   return (
     <section
       aria-labelledby="coming-soon-title"
-      className="mx-auto flex w-full max-w-3xl flex-col gap-3 rounded-lg border border-border bg-card p-6 sm:p-8"
+      className="frame flex w-full flex-col gap-3 p-6 sm:p-8"
     >
       <route.icon className="size-6 text-muted-foreground" aria-hidden="true" />
-      <h2 id="coming-soon-title" className="text-lg font-semibold">
+      <h2 id="coming-soon-title" className="font-heading text-2xl leading-none font-extrabold uppercase">
         {route.label} is not built yet
       </h2>
       <p className="max-w-[60ch] text-pretty text-muted-foreground">{PLANS[route.id]}</p>

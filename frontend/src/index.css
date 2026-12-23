@@ -201,6 +201,27 @@ html[data-titles="plain"] .font-heading:not([data-wordmark]) {
     text-transform: none;
 }
 
+/* The ink frame of a main container: the cards' weight and radius, without their offset. */
+@utility frame {
+  border: 2px solid var(--foreground);
+  border-radius: var(--radius-lg);
+  background-color: var(--card);
+}
+
+/* Page tabs in the family style. Set here: `ui/tabs.tsx` is shared as is with other branches. */
+[data-slot="tabs-list"] {
+  border: 2px solid var(--foreground);
+  background: var(--card);
+}
+[data-slot="tabs-trigger"][data-state="active"] {
+  background: var(--foreground);
+  color: var(--background);
+}
+[data-slot="tabs-trigger"][data-state="active"] [data-slot="badge"] {
+  background: var(--background);
+  color: var(--foreground);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

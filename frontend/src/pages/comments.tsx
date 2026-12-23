@@ -72,7 +72,7 @@ function ChannelSection({ channel }: { channel: CommentChannel }) {
             </p>
           )}
           {channel.comments.length > 0 && (
-            <ul className="overflow-hidden rounded-lg border bg-card">
+            <ul className="frame overflow-hidden">
               {channel.comments.map((comment) => (
                 <CommentRow key={comment.id} comment={comment} />
               ))}
@@ -89,12 +89,12 @@ export function CommentsPage({ channel: only }: { channel?: number }) {
   const load = useCallback((signal: AbortSignal) => api.comments(signal), [])
   const { state, reload } = useRequest(load, RELOAD_MS)
 
-  if (state.status === 'loading') return <Skeleton className="mx-auto h-64 w-full max-w-5xl" />
+  if (state.status === 'loading') return <Skeleton className="h-64 w-full" />
   if (state.status === 'error') return <ApiError onRetry={reload} />
   const channels = state.data.channels.filter((channel) => only === undefined || channel.id === only)
   if (channels.length === 0) {
     return (
-      <p className="mx-auto flex w-full max-w-5xl items-center gap-2 rounded-lg border bg-card p-5 text-muted-foreground">
+      <p className="frame flex w-full items-center gap-2 p-5 text-muted-foreground">
         <MessageSquareText className="size-5" aria-hidden="true" />
         {only === undefined
           ? 'Add a channel with a YouTube link to see its comments here.'
@@ -103,7 +103,7 @@ export function CommentsPage({ channel: only }: { channel?: number }) {
     )
   }
   return (
-    <div className="mx-auto w-full max-w-5xl">
+    <div className="w-full">
       {channels.map((channel) => (
         <ChannelSection key={channel.id} channel={channel} />
       ))}

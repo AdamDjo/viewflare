@@ -1,49 +1,23 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import {
-  Archive,
-  ArchiveRestore,
-  ArrowRightLeft,
-  Check,
-  Ellipsis,
-  KeyRound,
-  LoaderCircle,
-  Mail,
-  Pencil,
-  Plus,
-  RotateCw,
-  Unplug,
-  TriangleAlert,
-} from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { ArchiveRestore, KeyRound, LoaderCircle, Plus, RotateCw, TriangleAlert } from 'lucide-react'
 
-import { ConnectionsSection, ErrorLine } from '@/components/connections'
-import { onSetupSignal, openSetupAssistant } from '@/lib/setup-events'
+import { ActionNotices } from '@/components/action-notices'
+import { ChannelAvatar } from '@/components/channel-avatar'
 import { ChannelLink } from '@/components/channel-link'
+import { ChannelMenu, EmailDialog, RenameForm } from '@/components/channel-menu'
+import { ConnectionsSection, ErrorLine } from '@/components/connections'
+import { Field } from '@/components/field'
+import { TabBar } from '@/components/tab-bar'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTrigger } from '@/components/ui/dialog'
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { api, ApiError, type Account, type Channel, type Feature, type NewChannel, type Platform } from '@/lib/api'
+import { PLATFORM_LABELS } from '@/lib/format'
+import { onSetupSignal, openSetupAssistant } from '@/lib/setup-events'
+import { api, ApiError, type Account, type Channel, type Feature, type NewChannel } from '@/lib/api'
+import { useChannelActions, type Act } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
-
-const PLATFORM_LABELS: Record<Platform, string> = {
-  youtube: 'YouTube',
-  tiktok: 'TikTok',
-  instagram: 'Instagram',
-}
 
 const EMPTY_FORM: NewChannel = { youtube_url: '', tiktok_url: '', instagram_url: '', email_alias: '', name: '' }
 
@@ -58,11 +32,14 @@ export function SettingsPage() {
   )
   useEffect(() => onSetupSignal('changed', refreshConnections), [refreshConnections])
   const googleReady = connectionState.status === 'success' && connectionState.data.google.state === 'ready'
-  const [notice, setNotice] = useState<string>('')
-  const [failure, setFailure] = useState<string | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [tab, setTab] = useState<Tab>('channels')
-  const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  // The menu or form that started the change may be gone: keep focus on the list.
+  const onChanged = useCallback(() => {
+    refresh()
+    headingRef.current?.focus()
+  }, [refresh])
+  const { act, say, fail, notice, failure } = useChannelActions(onChanged)
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
@@ -81,41 +58,11 @@ export function SettingsPage() {
     if (!outcome) return
     history.replaceState(null, '', '#/settings')
     if (outcome === 'connected' || outcome === 'added' || outcome === 'archived') {
-      setNotice(GOOGLE_OK[outcome])
-      noticeTimer.current = setTimeout(() => setNotice(''), 6000)
+      say(GOOGLE_OK[outcome], 6000)
     } else {
-      setFailure(GOOGLE_OUTCOMES[outcome] ?? GOOGLE_OUTCOMES.failed)
+      fail(GOOGLE_OUTCOMES[outcome] ?? GOOGLE_OUTCOMES.failed)
     }
-  }, [])
-
-  /** Show a small confirmation that fades after a few seconds. */
-  const say = useCallback((text: string) => {
-    setNotice(text)
-    clearTimeout(noticeTimer.current)
-    noticeTimer.current = setTimeout(() => setNotice(''), 5000)
-  }, [])
-
-  /** Run one change, then reload the list quietly and say what happened. */
-  const act = useCallback(
-    async (change: () => Promise<unknown>, done: string) => {
-      setFailure(null)
-      setNotice('')
-      clearTimeout(noticeTimer.current)
-      try {
-        await change()
-        setNotice(done)
-        noticeTimer.current = setTimeout(() => setNotice(''), 4000)
-        refresh()
-        // The menu or form that started the change may be gone: keep focus on the list.
-        headingRef.current?.focus()
-        return true
-      } catch (caught) {
-        setFailure(caught instanceof Error ? caught.message : String(caught))
-        return false
-      }
-    },
-    [refresh],
-  )
+  }, [say, fail])
 
   const channels = state.status === 'success' ? state.data : []
   const active = channels.filter((channel) => channel.archived_at === null)
@@ -129,39 +76,22 @@ export function SettingsPage() {
   const current = tabs.some((item) => item.id === tab) ? tab : 'channels'
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+    <div className="flex w-full flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {tabs.length > 1 ? (
-          <TabBar tabs={tabs} current={current} onChange={setTab} />
+          <TabBar label="Settings sections" tabs={tabs} current={current} onChange={setTab} />
         ) : (
-          <h2 className="text-lg font-semibold">Channels</h2>
+          <h2 className="font-heading text-2xl leading-none font-extrabold uppercase">Channels</h2>
         )}
         <AddChannelDialog
           googleSetUp={connectionState.status === 'success' && connectionState.data.google.state !== 'not_set_up'}
           onAdded={(name) => {
             reload()
-            setNotice(`${name} added.`)
-            clearTimeout(noticeTimer.current)
-            noticeTimer.current = setTimeout(() => setNotice(''), 4000)
+            say(`${name} added.`, 4000)
           }}
         />
       </div>
-      <p
-        role="status"
-        className={cn(
-          notice
-            ? 'fixed inset-x-4 bottom-4 z-50 mx-auto w-fit max-w-md rounded-md border border-border bg-popover px-4 py-2.5 text-sm text-popover-foreground shadow-md'
-            : 'sr-only',
-        )}
-      >
-        {notice}
-      </p>
-      {failure && (
-        <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          {failure}
-        </p>
-      )}
+      <ActionNotices notice={notice} failure={failure} />
       {current === 'channels' && (
         <section role="tabpanel" id="panel-channels" aria-labelledby="tab-channels" className="flex flex-col gap-4">
           <h2 ref={headingRef} tabIndex={-1} className="sr-only outline-none">
@@ -173,7 +103,7 @@ export function SettingsPage() {
             <p className="text-muted-foreground">No channel yet. Use "Add a channel" to add the first one.</p>
           )}
           {active.length > 0 && (
-            <ul className="flex flex-col">
+            <ul className="frame flex flex-col px-3 sm:px-4 [&>li:first-child]:border-t-0 [&>li:last-child]:border-b-0">
               {active.map((channel) => (
                 <ChannelRow
                   key={channel.id}
@@ -193,7 +123,7 @@ export function SettingsPage() {
           <p className="max-w-[60ch] text-pretty text-muted-foreground">
             Hidden from the dashboard. Accounts and history are kept.
           </p>
-          <ul className="flex flex-col">
+          <ul className="frame flex flex-col px-3 sm:px-4 [&>li:first-child]:border-t-0 [&>li:last-child]:border-b-0">
             {archived.map((channel) => (
               <ArchivedChannelRow key={channel.id} channel={channel} act={act} />
             ))}
@@ -228,56 +158,6 @@ const GOOGLE_OUTCOMES: Record<string, string> = {
 }
 
 type Tab = 'channels' | 'archived'
-
-function TabBar({
-  tabs,
-  current,
-  onChange,
-}: {
-  tabs: { id: Tab; label: string }[]
-  current: Tab
-  onChange: (tab: Tab) => void
-}) {
-  function move(event: React.KeyboardEvent, index: number) {
-    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-    if (!step) return
-    event.preventDefault()
-    const next = tabs[(index + step + tabs.length) % tabs.length]
-    onChange(next.id)
-    document.getElementById(`tab-${next.id}`)?.focus()
-  }
-
-  return (
-    <div role="tablist" aria-label="Settings sections" className="flex gap-1 overflow-x-auto overflow-y-hidden">
-      {tabs.map((item, index) => {
-        const selected = item.id === current
-        return (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            id={`tab-${item.id}`}
-            aria-selected={selected}
-            aria-controls={`panel-${item.id}`}
-            tabIndex={selected ? 0 : -1}
-            onClick={() => onChange(item.id)}
-            onKeyDown={(event) => move(event, index)}
-            className={cn(
-              '-mb-px shrink-0 border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap',
-              selected
-                ? 'border-primary text-foreground'
-                : 'border-transparent text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {item.label}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
-type Act = (change: () => Promise<unknown>, done: string) => Promise<boolean>
 
 function AddChannelDialog({ onAdded, googleSetUp }: { onAdded: (name: string) => void; googleSetUp: boolean }) {
   const [open, setOpen] = useState(false)
@@ -453,71 +333,6 @@ function AddChannelForm({ onAdded }: { onAdded: (name: string) => void }) {
   )
 }
 
-type FieldProps = {
-  name: keyof NewChannel
-  label: string
-  value: string
-  onChange: (value: string) => void
-  placeholder?: string
-  hint?: string
-  error?: string
-  type?: string
-}
-
-function Field({ name, label, value, onChange, placeholder, hint, error, type = 'url' }: FieldProps) {
-  const id = useId()
-  const hintId = `${id}-hint`
-  const errorId = `${id}-error`
-  const describedBy = [error ? errorId : null, hint ? hintId : null].filter(Boolean).join(' ') || undefined
-
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-sm font-medium">
-        {label}
-      </label>
-      <Input
-        id={id}
-        name={name}
-        type={type === 'url' ? 'text' : type}
-        inputMode={type === 'url' ? 'url' : undefined}
-        autoComplete="off"
-        spellCheck={false}
-        placeholder={placeholder}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy}
-        className="h-9"
-      />
-      {error && (
-        <p id={errorId} className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {hint && (
-        <p id={hintId} className="text-sm text-muted-foreground">
-          {hint}
-        </p>
-      )}
-    </div>
-  )
-}
-
-function ChannelAvatar({ channel }: { channel: Channel }) {
-  return channel.avatar_url ? (
-    <img
-      src={channel.avatar_url}
-      alt=""
-      referrerPolicy="no-referrer"
-      className="size-12 shrink-0 rounded-md bg-muted object-cover"
-    />
-  ) : (
-    <div aria-hidden="true" className="flex size-12 shrink-0 items-center justify-center rounded-md bg-muted font-semibold text-muted-foreground">
-      {channel.name.slice(0, 1).toUpperCase()}
-    </div>
-  )
-}
-
 function ChannelRow({
   channel,
   others,
@@ -537,7 +352,7 @@ function ChannelRow({
 
   return (
     <li className="flex gap-4 border-t border-border py-4 last:border-b">
-      <ChannelAvatar channel={channel} />
+      <ChannelAvatar name={channel.name} url={channel.avatar_url} className="size-12 rounded-md text-base" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         {renaming ? (
           <RenameForm channel={channel} onDone={() => setRenaming(false)} act={act} />
@@ -583,231 +398,6 @@ function ChannelRow({
       </div>
     </li>
   )
-}
-
-/** The one menu of a channel: rename, its features, its accounts, archive. */
-function ChannelMenu({
-  channel,
-  others,
-  featureList,
-  act,
-  onRename,
-  onEditEmail,
-}: {
-  channel: Channel
-  others: Channel[]
-  featureList: Feature[]
-  act: Act
-  onRename: () => void
-  onEditEmail: () => void
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="-my-1 size-8" aria-label={`Actions for ${channel.name}`}>
-          <Ellipsis aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72">
-        <DropdownMenuItem onSelect={onRename}>
-          <Pencil aria-hidden="true" />
-          Rename
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onEditEmail}>
-          <Mail aria-hidden="true" />
-          Channel email
-        </DropdownMenuItem>
-        <GoogleMenuItems channel={channel} act={act} />
-        {featureList.length > 0 && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel>Features</DropdownMenuLabel>
-            {featureList.map((feature) => {
-              const on = channel.features[feature.key] ?? true
-              return (
-                <DropdownMenuCheckboxItem
-                  key={feature.key}
-                  checked={on}
-                  // Stay open, so several features can be changed in one go.
-                  onSelect={(event) => event.preventDefault()}
-                  onCheckedChange={() =>
-                    act(
-                      () => api.updateFeatures(channel.id, { [feature.key]: !on }),
-                      `${feature.label} turned ${on ? 'off' : 'on'} for ${channel.name}.`,
-                    )
-                  }
-                >
-                  <span className="flex flex-col">
-                    {feature.label}
-                    <span className="text-xs font-normal text-muted-foreground">{feature.description}</span>
-                  </span>
-                </DropdownMenuCheckboxItem>
-              )
-            })}
-          </>
-        )}
-        {channel.accounts.length > 0 && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel>Accounts</DropdownMenuLabel>
-            {channel.accounts.map((account) => (
-              <AccountMenu key={account.id} account={account} others={others} act={act} />
-            ))}
-          </>
-        )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onSelect={() => act(() => api.updateChannel(channel.id, { archived: true }), `${channel.name} archived.`)}
-        >
-          <Archive aria-hidden="true" />
-          Archive channel
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
-/** Connect, reconnect or disconnect Google, for the channel's YouTube account. */
-function GoogleMenuItems({ channel, act }: { channel: Channel; act: Act }) {
-  const account = channel.accounts.find(
-    (a) => a.platform === 'youtube' && a.platform_id !== null && a.archived_at === null,
-  )
-  if (!account?.google) return null
-  const { connected, needs_reconnect: broken } = account.google
-  return (
-    <>
-      <DropdownMenuItem
-        onSelect={() =>
-          act(async () => {
-            const { url } = await api.connectGoogle(channel.id)
-            window.location.assign(url)
-          }, 'Opening Google…')
-        }
-      >
-        <KeyRound aria-hidden="true" />
-        {connected ? (broken ? 'Reconnect Google' : 'Connect Google again') : 'Connect Google'}
-      </DropdownMenuItem>
-      {connected && (
-        <DropdownMenuItem
-          onSelect={() => act(() => api.disconnectGoogle(channel.id), `Google disconnected from ${channel.name}.`)}
-        >
-          <Unplug aria-hidden="true" />
-          Disconnect Google
-        </DropdownMenuItem>
-      )}
-    </>
-  )
-}
-
-function RenameForm({ channel, onDone, act }: { channel: Channel; onDone: () => void; act: Act }) {
-  const [name, setName] = useState(channel.name)
-  const [saving, setSaving] = useState(false)
-  const id = useId()
-
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    const trimmed = name.trim()
-    if (trimmed === channel.name) return onDone()
-    setSaving(true)
-    const saved = await act(() => api.updateChannel(channel.id, { name: trimmed }), `${channel.name} renamed to ${trimmed}.`)
-    setSaving(false)
-    if (saved) onDone()
-  }
-
-  return (
-    <form
-      onSubmit={submit}
-      onKeyDown={(event) => event.key === 'Escape' && onDone()}
-      className="flex flex-col gap-2 sm:flex-row sm:items-center"
-    >
-      <label htmlFor={id} className="sr-only">
-        New name for {channel.name}
-      </label>
-      <Input
-        id={id}
-        autoFocus
-        autoComplete="off"
-        maxLength={100}
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-        className="h-9 sm:max-w-xs"
-      />
-      <div className="flex gap-2">
-        <Button type="submit" disabled={saving || !name.trim()}>
-          {saving ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Check aria-hidden="true" />}
-          Save
-        </Button>
-        <Button type="button" variant="outline" onClick={onDone}>
-          Cancel
-        </Button>
-      </div>
-    </form>
-  )
-}
-
-/** Add, change or remove the address whose unread emails are counted for a channel. */
-function EmailDialog({ channel, onClose, act }: { channel: Channel; onClose: () => void; act: Act }) {
-  const suggested = channel.email_alias ? null : channel.email_suggestion
-  const [email, setEmail] = useState(channel.email_alias ?? suggested ?? '')
-  const [error, setError] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    const trimmed = email.trim()
-    setSaving(true)
-    setError(null)
-    try {
-      await api.updateChannel(channel.id, { email_alias: trimmed })
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught))
-      setSaving(false)
-      return
-    }
-    const message = trimmed ? `Email of ${channel.name} saved.` : `Email of ${channel.name} removed.`
-    await act(() => Promise.resolve(), message)
-    onClose()
-  }
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
-        <DialogHeader
-          title="Channel email"
-          help={
-            suggested
-              ? 'Found in the channel description: check it, then save.'
-              : 'YouTube does not share it, so type it once. Empty removes it.'
-          }
-        />
-        <DialogBody asChild>
-          <form onSubmit={submit} noValidate>
-            <Field
-              name="email_alias"
-              label="Email address"
-              type="email"
-              placeholder="channel@example.com"
-              value={email}
-              onChange={setEmail}
-              error={error ?? undefined}
-            />
-            <DialogFooter>
-              <Button type="submit" size="lg" disabled={saving}>
-                {saving ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Check aria-hidden="true" />}
-                Save
-              </Button>
-              <Button type="button" variant="outline" size="lg" onClick={onClose}>
-                Cancel
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogBody>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function accountName(account: Account) {
-  return `${PLATFORM_LABELS[account.platform]} ${account.handle ?? account.platform_id ?? ''}`.trim()
 }
 
 function AccountLine({
@@ -866,48 +456,11 @@ function AccountLine({
   )
 }
 
-function AccountMenu({ account, others, act }: { account: Account; others: Channel[]; act: Act }) {
-  const name = accountName(account)
-  const isArchived = account.archived_at !== null
-
-  return (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger>{name}</DropdownMenuSubTrigger>
-      <DropdownMenuSubContent>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger disabled={others.length === 0}>
-            <ArrowRightLeft aria-hidden="true" />
-            Move to
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent>
-            {others.map((target) => (
-              <DropdownMenuItem
-                key={target.id}
-                onSelect={() => act(() => api.updateAccount(account.id, { channel_id: target.id }), `${name} moved to ${target.name}.`)}
-              >
-                {target.name}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuItem
-          onSelect={() =>
-            act(() => api.updateAccount(account.id, { archived: !isArchived }), `${name} ${isArchived ? 'restored' : 'archived'}.`)
-          }
-        >
-          {isArchived ? <ArchiveRestore aria-hidden="true" /> : <Archive aria-hidden="true" />}
-          {isArchived ? 'Restore account' : 'Archive account'}
-        </DropdownMenuItem>
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
-  )
-}
-
 function ArchivedChannelRow({ channel, act }: { channel: Channel; act: Act }) {
   const count = channel.accounts.length
   return (
     <li className="flex items-center gap-4 border-t border-border py-4 last:border-b">
-      <ChannelAvatar channel={channel} />
+      <ChannelAvatar name={channel.name} url={channel.avatar_url} className="size-12 rounded-md text-base" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <h3 className="truncate leading-tight font-semibold text-muted-foreground">{channel.name}</h3>
         <p className="text-sm text-muted-foreground">
