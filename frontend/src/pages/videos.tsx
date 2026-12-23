@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clapperboard, LoaderCircle, RefreshCw, Search, TriangleAlert } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clapperboard, LoaderCircle, RefreshCw, Search, TrendingUp, TriangleAlert } from 'lucide-react'
 
 import { ChannelLink } from '@/components/channel-link'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Missing, Thumbnail, Trend, Verdict } from '@/components/video-figures'
+import { Hint, Missing, Thumbnail, Verdict } from '@/components/video-figures'
 import {
   api,
+  type GoogleState,
   type Video,
   type VideoAccount,
   type VideoList,
@@ -16,7 +17,8 @@ import {
   type VideoSort,
 } from '@/lib/api'
 import { appHref, type Filter } from '@/lib/filter'
-import { count, dates, gains, numbers, percents, rate } from '@/lib/format'
+import { dates, gains, numbers, percents, rate } from '@/lib/format'
+import { studioGap } from '@/lib/studio'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/pages/overview'
@@ -84,7 +86,7 @@ export function VideosPage({ filter }: { filter: Filter }) {
   if (list.channels.length === 0) return <NoYouTubeChannel />
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
       <RefreshBar list={list} channel={channel} failure={failure} refreshing={refreshing} onRefresh={refreshVideos} />
       <Filters query={query} chips={list.chips} onChange={update} />
       <VideoTable list={list} query={query} onSort={(sort, order) => update({ sort, order })} />
@@ -255,14 +257,84 @@ function Filters({
   )
 }
 
-/** The columns; `show` says from which width each one appears. */
-const COLUMNS: { sort?: VideoSort; label: string; numeric: boolean; show: string }[] = [
-  { sort: 'published', label: 'Video', numeric: false, show: '' },
-  { sort: 'views', label: 'Views', numeric: true, show: '' },
-  { sort: 'views_24h', label: 'Last 24h', numeric: true, show: 'hidden md:table-cell' },
-  { sort: 'ctr', label: 'Click rate', numeric: true, show: 'hidden lg:table-cell' },
-  { sort: 'watched', label: 'Watched', numeric: true, show: 'hidden lg:table-cell' },
-  { label: 'Verdict', numeric: true, show: 'hidden sm:table-cell' },
+type Column = {
+  sort?: VideoSort
+  label: string
+  /** From which width of the table it shows: the least useful columns leave first. */
+  show: string
+  cell: (video: Video, google: GoogleState | undefined) => ReactNode
+}
+
+// The video itself is the first column, drawn apart.
+const COLUMNS: Column[] = [
+  { sort: 'views', label: 'Views', show: '', cell: (v) => (v.views === null ? <Missing why="YouTube hides this count." /> : numbers.format(v.views)) },
+  {
+    sort: 'views_24h',
+    label: 'Last 24h',
+    show: 'hidden @min-[40rem]:table-cell',
+    cell: (v) => (
+      <span className="flex flex-col items-end">
+        {v.views_24h === null ? <Missing why="Needs a day of history and a recent refresh." /> : gains.format(v.views_24h)}
+        {v.rising && (
+          <span className="flex items-center gap-1 text-xs font-semibold text-rising">
+            <TrendingUp className="size-3.5" aria-hidden="true" />
+            Rising
+          </span>
+        )}
+      </span>
+    ),
+  },
+  {
+    sort: 'ctr',
+    label: 'CTR',
+    show: 'hidden @min-[34rem]:table-cell',
+    cell: (v, google) =>
+      v.studio?.ctr == null ? (
+        <Missing why={studioGap(v, google)} />
+      ) : v.is_short ? (
+        <Hint text="A Short: clicks outside the feed only. Don't compare it with long videos." className="text-muted-foreground">
+          {rate(v.studio.ctr)}
+        </Hint>
+      ) : (
+        rate(v.studio.ctr)
+      ),
+  },
+  {
+    sort: 'watched',
+    label: 'Watched',
+    show: 'hidden @min-[40rem]:table-cell',
+    cell: (v, google) =>
+      v.studio?.avg_view_percentage == null ? <Missing why={studioGap(v, google)} /> : percents.format(v.studio.avg_view_percentage / 100),
+  },
+  {
+    sort: 'likes',
+    label: 'Likes',
+    show: 'hidden @min-[46rem]:table-cell',
+    cell: (v) => (v.likes === null ? <Missing why="The channel hides likes on this video." /> : numbers.format(v.likes)),
+  },
+  {
+    sort: 'comments',
+    label: 'Comments',
+    show: 'hidden @min-[52rem]:table-cell',
+    cell: (v) => (v.comments === null ? <Missing why="Comments are turned off on this video." /> : numbers.format(v.comments)),
+  },
+  {
+    sort: 'subs',
+    label: 'New subs',
+    show: 'hidden @min-[56rem]:table-cell',
+    cell: (v, google) =>
+      v.studio?.subscribers_gained == null ? <Missing why={studioGap(v, google)} /> : gains.format(v.studio.subscribers_gained),
+  },
+  {
+    label: 'Verdict',
+    show: 'hidden @min-[34rem]:table-cell',
+    cell: (v) => (
+      <span className="flex flex-col items-end gap-0.5">
+        <Verdict verdict={v.verdict} />
+        {v.verdict.number && <span className="hidden text-xs text-muted-foreground @min-[64rem]:block">{v.verdict.number}</span>}
+      </span>
+    ),
+  },
 ]
 
 function VideoTable({
@@ -284,98 +356,84 @@ function VideoTable({
     )
   }
   const showChannel = query.channel_id === undefined && list.channels.length > 1
-  // Why some cells are a dash, said once under the table.
-  const connected = new Set(
-    list.channels.flatMap((channel) => channel.accounts.filter((a) => a.google.connected).map((a) => a.id)),
-  )
-  const unconnected = list.videos.some((video) => !connected.has(video.account_id))
-  const waiting = list.videos.some(
-    (video) => connected.has(video.account_id) && (video.studio?.ctr == null || video.studio?.avg_view_percentage == null),
-  )
-  const shortRates = list.videos.some((video) => video.is_short && video.studio?.ctr != null)
+  const google = new Map(list.channels.flatMap((channel) => channel.accounts.map((account) => [account.id, account.google])))
+  const header = (sort: VideoSort | undefined, label: string, numeric: boolean, show: string) => {
+    const align = cn(numeric ? 'pl-3 text-right' : 'text-left', show)
+    if (!sort) {
+      return (
+        <th key={label} scope="col" className={cn('py-1 font-medium', align)}>
+          {label}
+        </th>
+      )
+    }
+    const active = query.sort === sort
+    const Arrow = query.order === 'desc' ? ArrowDown : ArrowUp
+    return (
+      <th
+        key={label}
+        scope="col"
+        aria-sort={active ? (query.order === 'desc' ? 'descending' : 'ascending') : 'none'}
+        className={cn('py-1 font-medium whitespace-nowrap', align)}
+      >
+        <Button
+          variant="ghost"
+          size="sm"
+          // The arrow keeps its room when the column is not sorted, so nothing jumps.
+          className={cn('gap-0.5 px-1', numeric ? '-mr-1' : '-ml-1', active && 'font-semibold text-foreground')}
+          onClick={() => onSort(sort, active && query.order === 'desc' ? 'asc' : 'desc')}
+        >
+          {label}
+          {active && <Arrow aria-hidden="true" />}
+        </Button>
+      </th>
+    )
+  }
   return (
-    <div className="flex flex-col gap-2">
+    <div className="@container">
       <table className="w-full text-sm tabular-nums">
         <caption className="sr-only">Videos, {sortLabel(query)}</caption>
         <thead>
           <tr className="border-b border-border text-muted-foreground">
-            {COLUMNS.map((column) => {
-              const { sort } = column
-              const align = cn(column.numeric ? 'pl-3 text-right' : 'text-left', column.show)
-              if (!sort) {
-                return (
-                  <th key={column.label} scope="col" className={cn('py-1 font-medium', align)}>
-                    {column.label}
-                  </th>
-                )
-              }
-              const active = query.sort === sort
-              const Arrow = query.order === 'desc' ? ArrowDown : ArrowUp
-              return (
-                <th
-                  key={column.label}
-                  scope="col"
-                  aria-sort={active ? (query.order === 'desc' ? 'descending' : 'ascending') : 'none'}
-                  className={cn('py-1 font-medium whitespace-nowrap', align)}
-                >
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className={cn(column.numeric ? '-mr-2.5' : '-ml-2.5', active && 'text-foreground')}
-                    onClick={() => onSort(sort, active && query.order === 'desc' ? 'asc' : 'desc')}
-                  >
-                    {column.label}
-                    {active && <Arrow aria-hidden="true" />}
-                  </Button>
-                </th>
-              )
-            })}
+            {header('published', 'Video', false, '')}
+            {COLUMNS.map((column) => header(column.sort, column.label, true, column.show))}
           </tr>
         </thead>
         <tbody>
           {list.videos.map((video) => (
-            <VideoRow key={video.id} video={video} showChannel={showChannel} />
+            <VideoRow key={video.id} video={video} google={google.get(video.account_id)} showChannel={showChannel} />
           ))}
         </tbody>
       </table>
-      {(unconnected || waiting || shortRates) && (
-        <p className="text-sm text-muted-foreground">
-          {unconnected && (
-            <>
-              Click rate and watched need{' '}
-              <a href={appHref('#/settings?section=connections')} className="underline underline-offset-2 hover:text-foreground">
-                Google connected
-              </a>
-              .{' '}
-            </>
-          )}
-          {waiting && 'Google sends them 1 to 2 days after release. '}
-          {shortRates && "Greyed click rates are Shorts: don't compare them with long videos."}
-        </p>
-      )}
     </div>
   )
 }
 
-function VideoRow({ video, showChannel }: { video: Video; showChannel: boolean }) {
+function VideoRow({ video, google, showChannel }: { video: Video; google: GoogleState | undefined; showChannel: boolean }) {
   const page = appHref(`#/videos/${video.id}`)
-  const studio = video.studio
   return (
-    <tr className="border-b border-border last:border-b-0">
+    <tr
+      className="cursor-pointer border-b border-border last:border-b-0 hover:bg-muted/60"
+      // The whole row opens the video; its own links and hints keep their job, and so does selecting text.
+      onClick={(event) => {
+        if ((event.target as Element).closest('a, button') || window.getSelection()?.toString()) return
+        window.location.hash = page
+      }}
+    >
       <td className="w-full max-w-0 py-2 pr-2">
         <div className="group flex items-center gap-3">
           {/* The title is the link for keyboard and screen readers; this one is for the pointer. */}
-          <a href={page} tabIndex={-1} aria-hidden="true" className="w-20 shrink-0 sm:w-28">
+          <a href={page} tabIndex={-1} aria-hidden="true" className="w-20 shrink-0 @min-[56rem]:w-24">
             <Thumbnail video={video} />
           </a>
           <span className="flex min-w-0 flex-col items-start gap-0.5">
             <a
               href={page}
-              className="line-clamp-2 rounded-sm font-medium text-pretty break-words group-hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              title={video.title}
+              className="line-clamp-2 rounded-sm font-medium break-words group-hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               {video.title}
             </a>
-            <span className="text-xs text-muted-foreground">
+            <span className="max-w-full truncate text-xs text-muted-foreground">
               {showChannel && (
                 <>
                   <ChannelLink id={video.channel_id} name={video.channel_name} />
@@ -385,28 +443,18 @@ function VideoRow({ video, showChannel }: { video: Video; showChannel: boolean }
               <time dateTime={video.published_at}>{dates.format(new Date(video.published_at))}</time>
               {video.is_short && ' · Short'}
             </span>
-            <Verdict verdict={video.verdict} className="mt-1 text-xs sm:hidden" />
+            <span className="flex flex-wrap items-center gap-2 text-xs @min-[34rem]:hidden">
+              <span>{video.studio?.ctr == null ? 'CTR –' : `CTR ${rate(video.studio.ctr)}`}</span>
+              <Verdict verdict={video.verdict} className="text-xs" />
+            </span>
           </span>
         </div>
       </td>
-      <td className="py-2 pl-3 text-right whitespace-nowrap">{count(video.views, 'Hidden')}</td>
-      <td className="hidden py-2 pl-3 text-right whitespace-nowrap md:table-cell">
-        <span className="flex items-center justify-end gap-3">
-          <span className="hidden xl:block">
-            <Trend points={video.trend} />
-          </span>
-          {video.views_24h === null ? <Missing /> : gains.format(video.views_24h)}
-        </span>
-      </td>
-      <td className={cn('hidden py-2 pl-3 text-right lg:table-cell', video.is_short && 'text-muted-foreground')}>
-        {studio?.ctr == null ? <Missing /> : rate(studio.ctr)}
-      </td>
-      <td className="hidden py-2 pl-3 text-right lg:table-cell">
-        {studio?.avg_view_percentage == null ? <Missing /> : percents.format(studio.avg_view_percentage / 100)}
-      </td>
-      <td className="hidden py-2 pl-3 text-right sm:table-cell">
-        <Verdict verdict={video.verdict} />
-      </td>
+      {COLUMNS.map((column) => (
+        <td key={column.label} className={cn('py-2 pl-3 text-right whitespace-nowrap', column.show)}>
+          {column.cell(video, google)}
+        </td>
+      ))}
     </tr>
   )
 }
@@ -441,7 +489,7 @@ function Pager({ list, onPage }: { list: VideoList; onPage: (page: number) => vo
 }
 
 function sortLabel(query: Query) {
-  const column = query.sort === 'published' ? 'release date' : COLUMNS.find((c) => c.sort === query.sort)?.label.toLowerCase()
+  const column = query.sort === 'published' ? 'release date' : COLUMNS.find((c) => c.sort === query.sort)?.label
   return `sorted by ${column}, ${query.order === 'desc' ? 'highest or newest first' : 'lowest or oldest first'}`
 }
 
@@ -479,7 +527,7 @@ function NoYouTubeChannel() {
 
 function VideosSkeleton() {
   return (
-    <div role="status" aria-label="Loading videos" className="mx-auto flex w-full max-w-6xl flex-col gap-3">
+    <div role="status" aria-label="Loading videos" className="mx-auto flex w-full max-w-7xl flex-col gap-3">
       <Skeleton className="h-10 w-2/3" />
       {Array.from({ length: 8 }, (_, index) => (
         <Skeleton key={index} className="h-16" />

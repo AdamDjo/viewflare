@@ -84,9 +84,15 @@ export type Video = {
   /** The last 24 hours brought at least twice the video's usual daily views. */
   rising: boolean
   /** How it does against the channel's videos of its format, in a word or two. */
-  verdict: { word: string; reason: string; needs_look: boolean }
-  /** [Unix seconds, views] over the last week; empty until a few hours of history. */
-  trend: [number, number][]
+  verdict: {
+    word: string
+    reason: string
+    needs_look: boolean
+    /** The video's figure against the channel's usual; null when there is none to show. */
+    number: string | null
+    /** What to do next; null when nothing honest follows from the finding. */
+    step: string | null
+  }
   /** Figures from Google (Studio); null until the channel is connected and Google has data. */
   studio: StudioFigures | null
 }
@@ -382,7 +388,7 @@ export type TrafficChannel = {
 
 export type TrafficList = { channels: TrafficChannel[] }
 
-export type VideoSort = 'published' | 'views' | 'views_24h' | 'ctr' | 'watched'
+export type VideoSort = 'published' | 'views' | 'views_24h' | 'ctr' | 'watched' | 'likes' | 'comments' | 'subs'
 
 /** The chips above the table; `all` is none pressed. */
 export type VideoShow = 'all' | 'look' | 'rising' | 'short' | 'long'
