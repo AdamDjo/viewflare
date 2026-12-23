@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import json
 import sqlite3
 import time
 from collections.abc import AsyncIterator
@@ -363,8 +362,8 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         "long": [row["id"] for row in matching if row["short"] == 0],
     }
     if query.show != "all":
-        where.append("videos.id IN (SELECT value FROM json_each(?))")
-        params.append(json.dumps(chips[query.show]))
+        where.append(f"videos.id IN ({','.join('?' * len(chips[query.show])) or 'NULL'})")
+        params.extend(chips[query.show])
     condition = " AND ".join(where)
 
     total = len(matching if query.show == "all" else chips[query.show])

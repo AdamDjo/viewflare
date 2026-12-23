@@ -1,11 +1,13 @@
 export const numbers = new Intl.NumberFormat('en')
 export const gains = new Intl.NumberFormat('en', { signDisplay: 'exceptZero' })
-export const scores = new Intl.NumberFormat('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-export const dates = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' })
 export const percents = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 0 })
 /** A click-through rate: 0.084 → "8.4%". */
 export const rate = (ratio: number) =>
   new Intl.NumberFormat('en', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(ratio)
+export const scores = new Intl.NumberFormat('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+export const dates = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' })
+// Same threshold as the API: a score compares with at least this many videos.
+export const SCORE_MIN_PEERS = 3
 
 /** A count, or a muted word when the platform does not share it. */
 export function count(value: number | null, missing: string) {
