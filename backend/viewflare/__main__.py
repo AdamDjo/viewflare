@@ -8,6 +8,8 @@ from pathlib import Path
 
 import uvicorn
 from dotenv import load_dotenv
+from uvicorn._subprocess import get_subprocess
+from uvicorn.supervisors.basereload import BaseReload
 
 from viewflare.app import create_app
 from viewflare.config import load_settings
@@ -20,6 +22,18 @@ def use_dev_database() -> None:
     load_dotenv(Path.cwd() / ".env", override=False)
     if not os.environ.get("VIEWFLARE_DB_PATH", "").strip():
         os.environ["VIEWFLARE_DB_PATH"] = DEV_DB_PATH
+
+
+def restart_worker(reloader: BaseReload) -> None:
+    """Replace uvicorn's restart on Windows, which sends Ctrl+C to every process of the console,
+    so also to the web server of `npm run dev`. Terminate the worker, as uvicorn does elsewhere.
+    """
+    reloader.process.terminate()
+    reloader.process.join()
+    reloader.process = get_subprocess(
+        config=reloader.config, target=reloader.target, sockets=reloader.sockets
+    )
+    reloader.process.start()
 
 
 def main() -> None:
@@ -38,6 +52,8 @@ def main() -> None:
         uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
         return
     # Development: restart on code changes. Uvicorn needs an import string to do that.
+    if sys.platform == "win32":
+        BaseReload.restart = restart_worker
     uvicorn.run(
         "viewflare.app:create_app",
         factory=True,
