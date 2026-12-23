@@ -1,16 +1,17 @@
 """The Summary tab: period figures from Google or the public history, verdicts and order."""
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 
 import pytest
-from test_overview import make_video
+
+# One clock: `make_video` dates everything from this NOW.
+from test_overview import NOW, make_video
 from test_videos import LORE, add_channel, make_client
 
 from viewflare import channel_analytics, overview, verdict
 from viewflare.db import connect
 from viewflare.history import DAY
 
-NOW = int(datetime.now(UTC).timestamp())
 END = date(2026, 6, 30)
 
 
