@@ -1,6 +1,5 @@
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { ActionNotices } from '@/components/action-notices'
 import { ChannelAvatar } from '@/components/channel-avatar'
 import { Change, Missing, NetSubscribers, Verdict } from '@/components/channel-figures'
 import { ChannelMenu, EmailDialog, RenameForm } from '@/components/channel-menu'
@@ -9,8 +8,8 @@ import { ViewsChart } from '@/components/views-chart'
 import { api, type ChannelSummary, type PublishingTime } from '@/lib/api'
 import { appHref, setFilter } from '@/lib/filter'
 import { day, numbers } from '@/lib/format'
-import { announceChannelsChanged } from '@/lib/setup-events'
-import { useChannelActions } from '@/lib/use-channel-actions'
+import { onSetupSignal } from '@/lib/setup-events'
+import type { Act } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
 
 /** Overview filtered on one channel: the channel's page. */
@@ -19,17 +18,17 @@ export function ChannelPage({
   period,
   actions,
   freshness,
-  onChanged,
+  act,
 }: {
   card: ChannelSummary
   period: number
   actions: ReactNode
   freshness: ReactNode
-  onChanged: () => void
+  act: Act
 }) {
   return (
     <>
-      <Header card={card} onChanged={onChanged} />
+      <Header card={card} act={act} />
       {actions}
       <Views card={card} period={period} />
       <MomentVideo card={card} />
@@ -39,16 +38,17 @@ export function ChannelPage({
   )
 }
 
-function Header({ card, onChanged }: { card: ChannelSummary; onChanged: () => void }) {
+function Header({ card, act }: { card: ChannelSummary; act: Act }) {
   const load = useCallback((signal: AbortSignal) => Promise.all([api.channels(signal), api.features(signal)]), [])
   const { state, refresh } = useRequest(load)
-  const changed = useCallback(() => {
-    refresh()
-    onChanged()
-    announceChannelsChanged()
-  }, [refresh, onChanged])
-  const { act, notice, failure } = useChannelActions(changed)
+  useEffect(() => onSetupSignal('channels', refresh), [refresh])
   const [renaming, setRenaming] = useState(false)
+  const name = useRef<HTMLHeadingElement>(null)
+  // The rename form is gone when it closes: keep focus on the name.
+  const stopRenaming = () => {
+    setRenaming(false)
+    requestAnimationFrame(() => name.current?.focus())
+  }
   const [editingEmail, setEditingEmail] = useState(false)
   const [channels, features] = state.status === 'success' ? state.data : [[], []]
   const channel = channels.find((item) => item.id === card.id)
@@ -65,10 +65,10 @@ function Header({ card, onChanged }: { card: ChannelSummary; onChanged: () => vo
         <ChannelAvatar name={card.name} url={card.avatar_url} className="size-14 text-xl" />
         <div className="min-w-0 flex-1">
           {renaming && channel ? (
-            <RenameForm channel={channel} onDone={() => setRenaming(false)} act={act} />
+            <RenameForm channel={channel} onDone={stopRenaming} act={act} />
           ) : (
             <>
-              <h2 className="truncate text-2xl leading-tight font-semibold">{card.name}</h2>
+              <h2 ref={name} tabIndex={-1} className="truncate text-2xl leading-tight font-semibold outline-none">{card.name}</h2>
               <p className="text-sm text-muted-foreground tabular-nums">{subtitle}</p>
             </>
           )}
@@ -86,7 +86,6 @@ function Header({ card, onChanged }: { card: ChannelSummary; onChanged: () => vo
         )}
       </div>
       {editingEmail && channel && <EmailDialog channel={channel} onClose={() => setEditingEmail(false)} act={act} />}
-      <ActionNotices notice={notice} failure={failure} />
     </div>
   )
 }

@@ -1,12 +1,15 @@
-import { useCallback } from 'react'
+import { useCallback, useEffect } from 'react'
 import { Flame, MessageSquareText, Plus, Rocket, RotateCw, ShieldCheck, Sparkles, TrendingDown, TriangleAlert, type LucideIcon } from 'lucide-react'
 
+import { ActionNotices } from '@/components/action-notices'
 import { ChannelLink } from '@/components/channel-link'
 import { TabBar } from '@/components/tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, type Overview, type TodayItem } from '@/lib/api'
 import { appHref, setTab, useTab, type Filter } from '@/lib/filter'
+import { announceChannelsChanged, onSetupSignal } from '@/lib/setup-events'
+import { useChannelActions, type Act } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
 import { ChannelPage } from '@/pages/overview-channel'
@@ -22,27 +25,31 @@ const TABS = [{ id: 'summary', label: 'Summary', Panel: Summary }]
 export function OverviewPage({ filter }: { filter: Filter }) {
   const asked = useTab()
   const tab = TABS.find((item) => item.id === asked) ?? TABS[0]
+  // Held here: archiving a channel leaves its page, and the confirmation must stay.
+  const { act, notice, failure } = useChannelActions(announceChannelsChanged)
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
       {TABS.length > 1 && <TabBar label="Overview sections" tabs={TABS} current={tab.id} onChange={setTab} />}
       {TABS.length > 1 ? (
         <div role="tabpanel" id={`panel-${tab.id}`} aria-labelledby={`tab-${tab.id}`} className="flex flex-col gap-6">
-          <tab.Panel filter={filter} />
+          <tab.Panel filter={filter} act={act} />
         </div>
       ) : (
-        <tab.Panel filter={filter} />
+        <tab.Panel filter={filter} act={act} />
       )}
+      <ActionNotices notice={notice} failure={failure} />
     </div>
   )
 }
 
-function Summary({ filter }: { filter: Filter }) {
+function Summary({ filter, act }: { filter: Filter; act: Act }) {
   const { channel, period } = filter
   const load = useCallback(
     async (signal: AbortSignal) => ({ channel, period, data: await api.overview(channel, period, signal) }),
     [channel, period],
   )
   const { state, reload, refresh } = useRequest(load, RELOAD_MS)
+  useEffect(() => onSetupSignal('channels', refresh), [refresh])
 
   if (state.status === 'error') return <ApiError onRetry={reload} />
   // Never show the figures of the previous filter under the new one.
@@ -60,7 +67,7 @@ function Summary({ filter }: { filter: Filter }) {
         period={period}
         actions={<Actions data={data} single />}
         freshness={freshness}
-        onChanged={refresh}
+        act={act}
       />
     )
   }
