@@ -33,7 +33,7 @@ export function Trend({ value, period, reason }: { value: number | null; period:
       <span className={cn('rounded-full px-2 py-0.5', value > 0 ? 'bg-rising/12' : 'bg-muted')}>
         <Change value={value} />
       </span>
-      <span className="text-muted-foreground">vs previous {period} days</span>
+      <span className="text-muted-foreground">vs its usual {period === 7 ? 'week' : `${period} days`}</span>
     </span>
   )
 }

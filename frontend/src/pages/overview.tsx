@@ -78,16 +78,14 @@ function Highlighted({ data, period }: { data: Overview; period: number }) {
           <HighlightCard
             label="What works"
             found={highlights.works}
-            period={period}
-            quiet={quiet(`No clear rise on the ${period} days before.`)}
+            quiet={quiet('No clear rise.')}
           />
         }
       >
         <HighlightCard
           label="Fix first"
           found={highlights.fix}
-          period={period}
-          quiet={quiet(`No clear problem on the ${period} days before.`)}
+          quiet={quiet('No clear problem.')}
         />
         {moment && <MomentCard video={moment} channel={data.channels.find((channel) => channel.id === moment.channel_id)?.name} />}
       </FigureGrid>

@@ -183,6 +183,7 @@ export type VerdictWord =
   | 'Slowing'
   | 'Slowing lately'
   | 'No new video'
+  | 'Mostly one video'
   | 'Quiet'
   | 'Too early'
   | 'No YouTube'
@@ -268,6 +269,8 @@ export type Highlight = {
   title: string
   previous: string
   value: string
+  /** What it is compared with: "usual week", "the 28 days before". */
+  against: string
   step: string | null
   video_id: number | null
   video_title: string | null
@@ -545,7 +548,10 @@ export class ApiError extends Error {
 export type GrowthCell = {
   value: number | null
   previous: number | null
+  /** A percentage, only where one is honest; null shows the two figures alone. */
   change: number | null
+  /** `previous` is what the channel usually does, not the period before. */
+  usual: boolean
   /** The format's part of all views. */
   share?: number | null
   clicks?: number | null

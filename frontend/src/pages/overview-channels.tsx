@@ -47,8 +47,8 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
                 </div>
               </div>
               <p className="text-sm text-muted-foreground">
-                {/* "No new video since Dec 7" says its word itself. */}
-                {channel.verdict.word !== 'No new video' && (
+                {/* "No new video since Dec 7" and "Mostly one video: …" say their word themselves. */}
+                {channel.verdict.word !== 'No new video' && channel.verdict.word !== 'Mostly one video' && (
                   <span className={cn('font-semibold', verdictTone(channel.verdict.word) ?? 'text-foreground')}>{channel.verdict.word}. </span>
                 )}
                 {channel.verdict.reason}

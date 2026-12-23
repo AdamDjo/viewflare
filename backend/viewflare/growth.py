@@ -1,8 +1,9 @@
 """Growth: where a channel loses people, from thumbnail shown to subscriber, and what to do next.
 
-Every figure is compared with the same channel's previous period of the same length, never with
-another channel or a market average. Shorts and long videos are kept apart in every figure but
-net subscribers, which Google partly ties to no format.
+A count (impressions, views, net subscribers) is compared with what the same channel usually
+does in as many days (`verdict.usual`), a rate with its previous period of the same length; never
+with another channel or a market average. Shorts and long videos are kept apart in every figure
+but net subscribers, which Google partly ties to no format.
 
 The steps are not a subtraction: a view from the Shorts feed needs no click, and impressions
 come from another Google report (`video_reach_days`) with its own days than the views
@@ -21,8 +22,8 @@ from viewflare import channel_analytics, features, history, traffic, verdict
 
 # A fall, or a rise, smaller than this reads as steady.
 MOVE = verdict.STEADY
-# The period before must hold at least this much for a change of a count to mean something,
-# and both periods for a change of a rate.
+# The usual must hold at least this much for a change of a count to mean something, and both
+# periods for a change of a rate.
 MIN_IMPRESSIONS = 200
 MIN_VIEWS = verdict.MIN_VIEWS
 MIN_SUBSCRIBERS = 10
@@ -150,24 +151,74 @@ def _weighted(rows: list[sqlite3.Row]) -> float | None:
     return sum(r["avg_view_percentage"] * r["views"] for r in known) / weight if weight else None
 
 
-def _cell(values: list, window: Window | None, enough: bool, **extra: float | None) -> dict:
-    """A figure of the later period, and its change on the earlier one when that means
-    something. `values` is (earlier, later)."""
-    previous, value = values
-    compared = (
-        window is not None
-        and window.covered
-        and enough
-        and value is not None
-        and previous is not None
-        and previous > 0
-    )
+def _cell(
+    reference: float | None,
+    value: float | None,
+    enough: bool,
+    *,
+    usual: bool,
+    **extra: float | None,
+) -> dict:
+    """A figure of the period and what it is compared with: the usual, or for a rate the
+    period before. `move` is the change the rules act on; `change` is the percentage shown,
+    only for a count with a base big enough (`verdict.percent`)."""
+    compared = enough and value is not None and reference is not None and reference > 0
     return {
         "value": value,
-        "previous": previous if compared else None,
-        "change": round(value / previous - 1, 3) if compared else None,
+        "previous": reference if compared else None,
+        "change": verdict.percent(reference, value) if compared and usual else None,
+        "move": round(value / reference - 1, 3) if compared else None,
+        "usual": usual,
         **extra,
     }
+
+
+def _weeks(conn: sqlite3.Connection, accounts: list[int], window: Window, days: int) -> dict:
+    """The usual of each count for `days` days: views and net subscribers from the daily
+    figures of the weeks before the period."""
+    since = window.start - timedelta(days=verdict.USUAL_WEEKS * 7)
+    views: dict[str, dict] = {kind: {} for kind in FORMATS}
+    net: dict[str, int | None] = {}
+    for row in conn.execute(
+        f"SELECT * FROM channel_analytics_days WHERE account_id IN ({_marks(accounts)}) "
+        "AND day >= ? AND day < ?",
+        [*accounts, since.isoformat(), window.start.isoformat()],
+    ):
+        day = row["day"]
+        for kind in FORMATS:
+            if row["format"] == ANALYTICS_FORMATS[kind]:
+                views[kind][day] = _sum([views[kind].get(day, 0), row["views"]])
+        gained, lost = row["subscribers_gained"], row["subscribers_lost"]
+        found = None if gained is None or lost is None else gained - lost
+        net[day] = _sum([net.get(day, 0), found])
+
+    def usual(daily: dict) -> float | None:
+        found = verdict.usual(daily, window.first, window.start, days)
+        return None if found is None else round(found)
+
+    return {
+        "views": {kind: usual(views[kind]) for kind in FORMATS},
+        "subscribers": usual(net),
+    }
+
+
+def _usual_shown(conn: sqlite3.Connection, accounts: list[int], window: Window, days: int) -> dict:
+    """The usual impressions of `days` days, per format."""
+    since = window.start - timedelta(days=verdict.USUAL_WEEKS * 7)
+    daily: dict[str, dict] = {kind: {} for kind in FORMATS}
+    for row in conn.execute(
+        "SELECT r.day, r.impressions, v.format, v.duration_seconds FROM video_reach_days r "
+        "LEFT JOIN videos v ON v.account_id = r.account_id AND v.platform_id = "
+        f"r.video_platform_id WHERE r.account_id IN ({_marks(accounts)}) "
+        "AND r.day >= ? AND r.day < ?",
+        [*accounts, since.strftime("%Y%m%d"), window.start.strftime("%Y%m%d")],
+    ):
+        kind = _kind(row["format"], row["duration_seconds"])
+        if kind:
+            day = date.fromisoformat(row["day"]).isoformat()
+            daily[kind][day] = daily[kind].get(day, 0) + row["impressions"]
+    found = {kind: verdict.usual(daily[kind], window.first, window.start, days) for kind in FORMATS}
+    return {kind: None if value is None else round(value) for kind, value in found.items()}
 
 
 def _analytics(conn: sqlite3.Connection, accounts: list[int], window: Window) -> list[dict]:
@@ -216,6 +267,7 @@ def _funnel(
     accounts: list[int],
     views_window: Window | None,
     reach_window: Window | None,
+    period: int,
 ) -> tuple[dict, dict, dict, list[float]]:
     """The steps per format, the net subscribers, the reach per video, and the clicks of long
     videos in both periods."""
@@ -223,6 +275,8 @@ def _funnel(
     reach, by_video = _reach(conn, accounts, reach_window) if reach_window else (None, {})
     steps: dict[str, dict] = {"shown": {}, "clicked": {}, "views": {}, "watched": {}}
     total_views = _sum([r["views"] for r in days[1]]) if days else None
+    weeks = _weeks(conn, accounts, views_window, period) if views_window else None
+    shown_usual = _usual_shown(conn, accounts, reach_window, period) if reach_window else None
     for kind in FORMATS:
         shown = [None, None]
         rate = [None, None]
@@ -234,30 +288,40 @@ def _funnel(
                 for part in reach[kind]
             ]
             clicks = reach[kind][1][1]
-        steps["shown"][kind] = _cell(shown, reach_window, (shown[0] or 0) >= MIN_IMPRESSIONS)
+        usual = shown_usual[kind] if shown_usual else None
+        steps["shown"][kind] = _cell(usual, shown[1], (usual or 0) >= MIN_IMPRESSIONS, usual=True)
+        covered = reach_window is not None and reach_window.covered
         clicked = _cell(
-            rate,
-            reach_window,
-            min(value or 0 for value in shown) >= MIN_IMPRESSIONS
+            rate[0],
+            rate[1],
+            covered
+            and min(value or 0 for value in shown) >= MIN_IMPRESSIONS
             and min(_rated_clicks(reach, kind)) >= MIN_CLICKS,
+            usual=False,
             clicks=clicks,
         )
         if kind == "shorts":
             # A Short is met in the feed, where nothing is clicked: its rate is shown, never
             # judged. Its "was" stays, without a change.
-            earlier = rate[0] if reach_window and reach_window.covered else None
-            clicked |= {"previous": earlier, "change": None}
+            clicked |= {"previous": rate[0] if covered else None, "change": None, "move": None}
         steps["clicked"][kind] = clicked
         rows = [
             [r for r in part if r["format"] == ANALYTICS_FORMATS[kind]] for part in days or ([], [])
         ]
         views = [_sum([r["views"] for r in part]) if days else None for part in rows]
         share = views[1] / total_views if total_views and views[1] is not None else None
-        steps["views"][kind] = _cell(views, views_window, (views[0] or 0) >= MIN_VIEWS, share=share)
+        usual = weeks["views"][kind] if weeks else None
+        steps["views"][kind] = _cell(
+            usual, views[1], (usual or 0) >= MIN_VIEWS, usual=True, share=share
+        )
+        watched = [_weighted(part) for part in rows]
         steps["watched"][kind] = _cell(
-            [_weighted(part) for part in rows],
-            views_window,
-            min(value or 0 for value in views) >= MIN_VIEWS,
+            watched[0],
+            watched[1],
+            views_window is not None
+            and views_window.covered
+            and min(value or 0 for value in views) >= MIN_VIEWS,
+            usual=False,
         )
     net = [None, None]
     if days:
@@ -265,7 +329,8 @@ def _funnel(
             gained = _sum([r["subscribers_gained"] for r in part])
             lost = _sum([r["subscribers_lost"] for r in part])
             net[index] = None if gained is None or lost is None else gained - lost
-    subscribers = _cell(net, views_window, (net[0] or 0) >= MIN_SUBSCRIBERS)
+    usual = weeks["subscribers"] if weeks else None
+    subscribers = _cell(usual, net[1], (usual or 0) >= MIN_SUBSCRIBERS, usual=True)
     return steps, subscribers, by_video, _rated_clicks(reach, "long")
 
 
@@ -286,9 +351,9 @@ def _moves(steps: dict, subscribers: dict) -> list[tuple[float, str, str | None,
     cells.append(("subscribers", None, subscribers))
     return sorted(
         (
-            (cell["change"], step, kind, cell)
+            (cell["move"], step, kind, cell)
             for step, kind, cell in cells
-            if cell["change"] is not None
+            if cell["move"] is not None
         ),
         key=lambda move: move[0],
     )
@@ -352,10 +417,27 @@ def _conclusions(
         move = Move(change, step, kind, cell)
         if step == "clicked" and change <= -MOVE:
             move.video, move.rest = _one_video(cell, videos, by_video)
-            reach = steps["shown"][kind]["change"]
+            reach = steps["shown"][kind]["move"]
             move.spread = reach is not None and reach >= MOVE and clicks[1] >= clicks[0]
         found.append(move)
     return found
+
+
+def _against(step: str, cell: dict, days: int) -> str:
+    """The figure beside what it is compared with."""
+    value, previous = _figure(step, cell["value"]), _figure(step, cell["previous"])
+    if cell["usual"]:
+        return f"{value}, usually {previous}"
+    return f"{value} against {previous} in the {days} days before"
+
+
+def _moved(move: Move, days: int) -> str:
+    """How far a step moved: a percentage where one is honest, else the two figures."""
+    change = move.cell["change"]
+    if change is None:
+        return _against(move.step, move.cell, days)
+    way = "up" if change > 0 else "down"
+    return f"{way} {abs(change):.0%} on its usual {verdict.unit(days)}"
 
 
 def _summary(moves: list[Move], days: int) -> str:
@@ -363,10 +445,7 @@ def _summary(moves: list[Move], days: int) -> str:
         return "Not enough to compare yet, so no step is called weak."
     weak = next((move for move in moves if move.weak), None)
     if weak:
-        return (
-            f"Weakest step: {_name(weak.step, weak.format)}, down {-weak.change:.0%} "
-            f"on the {days} days before."
-        )
+        return f"Weakest step: {_name(weak.step, weak.format)}, {_moved(weak, days)}."
     one = next((move for move in moves if move.video), None)
     if one:
         return (
@@ -419,10 +498,7 @@ def _action(
     fell = change < 0
     listed = [v for v in videos if not v.removed and (kind is None or v.format == kind)]
     recent = [v for v in listed if _between(v, window.start, window.end)]
-    against = (
-        f"{_figure(step, cell['value'])} against {_figure(step, cell['previous'])} "
-        f"in the {days} days before"
-    )
+    against = _against(step, cell, days)
     if step in ("shown", "views"):
         earlier = [
             v for v in listed if _between(v, window.before, window.start - timedelta(days=1))
@@ -435,7 +511,7 @@ def _action(
         return _advice(
             max(known, key=lambda v: v.views),
             f"Fewer new {NOUNS[kind]}, and fewer {what}.",
-            f"{len(recent)} new against {len(earlier)}; {against}.",
+            f"{len(recent)} new against {len(earlier)} the {days} days before; {what} {against}.",
             "Publish as often as before. A follow-up to your most viewed one of that time is "
             "a place to start.",
             False,
@@ -480,7 +556,7 @@ def _action(
     video = max(known, key=lambda v: v.subscribers)
     return _advice(
         video,
-        f"{'Fewer' if fell else 'More'} net subscribers than before.",
+        f"{'Fewer' if fell else 'More'} net subscribers than usual.",
         f"{against}. This one brought the most of your new videos: {video.subscribers:,}.",
         "Make another one on the same subject." if fell else None,
         not fell,
@@ -491,8 +567,7 @@ def _explained(move: Move, by_video: dict, days: int) -> dict:
     """The advice about the one video a fall of the click rate comes from."""
     shown, clicks = by_video[move.video.platform_id]
     number = (
-        f"{_figure('clicked', move.cell['value'])} against "
-        f"{_figure('clicked', move.cell['previous'])} in the {days} days before. "
+        f"{_against('clicked', move.cell, days)}. "
         f"This one: {clicks / shown:.1%} on {shown:,} impressions"
     )
     number += f"; the others: {move.rest:.1%}." if move.rest is not None else "."
@@ -544,8 +619,8 @@ def _notes(views: Window | None, reach: Window | None, days: int) -> list[str]:
         note = f"{what}: up to {_day(window.end)}."
         if window.partial:
             note += f" The history starts {_day(window.first)}, inside these {days} days."
-        if not window.covered:
-            ready = window.comparable_from
+        ready = verdict.comparable_from(window.first, days)
+        if ready > window.end:
             note += f" Compared from {_day(ready)}, {ready.year}, at the earliest."
         notes.append(note)
     return notes
@@ -638,7 +713,7 @@ def _channel(
     reach_window = _reach_window(conn, "video_reach_days", ids, days)
     if not (views_window or reach_window):
         return card | {"state": "waiting"}, [], []
-    steps, subscribers, by_video, clicks = _funnel(conn, ids, views_window, reach_window)
+    steps, subscribers, by_video, clicks = _funnel(conn, ids, views_window, reach_window, days)
     moves = _conclusions(steps, subscribers, videos, by_video, clicks)
     weak = next((move for move in moves if move.weak), None)
     card["funnel"] = {
@@ -691,18 +766,24 @@ def build(conn: sqlite3.Connection, days: int, channel_id: int | None = None) ->
     return [card for card, _, _ in _channels(conn, days, channel_id)]
 
 
-def _highlight(card: dict, move: Move, action: dict | None, video: int | None) -> dict:
+def _highlight(card: dict, move: Move, action: dict | None, video: int | None, days: int) -> dict:
     """One conclusion for the top of Overview. `video` is the one it may name."""
-    word = "up" if move.change > 0 else "down"
+    way = "up" if move.change > 0 else "down"
     name = _name(move.step, move.format)
+    title = f"{name[0].upper()}{name[1:]} {way}"
+    if move.cell["change"] is not None:
+        title += f" {abs(move.cell['change']):.0%}"
     named = action if action and action["videoId"] == video else None
     return {
         "channel_id": card["id"],
         "channel": card["name"],
         "format": move.format,
-        "title": f"{name[0].upper()}{name[1:]} {word} {abs(move.change):.0%}",
+        "title": title,
         "previous": _figure(move.step, move.cell["previous"]),
         "value": _figure(move.step, move.cell["value"]),
+        "against": (
+            f"its usual {verdict.unit(days)}" if move.cell["usual"] else f"the {days} days before"
+        ),
         "step": named["step"] if named else None,
         "video_id": named["videoId"] if named else None,
         "video_title": named["videoTitle"] if named else None,
@@ -728,7 +809,7 @@ def highlights(
         move, card, actions = min(falls, key=lambda found: found[0].change)
         action = next((a for m, a in actions if m is move), None)
         # Only a video that explains the fall is named; else a step that needs none.
-        fix = _highlight(card, move, action, move.video.id if move.video else None)
+        fix = _highlight(card, move, action, move.video.id if move.video else None, days)
         if action and not move.video and move.step in ("shown", "views"):
             fix["step"] = "Publish as often as before."
     rises = [
@@ -745,7 +826,7 @@ def highlights(
         move, card, actions = max(rises, key=lambda found: found[0].change)
         action = next((a for m, a in actions if m is move), None)
         video = action["videoId"] if action and action["videoId"] != moment else None
-        works = _highlight(card, move, action, video)
+        works = _highlight(card, move, action, video, days)
     return {
         "compared": any(moves for _, moves, _ in channels),
         "works": works,

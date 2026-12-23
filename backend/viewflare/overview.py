@@ -9,7 +9,8 @@ from __future__ import annotations
 import sqlite3
 from bisect import bisect_left
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from statistics import median
 
 from viewflare import (
     channel_analytics,
@@ -72,6 +73,9 @@ class Video:
     points: list[tuple[int, int]] = field(default_factory=list)
     # What YouTube says it is (`short`, `video`, `live`), None until it says.
     format: str | None = None
+    # The quarters of the usual, on the scale of `score`.
+    score_low: float | None = None
+    score_high: float | None = None
 
     @property
     def url(self) -> str:
@@ -162,7 +166,8 @@ def _load_videos(
         "SELECT videos.id, accounts.channel_id, videos.account_id, videos.platform_id, "
         "videos.title, videos.thumbnail_url, videos.published_at, videos.duration_seconds, "
         "videos.format, "
-        f"videos.views, videos.views_24h, videos.rising, videos.score, videos.synced_at {active}"
+        f"videos.views, videos.views_24h, videos.rising, videos.score, "
+        f"videos.score_low, videos.score_high, videos.synced_at {active}"
     ):
         synced = history.epoch(row["synced_at"])
         fresh = now - synced <= history.STALE_AFTER
@@ -180,6 +185,8 @@ def _load_videos(
             views_24h=row["views_24h"] if fresh else None,
             rising=fresh and bool(row["rising"]),
             score=row["score"],
+            score_low=row["score_low"],
+            score_high=row["score_high"],
             synced=synced,
         )
     recent = "AND video_snapshots.taken_at >= ? " if history_since is not None else ""
@@ -335,6 +342,7 @@ def _today(
             and v.id not in alerts
             and v.score is not None
             and v.score <= SINKING_SCORE
+            and history.stands_out(v.score, v.score_low, v.score_high) < 0
             and SINKING_MIN_AGE <= now - v.published < SINKING_MAX_AGE
             and now - v.synced <= history.STALE_AFTER
         ),
@@ -435,44 +443,81 @@ def _public_figures(videos: list[Video], now: int, days: int) -> dict:
     ViewFlare has recorded. They know nothing about subscribers lost."""
     window = days * DAY
     current = total_gain(videos, now - window, now)
-    previous = total_gain(videos, now - 2 * window, now - window)
     since = _tracked_since(videos)
-    ready = None if since is None else datetime.fromtimestamp(since + 2 * window, UTC).date()
+    weeks = []
+    end = now - window
+    while since is not None and len(weeks) < verdict.USUAL_WEEKS and end - 7 * DAY >= since:
+        value, complete = total_gain(videos, end - 7 * DAY, end)
+        if complete and value is not None:
+            weeks.append(value)
+        end -= 7 * DAY
+    usual = None
+    if current[1] and len(weeks) >= verdict.MIN_WEEKS:
+        usual = median(weeks) * days / 7
+    ready = None
+    if since is not None:
+        ready = datetime.fromtimestamp(since + window + verdict.MIN_WEEKS * 7 * DAY, UTC).date()
     today = datetime.fromtimestamp(now, UTC).date()
     return {
         "comparable_from": ready if ready and ready > today else None,
         "through": None,
+        "start": (today - timedelta(days=days)).isoformat(),
         "views": current[0] if videos else None,
         "views_complete": current[1],
-        "previous_views": previous[0],
-        "covered": bool(videos) and current[1] and previous[1],
+        "usual": usual if videos else None,
         "net_subscribers": None,
         "daily_views": _daily_views(videos, now, days),
     }
 
 
+def _one_hit(videos: list[Video], views: int | None, begin: int, end: int) -> tuple | None:
+    """The video that brought most of the period's views, with what it brought; None when no
+    single one did, or the history does not say."""
+    if not views or views < verdict.MIN_VIEWS:
+        return None
+    found = []
+    for video in videos:
+        value, complete = total_gain([video], begin, end)
+        if complete and value is not None:
+            found.append((value, video))
+    if not found:
+        return None
+    value, video = max(found, key=lambda item: item[0])
+    return (video, value) if value * 2 > views else None
+
+
 def _news(
     word: str,
     reason: str,
-    change: float | None,
-    daily: list,
+    figures: dict,
     videos: list[Video],
     now: int,
     days: int,
 ) -> tuple[str, str]:
-    """The verdict, unless something more recent matters more than the two periods."""
+    """The verdict, unless something else matters more than the period against its usual."""
     latest = max((video.published for video in videos), default=None)
     silent = latest is not None and now - latest >= verdict.SILENT_DAYS * DAY
     if silent and word in (verdict.TOO_EARLY, verdict.QUIET):
         since = datetime.fromtimestamp(latest, UTC).date()
         return verdict.NO_NEW_VIDEO, f"No new video since {_date(since)}."
-    if word in (verdict.GROWING, verdict.STEADY_WORD):
-        since = verdict.slowing_since(daily)
-        if since:
-            before = f"the {days} days before, but slowing since {_date(since)}."
-            if word == verdict.STEADY_WORD or change is None:
-                return verdict.SLOWING_LATELY, f"Level with {before}"
-            return verdict.SLOWING_LATELY, f"Up {change:.0%} on {before}"
+    if word not in (verdict.GROWING, verdict.STEADY_WORD, verdict.SLOWING):
+        return word, reason
+    begin = history.epoch(f"{figures['start']}T00:00:00Z")
+    through = figures["through"]
+    end = min(now, history.epoch(f"{through}T00:00:00Z") + DAY) if through else now
+    hit = _one_hit(videos, figures["views"], begin, end)
+    if hit:
+        video, gained = hit
+        said = f"Mostly one video: {video.title}"
+        # Growing only thanks to that video is not the channel growing.
+        rest = verdict.word_for(figures["views"] - gained, figures["usual"])
+        if word == verdict.GROWING and rest != verdict.GROWING:
+            return verdict.ONE_VIDEO, said
+        reason = f"{reason} {said}"
+    if word != verdict.SLOWING:
+        dropped = verdict.slowing_since(figures["daily_views"])
+        if dropped:
+            return verdict.SLOWING_LATELY, f"{reason.rstrip('.')}. Slowing since {_date(dropped)}."
     return word, reason
 
 
@@ -506,16 +551,15 @@ def _card(
         word, reason = verdict.of(
             videos=len(videos),
             current=figures["views"],
-            previous=figures["previous_views"],
-            covered=figures["covered"],
+            usual=figures["usual"],
             days=days,
-            ready=None if figures["covered"] else figures["comparable_from"],
+            ready=None if figures["usual"] is not None else figures["comparable_from"],
         )
-        # A verdict that does not compare the two periods must not show a percentage either.
         compared = word in (verdict.GROWING, verdict.STEADY_WORD, verdict.SLOWING)
-        if compared and figures["previous_views"]:
-            change = round(figures["views"] / figures["previous_views"] - 1, 3)
-        word, reason = _news(word, reason, change, figures["daily_views"], videos, now, days)
+        word, reason = _news(word, reason, figures, videos, now, days)
+        # A verdict that does not compare the period must not show a percentage either.
+        if compared and word != verdict.ONE_VIDEO:
+            change = verdict.percent(figures["usual"], figures["views"])
     counts = [account["subscribers"] for account in accounts]
     return {
         "id": channel["id"],
@@ -635,7 +679,9 @@ def build(
     moment = _moment(videos, now, days)
     found = None
     if channel_id is None:
-        slowing = {c["id"] for c in cards if c["verdict"]["word"] == verdict.SLOWING_LATELY}
+        # A rise of views these channels cannot claim: it is ending, or one video's.
+        unclaimed = (verdict.SLOWING_LATELY, verdict.ONE_VIDEO)
+        slowing = {c["id"] for c in cards if c["verdict"]["word"] in unclaimed}
         found = growth.highlights(conn, days, moment=moment and moment["video_id"], slowing=slowing)
     synced = [a["videos_synced_at"] for a in accounts if a["videos_synced_at"]]
     return {

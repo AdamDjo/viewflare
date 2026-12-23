@@ -83,12 +83,10 @@ export function NetCard({ value, period, note }: { value: number | null; period:
 export function HighlightCard({
   label,
   found,
-  period,
   quiet,
 }: {
   label: string
   found: Highlight | null
-  period: number
   quiet: string
 }) {
   return (
@@ -101,7 +99,7 @@ export function HighlightCard({
           <p className="text-2xl leading-tight font-semibold text-balance">{found.title}</p>
           <p className="text-sm text-muted-foreground tabular-nums">
             <ChannelLink id={found.channel_id} name={found.channel} className="font-semibold text-foreground" />
-            {` · ${found.previous} → ${found.value}, against the ${period} days before`}
+            {` · ${found.previous} → ${found.value}, against ${found.against}`}
           </p>
           {found.video_id !== null && (
             <a href={appHref(`#/videos/${found.video_id}`)} className="rounded-sm text-sm font-semibold break-words underline underline-offset-4">

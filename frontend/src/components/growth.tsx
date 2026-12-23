@@ -70,7 +70,7 @@ export function OverviewGrowth({ period, channels }: { period: Period; channels:
   return (
     <div className="flex flex-col gap-6">
       <p className="text-sm text-muted-foreground">
-        Each channel against its own {period} days before, never against another channel.
+        Each channel against its own usual, rates against the {period} days before; never against another channel.
       </p>
       {shown.length > 0 && (
         <ul className="grid items-start gap-6 lg:grid-cols-2 [&>li:only-child]:col-span-full">
@@ -212,7 +212,11 @@ function Figure({ cell, show, weakest, none = 'Not yet', children }: { none?: st
         <span className="text-xl font-semibold">{show(cell.value)}</span>
         {cell.change !== null && <Change value={cell.change} />}
       </span>
-      {cell.previous !== null && <span className="text-muted-foreground">was {show(cell.previous)}</span>}
+      {cell.previous !== null && (
+        <span className="text-muted-foreground">
+          {cell.usual ? 'usually' : 'was'} {show(cell.previous)}
+        </span>
+      )}
       {children && <span className="text-muted-foreground">{children}</span>}
       {weakest && <span className="mt-1 rounded-full bg-foreground px-2 py-0.5 font-semibold whitespace-nowrap text-background">Weakest</span>}
     </span>
@@ -223,7 +227,7 @@ function Figure({ cell, show, weakest, none = 'Not yet', children }: { none?: st
 function HowToRead({ funnel }: { funnel: Pick<Funnel, 'formats'> }) {
   return (
     <p className="max-w-[75ch] text-sm text-muted-foreground">
-      YouTube figures. The steps don't subtract from each other: impressions come from another Google report, with its own
+      YouTube figures. "Usually" is the median of the earlier weeks, scaled to the period. The steps don't subtract from each other: impressions come from another Google report, with its own
       days, and a view from the Shorts feed needs no click.
       {funnel.formats.includes('shorts') && " A Short's click rate only counts thumbnails seen outside that feed."}
     </p>
@@ -231,7 +235,7 @@ function HowToRead({ funnel }: { funnel: Pick<Funnel, 'formats'> }) {
 }
 
 const compares = ({ steps, subscribers }: Funnel) =>
-  subscribers.change !== null || Object.values(steps).some((step) => step.long.change !== null || step.shorts.change !== null)
+  subscribers.previous !== null || Object.values(steps).some((step) => step.long.previous !== null || step.shorts.previous !== null)
 
 /** What to do about the channel as a whole; Advice speaks about single videos. */
 function NextSteps({ channel }: { channel: GrowthChannel }) {
@@ -244,7 +248,7 @@ function NextSteps({ channel }: { channel: GrowthChannel }) {
         <p className="text-muted-foreground">
           {compares(channel.funnel!)
             ? 'None: a next step only follows from a step that moved by 15% or more and that a video can show.'
-            : 'None yet: a next step comes once a step can be compared with the days before.'}
+            : 'None yet: a next step comes once a step can be compared.'}
         </p>
       ) : (
         <ul className="flex flex-col gap-3">

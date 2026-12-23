@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from statistics import median
 
-from viewflare import features, overview
+from viewflare import features, history, overview
 from viewflare.history import DAY, SCORE_MIN_PEERS, epoch
 from viewflare.videos import QUOTA_TIMEZONE
 
@@ -170,6 +170,7 @@ def _best(videos: list[overview.Video], now: int) -> dict | None:
             if (
                 video.score is not None
                 and video.score >= BEST_SCORE
+                and history.stands_out(video.score, video.score_low, video.score_high) > 0
                 and video.duration
                 and 2 * DAY <= now - video.published < RECENT
                 and now - video.synced <= FRESH

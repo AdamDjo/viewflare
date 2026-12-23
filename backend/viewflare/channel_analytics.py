@@ -17,7 +17,7 @@ import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlencode
 
-from viewflare import features, google, studio
+from viewflare import features, google, studio, verdict
 from viewflare.config import Settings
 from viewflare.vault import VaultError
 
@@ -107,25 +107,26 @@ def window(
 
 
 def period_figures(conn: sqlite3.Connection, account_ids: list[int], days: int) -> dict | None:
-    """Views and net subscribers of the last `days` days Google knows about, and the views of
-    the `days` before. None unless every one of these accounts has figures from Google.
+    """Views and net subscribers of the last `days` days Google knows about, and the views
+    `days` days usually bring (see `verdict.usual`). None unless every one of these accounts
+    has figures from Google.
 
-    Both periods end on the last available day (`through`), one to two days ago. `covered`
-    is False when the history starts after the earlier period does.
+    The period ends on the last available day (`through`), one to two days ago. `usual` is
+    None while the history before the period is too short.
     """
     found = window(conn, account_ids, days)
     if found is None:
         return None
-    first, before, start, end = found
+    first, _, start, end = found
     marks = ", ".join("?" * len(account_ids))
+    since = start - timedelta(days=verdict.USUAL_WEEKS * 7)
     rows = conn.execute(
         "SELECT day, SUM(views) AS views, SUM(subscribers_gained) AS gained, "
         "SUM(subscribers_lost) AS lost FROM channel_analytics_days "
         f"WHERE account_id IN ({marks}) AND day BETWEEN ? AND ? GROUP BY day",
-        [*account_ids, before.isoformat(), end.isoformat()],
+        [*account_ids, since.isoformat(), end.isoformat()],
     ).fetchall()
     current = [row for row in rows if row["day"] >= start.isoformat()]
-    previous = [row for row in rows if row["day"] < start.isoformat()]
 
     def total(found: list, column: str) -> int | None:
         """A day without a row had no activity; rows without the figure say nothing."""
@@ -141,11 +142,10 @@ def period_figures(conn: sqlite3.Connection, account_ids: list[int], days: int) 
     ]
     return {
         "through": end.isoformat(),
+        "start": start.isoformat(),
         "views": total(current, "views"),
-        "previous_views": total(previous, "views"),
-        "covered": first <= before,
-        # The first day both periods can be filled, should the history not reach yet.
-        "comparable_from": first + timedelta(days=2 * days - 1),
+        "usual": verdict.usual({row["day"]: row["views"] for row in rows}, first, start, days),
+        "comparable_from": ready if (ready := verdict.comparable_from(first, days)) > end else None,
         "net_subscribers": None if gained is None or lost is None else gained - lost,
         "daily_views": [[day, by_day.get(day, 0)] for day in curve],
     }

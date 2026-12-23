@@ -123,10 +123,17 @@ def only(client, channel) -> dict:
     return card
 
 
+def cell(value, previous, *, change=None, move=None) -> dict:
+    """A count as the API gives it, compared with the usual."""
+    return {"value": value, "previous": previous, "change": change, "move": move, "usual": True}
+
+
 def two_weeks(db, account, *, previous: dict, current: dict, format="video") -> None:
-    """One row of history before both periods, then one in each."""
-    db.days(account, 14, format=format)
-    db.days(account, 10, format=format, **previous)
+    """Four usual weeks of `previous` before the period, the last one being the period before,
+    then `current`."""
+    db.days(account, 34, format=format)
+    for back in (31, 24, 17, 10):
+        db.days(account, back, format=format, **previous)
     db.days(account, 0, format=format, **current)
 
 
@@ -140,23 +147,26 @@ def test_each_step_is_compared_with_the_period_before_and_the_worst_is_marked(cl
         previous={"views": 1000, "watched": 50.0, "gained": 30},
         current={"views": 800, "watched": 49.0, "gained": 12, "lost": 1},
     )
-    db.reach(account, "old", 14, 0, 0)
-    db.reach(account, "old", 10, 4000, 0.05)
+    db.reach(account, "old", 34, 0, 0)
+    for back in (31, 24, 17, 10):
+        db.reach(account, "old", back, 4000, 0.05)
     db.reach(account, "new", 0, 3000, 0.02)
 
     funnel = only(client, channel)["funnel"]
 
     steps = funnel["steps"]
-    assert steps["shown"]["long"] == {"value": 3000, "previous": 4000, "change": -0.25}
+    assert steps["shown"]["long"] == cell(3000, 4000, change=-0.25, move=-0.25)
     assert steps["clicked"]["long"]["value"] == pytest.approx(0.02)
-    assert steps["clicked"]["long"]["change"] == pytest.approx(-0.6)
+    # A rate has no percentage: the two figures say it.
+    assert steps["clicked"]["long"]["change"] is None
+    assert steps["clicked"]["long"]["move"] == pytest.approx(-0.6)
     assert steps["clicked"]["long"]["clicks"] == pytest.approx(60)
-    assert steps["views"]["long"] == {"value": 800, "previous": 1000, "change": -0.2, "share": 1}
-    assert steps["watched"]["long"]["change"] == pytest.approx(-0.02)
-    # 30 before, 11 now.
-    assert funnel["subscribers"] == {"value": 11, "previous": 30, "change": -0.633}
+    assert steps["views"]["long"] == cell(800, 1000, change=-0.2, move=-0.2) | {"share": 1}
+    assert steps["watched"]["long"]["move"] == pytest.approx(-0.02)
+    # 30 usually, 11 now: too small a base for a percentage.
+    assert funnel["subscribers"] == cell(11, 30, move=-0.633)
     assert funnel["weakest"] == {"step": "subscribers", "format": None}
-    assert funnel["summary"] == ("Weakest step: net subscribers, down 63% on the 7 days before.")
+    assert funnel["summary"] == ("Weakest step: net subscribers, +11, usually +30.")
     assert funnel["formats"] == ["long"]
 
 
@@ -213,8 +223,8 @@ def test_without_a_previous_period_nothing_is_compared_and_the_day_is_said(clien
     assert funnel["subscribers"]["change"] is None
     assert funnel["weakest"] is None and card["actions"] == []
     assert funnel["summary"].startswith("Not enough to compare yet")
-    # History from Dec 15: 14 days of it are there on Dec 28.
-    assert any("Compared from Dec 28, 2026" in note for note in funnel["notes"])
+    # History from Dec 15: four weeks and a period of it are there on Jan 18.
+    assert any("Compared from Jan 18, 2027" in note for note in funnel["notes"])
     assert any("history starts Dec 15" in note for note in funnel["notes"])
 
 
@@ -264,7 +274,13 @@ def test_a_missing_figure_is_unknown_not_zero(client, db):
 
     funnel = only(client, channel)["funnel"]
 
-    assert funnel["subscribers"] == {"value": None, "previous": None, "change": None}
+    assert funnel["subscribers"] == {
+        "value": None,
+        "previous": None,
+        "change": None,
+        "move": None,
+        "usual": True,
+    }
 
 
 def test_no_move_of_15_percent_says_so_and_offers_nothing(client, db):
@@ -289,7 +305,7 @@ def test_fewer_uploads_are_named_when_views_fall(client, db):
 
     assert action["videoId"] == best
     assert action["finding"] == "Fewer new long videos, and fewer views."
-    assert action["number"] == "1 new against 2; 400 against 1,000 in the 7 days before."
+    assert action["number"] == "1 new against 2 the 7 days before; views 400, usually 1,000."
     assert action["step"].startswith("Publish as often as before")
 
 
@@ -339,7 +355,7 @@ def test_watched_and_subscribers_point_at_videos_of_the_period(client, db):
     actions = only(client, channel)["actions"]
 
     assert [(a["videoId"], a["works"]) for a in actions] == [(liked, False), (early, False)]
-    assert actions[0]["finding"] == "Fewer net subscribers than before."
+    assert actions[0]["finding"] == "Fewer net subscribers than usual."
     assert actions[1]["number"] == "30% against 60% in the 7 days before. This one: 12%."
 
 
@@ -443,13 +459,15 @@ def test_an_unknown_channel_gives_nothing_and_the_period_is_checked(client, db):
 
 
 def shown(db, account, key, previous: tuple[int, float], current: tuple[int, float]) -> None:
-    """One video's impressions and click rate, on the last day of each period."""
-    db.reach(account, key, 7, *previous)
+    """One video's impressions and click rate: each usual week as `previous`, the last one
+    being the period before, then `current`."""
+    for back in (28, 21, 14, 7):
+        db.reach(account, key, back, *previous)
     db.reach(account, key, 0, *current)
 
 
 def reach_history(db, account) -> None:
-    db.reach(account, "seen", 14, 1, 0)
+    db.reach(account, "seen", 34, 1, 0)
 
 
 def overview(client, period="7") -> dict:
@@ -483,7 +501,7 @@ def test_a_click_rate_is_compared_only_on_enough_clicks(client, db, rate, change
 
     cell = only(client, channel)["funnel"]["steps"]["clicked"]["long"]
 
-    assert cell["change"] == (None if change is None else pytest.approx(change, abs=1e-3))
+    assert cell["move"] == (None if change is None else pytest.approx(change, abs=1e-3))
 
 
 def test_a_fall_that_one_video_explains_names_it_and_spares_the_channel(client, db):
@@ -505,7 +523,7 @@ def test_a_fall_that_one_video_explains_names_it_and_spares_the_channel(client, 
     assert action["videoTitle"] == "Video bad"
     assert "the others: 5.0%" in action["number"]
     fix = overview(client)["highlights"]["fix"]
-    assert (fix["video_title"], fix["title"]) == ("Video bad", "Click rate of long videos down 60%")
+    assert (fix["video_title"], fix["title"]) == ("Video bad", "Click rate of long videos down")
 
 
 def test_a_rate_that_fell_while_more_was_shown_and_clicks_held_is_not_weak(client, db):
@@ -533,9 +551,10 @@ def test_overview_gives_the_clearest_rise_and_problem_of_all_channels(client, db
     assert found["compared"] is True
     assert (found["works"]["channel"], found["works"]["title"]) == (
         "Up",
-        "Views of long videos up 200%",
+        "Views of long videos up",
     )
     assert (found["works"]["previous"], found["works"]["value"]) == ("100", "300")
+    assert found["works"]["against"] == "its usual week"
     assert (found["fix"]["channel"], found["fix"]["title"]) == (
         "Down",
         "Views of long videos down 60%",
@@ -563,3 +582,27 @@ def test_a_rise_that_is_ending_is_not_what_works(client, db):
     found = overview(client)["highlights"]
 
     assert found["works"] is None
+
+
+def test_one_empty_earlier_week_does_not_move_the_usual(client, db):
+    channel, account = db.channel()
+    db.days(account, 34)
+    for back in (31, 17, 10):  # nothing at all in the third week before
+        db.days(account, back, views=1000)
+    db.days(account, 0, views=1100)
+
+    cell_ = only(client, channel)["funnel"]["steps"]["views"]["long"]
+
+    assert (cell_["previous"], cell_["change"]) == (1000, 0.1)
+
+
+def test_under_four_earlier_weeks_no_step_is_compared(client, db):
+    channel, account = db.channel()
+    db.days(account, 20, views=100)
+    db.days(account, 10, views=100)
+    db.days(account, 0, views=900)
+
+    funnel = only(client, channel)["funnel"]
+
+    assert funnel["steps"]["views"]["long"]["move"] is None
+    assert funnel["weakest"] is None
