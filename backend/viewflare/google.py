@@ -25,6 +25,8 @@ ANALYTICS_URL = "https://youtubeanalytics.googleapis.com/v2/reports"
 REPORTING_URL = "https://youtubereporting.googleapis.com/v1"
 REPORTING_HOST = "youtubereporting.googleapis.com"
 REACH_REPORT = "channel_reach_basic_a1"
+# The same two metrics, split by traffic source (and device, which ViewFlare sums away).
+REACH_SOURCE_REPORT = "channel_reach_combined_a1"
 
 # Read-only, nothing else. Checked again on the scopes Google says it granted.
 SCOPES = (
@@ -253,17 +255,17 @@ def fetch_analytics(
 # "reach" report, which exists only from the day a reporting job is created.
 
 
-def ensure_reach_job(token: str) -> str:
-    """The ID of this channel's reach reporting job, created on first use."""
+def ensure_reach_job(token: str, report_type: str = REACH_REPORT) -> str:
+    """The ID of this channel's reporting job for a reach report, created on first use."""
     jobs = _json("GET", f"{REPORTING_URL}/jobs", token=token).get("jobs") or []
     for job in jobs:
-        if job.get("reportTypeId") == REACH_REPORT and job.get("id"):
+        if job.get("reportTypeId") == report_type and job.get("id"):
             return job["id"]
     created = _json(
         "POST",
         f"{REPORTING_URL}/jobs",
         token=token,
-        body={"reportTypeId": REACH_REPORT, "name": "ViewFlare reach"},
+        body={"reportTypeId": report_type, "name": f"ViewFlare {report_type}"},
     )
     if not created.get("id"):
         raise GoogleError("Google did not create the reporting job.")
