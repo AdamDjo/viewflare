@@ -1,0 +1,28 @@
+# `docker compose up -d`, then http://localhost:8000. See "Install with Docker" in the README.
+
+name: viewflare
+
+services:
+  viewflare:
+    build: .
+    restart: unless-stopped
+    # Optional: every setting has a default (see .env.example).
+    env_file:
+      - path: .env
+        required: false
+    # These win over .env: the data must stay in the volume.
+    environment:
+      VIEWFLARE_HOST: 0.0.0.0
+      VIEWFLARE_PORT: ${VIEWFLARE_PORT:-8000}
+      VIEWFLARE_DB_PATH: /data/viewflare.db
+      VIEWFLARE_LOCAL_ONLY: ${VIEWFLARE_LOCAL_ONLY:-on}
+    # This computer only. ViewFlare has no login: never remove 127.0.0.1.
+    ports:
+      - "127.0.0.1:${VIEWFLARE_PORT:-8000}:${VIEWFLARE_PORT:-8000}"
+    volumes:
+      - data:/data
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:

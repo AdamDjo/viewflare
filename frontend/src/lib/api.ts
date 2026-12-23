@@ -83,12 +83,16 @@ export type Video = {
   views_24h: number | null
   /** The last 24 hours brought at least twice the video's usual daily views. */
   rising: boolean
-  /** Views against the median of similar videos of the channel at the same age. */
-  score: number | null
-  /** How many videos the score compares with; three are needed. Null when unknown. */
-  score_peers: number | null
-  /** [Unix seconds, views] over the last week; empty until a few hours of history. */
-  trend: [number, number][]
+  /** How it does against the channel's videos of its format, in a word or two. */
+  verdict: {
+    word: string
+    reason: string
+    needs_look: boolean
+    /** The video's figure against the channel's usual; null when there is none to show. */
+    number: string | null
+    /** What to do next; null when nothing honest follows from the finding. */
+    step: string | null
+  }
   /** Figures from Google (Studio); null until the channel is connected and Google has data. */
   studio: StudioFigures | null
 }
@@ -99,6 +103,8 @@ export type StudioFigures = {
   impressions: number | null
   /** Average time watched per view, in seconds. */
   avg_view_seconds: number | null
+  /** Average share of the video watched, in percent (61.5); replays can pass 100. */
+  avg_view_percentage: number | null
   subscribers_gained: number | null
 }
 
@@ -169,37 +175,43 @@ export type TodayItem = {
   action: { label: string; href: string }
 }
 
-/** A channel's card in the lineup. A figure the history cannot support yet is null. */
-export type LineupChannel = {
+export type VerdictWord = 'Growing' | 'Steady' | 'Slowing' | 'Quiet' | 'Too early' | 'No YouTube'
+
+/** A channel on the Summary tab. A figure the history cannot support yet is null. */
+export type ChannelSummary = {
   id: number
   name: string
   avatar_url: string | null
-  momentum: 'up' | 'down' | 'steady' | 'unknown' | 'new' | 'no_youtube'
-  change: number | null
+  /** Where the figures come from; null without a YouTube account. */
+  source: 'google' | 'public' | null
+  /** The last day (YYYY-MM-DD) Google's figures cover; null for public figures. */
+  through: string | null
   /** Views gained over the filter's period. */
   views: number | null
-  /** False when the history starts inside the window. */
+  /** False when the public history starts inside the period. */
   views_complete: boolean
-  video_count: number
-  /** Videos released in the filter's period. */
-  new_videos: number
-  /** [Unix seconds, views gained that day]. */
-  daily_views: [number, number][]
-  star: {
-    label: string
-    title: string
-    thumbnail_url: string | null
-    video_id: number
-    views: number | null
-    score: number | null
-  } | null
-  advice: { title: string; text: string } | null
+  /** Against the period of equal length before; null when that cannot be compared. */
+  change: number | null
+  /** Subscribers gained minus lost; known only with a Google connection. */
+  net_subscribers: number | null
+  verdict: { word: VerdictWord; reason: string }
+  /** [YYYY-MM-DD, views gained that day]. */
+  daily_views: [string, number][]
+  /** The video of the moment. */
+  video: MomentVideo | null
   publishing_time: PublishingTime | null
   subscribers: number | null
-  subscribers_goal: number
-  min_videos: number
   /** Unread emails sent to the channel's alias; null when unknown or turned off. */
   unread_emails: number | null
+}
+
+/** The one video to look at, and why. */
+export type MomentVideo = {
+  video_id: number
+  channel_id: number
+  title: string
+  thumbnail_url: string | null
+  reason: string
 }
 
 export type PublishingTime =
@@ -228,18 +240,26 @@ export type Overview = {
   updated_at: string | null
   next_run_at: string | null
   youtube_accounts: number
-  kpis: {
-    views: number | null
-    views_complete: boolean
-    views_change: number | null
-    published: number
-    published_previous: number
-    published_channels: number
-    channels: number
-    rising: number
-  }
   today: TodayItem[]
-  channels: LineupChannel[]
+  total: OverviewTotal
+  /** Those needing attention first. */
+  channels: ChannelSummary[]
+}
+
+/** The channels added up over the period. A figure names the channels it leaves out. */
+export type OverviewTotal = {
+  views: number | null
+  without_views: string[]
+  /** [YYYY-MM-DD, views gained that day], on the days every counted channel has. */
+  daily_views: [string, number][]
+  /** The video of the moment among all the channels. */
+  video: MomentVideo | null
+  /** Counted, but their history starts inside the period. */
+  partial_views: string[]
+  change: number | null
+  without_change: string[]
+  net_subscribers: number | null
+  without_net_subscribers: string[]
 }
 
 export type VideoDiagnosis = {
@@ -382,7 +402,16 @@ export type TrafficChannel = {
 
 export type TrafficList = { channels: TrafficChannel[] }
 
-export type VideoSort = 'published' | 'views' | 'views_24h' | 'likes' | 'comments'
+export type VideoSort = 'published' | 'views' | 'views_24h' | 'ctr' | 'watched' | 'likes' | 'comments' | 'subs'
+
+/** The chips above the table; `all` is none pressed. */
+export type VideoShow = 'all' | 'look' | 'rising' | 'short' | 'long'
+
+/** Impressions, clicks and click-through rate (a ratio) of one traffic source. */
+export type Reach = { impressions: number; clicks: number; ctr: number | null }
+
+/** A video's reach by source, under the group of its format. */
+export type VideoReach = Record<'long' | 'shorts' | 'unknown', Reach & { sources: (Reach & { source: string; label: string })[] }>
 
 /** Filters, sort and page of the Videos table. Omitted fields use the API's defaults. */
 export type VideoQuery = {
@@ -390,7 +419,7 @@ export type VideoQuery = {
   video_id?: number
   q?: string
   period?: 'all' | '7d' | '28d' | '90d'
-  format?: 'all' | 'short' | 'long'
+  show?: VideoShow
   sort?: VideoSort
   order?: 'desc' | 'asc'
   page?: number
@@ -405,6 +434,8 @@ export type VideoList = {
   /** One page of videos matching the filters. */
   videos: Video[]
   total: number
+  /** How many videos each chip keeps, with the same channel, period and search. */
+  chips: Record<Exclude<VideoShow, 'all'>, number>
   page: number
   per_page: number
 }
@@ -550,9 +581,13 @@ export const api = {
   retention: (videoIds: number[], signal?: AbortSignal) =>
     getJson<RetentionList>(`/retention?${videoIds.map((id) => `video_id=${id}`).join('&')}`, signal),
   /** Comments to answer; reading them spends no API quota. */
-  comments: (signal?: AbortSignal) => getJson<CommentList>('/comments', signal),
+  comments: (signal?: AbortSignal, videoId?: number) =>
+    getJson<CommentList>(videoId ? `/comments?video_id=${videoId}` : '/comments', signal),
   /** Latest title and thumbnail changes; reading them spends no API quota. */
-  changes: (signal?: AbortSignal) => getJson<ChangeList>('/changes', signal),
+  changes: (signal?: AbortSignal, videoId?: number) =>
+    getJson<ChangeList>(videoId ? `/changes?video_id=${videoId}` : '/changes', signal),
+  /** Click-through rate of a video by source; reading it spends no API quota. */
+  reach: (videoId: number, signal?: AbortSignal) => getJson<VideoReach>(`/videos/${videoId}/reach`, signal),
   /** Where views come from, per channel and per video; reading it spends no API quota. */
   traffic: (signal?: AbortSignal) => getJson<TrafficList>('/traffic', signal),
   /** Stored videos; reading them spends no API quota. */

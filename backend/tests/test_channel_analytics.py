@@ -153,7 +153,7 @@ def test_length_decides_only_while_youtube_says_nothing(client, fake_google, tmp
     assert _formats(tmp_path) == {"v1": "video", "v2": None}
 
     def listed(kind: str) -> list[str]:
-        body = client.get(f"/api/videos?format={kind}").json()
+        body = client.get(f"/api/videos?show={kind}").json()
         return [video["platform_id"] for video in body["videos"]]
 
     assert listed("short") == ["v2"]  # a minute long, and YouTube said nothing known

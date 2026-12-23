@@ -189,8 +189,9 @@ def counts(conn: sqlite3.Connection, channel_id: int | None = None) -> tuple[int
     return row["total"], row["questions"]
 
 
-def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
-    """Every active channel with its comments to answer: questions first, then newest."""
+def list_by_channel(conn: sqlite3.Connection, video_id: int | None = None) -> list[dict]:
+    """Every active channel with its comments to answer: questions first, then newest. With
+    `video_id`, only the comments of that video are counted and listed."""
     off = features.disabled_channels(conn, FEATURE)
     channels: dict[int, dict] = {}
     for row in conn.execute(
@@ -230,8 +231,10 @@ def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
             "(SELECT title FROM videos v WHERE v.account_id = c.account_id "
             "AND v.platform_id = c.video_platform_id) AS video_title "
             "FROM comments_to_answer c WHERE c.account_id = ? "
+            "AND (? IS NULL OR c.video_platform_id = "
+            "(SELECT platform_id FROM videos WHERE id = ? AND account_id = c.account_id)) "
             "ORDER BY c.is_question DESC, c.published_at DESC",
-            (row["account_id"],),
+            (row["account_id"], video_id, video_id),
         ):
             channel["total"] += 1
             channel["questions"] += found["is_question"]

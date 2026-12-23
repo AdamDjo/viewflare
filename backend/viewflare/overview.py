@@ -9,9 +9,18 @@ from __future__ import annotations
 import sqlite3
 from bisect import bisect_left
 from dataclasses import dataclass, field
-from statistics import median
+from datetime import UTC, datetime
 
-from viewflare import comments, emails, features, history, launches, publishing_time
+from viewflare import (
+    channel_analytics,
+    comments,
+    emails,
+    features,
+    history,
+    launches,
+    publishing_time,
+    verdict,
+)
 from viewflare.history import DAY, HOUR
 from viewflare.launch_history import estimates as launch_estimates
 
@@ -23,7 +32,7 @@ MONTH = 30 * DAY
 BOUNDARY_GAP = 2 * DAY
 END_GAP = DAY
 
-TODAY_LIMIT = 5
+TODAY_LIMIT = 3
 LAUNCH_AGE = 2 * DAY
 SINKING_MAX_AGE = 7 * DAY
 # Younger than this, a handful of views swings the score too much to call a video slow.
@@ -31,16 +40,10 @@ SINKING_MIN_AGE = 6 * HOUR
 SINKING_SCORE = 0.6
 
 # A channel needs this many videos before it has a "normal" to compare with.
-MIN_VIDEOS = 3
+MIN_VIDEOS = verdict.MIN_VIDEOS
 # Month over month, a change within this share reads as steady.
-STEADY = 0.15
-GOAL_SUBSCRIBERS = 1000
+STEADY = verdict.STEADY
 
-# Advice compares settled videos only: a video released yesterday has not had its views yet.
-ADVICE_MIN_AGE = WEEK
-ADVICE_MIN_GROUP = 3
-ADVICE_FORMAT_RATIO = 1.5
-ADVICE_BUCKET_RATIO = 1.3
 # Label, whether it holds Shorts, and the lengths it covers.
 BUCKETS = (
     ("Shorts", True, 0, 10**9),
@@ -199,22 +202,6 @@ def _tracked_since(videos: list[Video]) -> int | None:
             start = video.points[0][0]
             first[video.account_id] = min(start, first.get(video.account_id, start))
     return max(first.values()) if first else None
-
-
-def _kpis(videos: list[Video], channels: int, now: int, window: int) -> dict:
-    current = total_gain(videos, now - window, now)
-    previous = total_gain(videos, now - 2 * window, now - window)
-    published = [video for video in videos if video.published > now - window]
-    return {
-        "views": current[0] if videos else None,
-        "views_complete": current[1],
-        "views_change": _change(current, previous),
-        "published": len(published),
-        "published_previous": sum(now - 2 * window < v.published <= now - window for v in videos),
-        "published_channels": len({video.channel_id for video in published}),
-        "channels": channels,
-        "rising": sum(video.rising for video in videos),
-    }
 
 
 def _age_text(seconds: int) -> str:
@@ -409,73 +396,38 @@ def _times(ratio: float) -> str:
     return f"{ratio:.1f}".removesuffix(".0")
 
 
-def advice(videos: list[Video], now: int) -> dict:
-    """One line on what works for a channel, from simple comparisons of its settled videos."""
-    settled = [
-        v
-        for v in videos
-        if v.views is not None and v.duration is not None and now - v.published >= ADVICE_MIN_AGE
-    ]
-    if len(settled) < ADVICE_MIN_GROUP:
-        return {
-            "title": "Next step",
-            "text": f"ViewFlare compares formats once {ADVICE_MIN_GROUP} videos are over "
-            "a week old.",
-        }
-    shorts = [v.views for v in settled if v.is_short]
-    longs = [v.views for v in settled if not v.is_short]
-    if min(len(shorts), len(longs)) >= ADVICE_MIN_GROUP:
-        short, long = median(shorts), median(longs)
-        for better, worse, text in (
-            (long, short, "Long videos get about {}× the views of your Shorts here."),
-            (short, long, "Shorts get about {}× the views of your long videos here."),
-        ):
-            if worse > 0 and better / worse >= ADVICE_FORMAT_RATIO:
-                return {"title": "Make more of this", "text": text.format(_times(better / worse))}
-    typical = median(v.views for v in settled)
-    best: tuple[float, str] | None = None
-    for label, *bucket in BUCKETS:
-        group = [v.views for v in settled if v.in_bucket(*bucket)]
-        if typical > 0 and ADVICE_MIN_GROUP <= len(group) < len(settled):
-            ratio = median(group) / typical
-            if ratio >= ADVICE_BUCKET_RATIO and (best is None or ratio > best[0]):
-                best = ratio, label
-    if best:
-        return {
-            "title": "Make more of this",
-            "text": f"{best[1]} get about {_times(best[0])}× your channel's typical views.",
-        }
-    return {
-        "title": "Next step",
-        "text": "No format or length stands out yet. Try a different length and compare.",
-    }
-
-
-def _star(videos: list[Video], now: int) -> dict | None:
-    """The month's video furthest above the channel's normal; without a score, the most viewed."""
-    recent = [v for v in videos if v.published > now - MONTH]
+def _moment(videos: list[Video], now: int, days: int) -> dict | None:
+    """The one video to look at: the fastest rising one; else the period's video furthest
+    above the channel's normal; else the most viewed."""
+    rising = [v for v in videos if v.rising]
+    recent = [v for v in videos if v.published > now - days * DAY]
     scored = [v for v in recent if v.score is not None]
-    if scored:
-        label, best = "Star of the month", max(scored, key=lambda v: v.score)
+    viewed = [v for v in recent if v.views is not None]
+    if rising:
+        best = max(rising, key=lambda v: v.views_24h or 0)
+        reason = f"Rising now: +{_count(best.views_24h or 0, 'view')} in 24 h"
+    elif scored:
+        best = max(scored, key=lambda v: v.score)
+        reason = f"×{best.score:.1f} your normal · published in the last {days} days"
     else:
-        pool = recent or videos
-        viewed = [v for v in pool if v.views is not None]
-        if not viewed:
+        pool = viewed or [v for v in videos if v.views is not None]
+        if not pool:
             return None
-        label = "Star of the month" if recent else "Most viewed ever"
-        best = max(viewed, key=lambda v: v.views)
+        best = max(pool, key=lambda v: v.views)
+        when = f"of the last {days} days" if viewed else "ever"
+        reason = f"Most viewed {when}: {_count(best.views, 'view')}"
     return {
-        "label": label,
+        "video_id": best.id,
+        "channel_id": best.channel_id,
         "title": best.title,
         "thumbnail_url": best.thumbnail_url,
-        "video_id": best.id,
-        "views": best.views,
-        "score": best.score if scored else None,
+        "reason": reason,
     }
 
 
-def _daily_views(videos: list[Video], now: int, days_back: int) -> list[list[int]]:
-    """[end of day, views gained that day] for each of the last days the history covers."""
+def _daily_views(videos: list[Video], now: int, days_back: int) -> list[list]:
+    """[day, views gained in the 24 h ending that day] for each of the last days the public
+    history covers."""
     since = _tracked_since(videos)
     if since is None:
         return []
@@ -485,57 +437,131 @@ def _daily_views(videos: list[Video], now: int, days_back: int) -> list[list[int
         if end - DAY >= since:
             value, complete = total_gain(videos, end - DAY, end)
             if complete and value is not None:
-                days.append([end, value])
+                days.append([datetime.fromtimestamp(end, UTC).date().isoformat(), value])
     return days
 
 
+def _public_figures(videos: list[Video], now: int, days: int) -> dict:
+    """The same figures as `channel_analytics.period_figures`, from the public view counts
+    ViewFlare has recorded. They know nothing about subscribers lost."""
+    window = days * DAY
+    current = total_gain(videos, now - window, now)
+    previous = total_gain(videos, now - 2 * window, now - window)
+    since = _tracked_since(videos)
+    ready = None if since is None else datetime.fromtimestamp(since + 2 * window, UTC).date()
+    today = datetime.fromtimestamp(now, UTC).date()
+    return {
+        "comparable_from": ready if ready and ready > today else None,
+        "through": None,
+        "views": current[0] if videos else None,
+        "views_complete": current[1],
+        "previous_views": previous[0],
+        "covered": bool(videos) and current[1] and previous[1],
+        "net_subscribers": None,
+        "daily_views": _daily_views(videos, now, days),
+    }
+
+
 def _card(
+    conn: sqlite3.Connection,
     channel: sqlite3.Row,
     accounts: list[sqlite3.Row],
     videos: list[Video],
     now: int,
+    *,
+    days: int,
+    studio: bool = True,
     show_emails: bool = True,
     show_publishing_time: bool = True,
-    days: int = 30,
 ) -> dict:
-    window = days * DAY
-    current = total_gain(videos, now - window, now)
-    change = _change(current, total_gain(videos, now - 2 * window, now - window))
+    google = (
+        channel_analytics.period_figures(conn, [a["id"] for a in accounts], days)
+        if studio
+        else None
+    )
+    # One source or the other: a comparison never mixes them.
+    figures = google | {"views_complete": True} if google else _public_figures(videos, now, days)
+    change = None
     if not accounts:
-        momentum = "no_youtube"
-    elif len(videos) < MIN_VIDEOS:
-        momentum = "new"
-    elif change is None:
-        momentum = "unknown"
-    elif change >= STEADY:
-        momentum = "up"
-    elif change <= -STEADY:
-        momentum = "down"
+        word, reason = verdict.NO_YOUTUBE, "This channel has no YouTube account."
     else:
-        momentum = "steady"
+        word, reason = verdict.of(
+            videos=len(videos),
+            current=figures["views"],
+            previous=figures["previous_views"],
+            covered=figures["covered"],
+            days=days,
+            ready=None if figures["covered"] else figures["comparable_from"],
+        )
+        # A verdict that does not compare the two periods must not show a percentage either.
+        compared = word in (verdict.GROWING, verdict.STEADY_WORD, verdict.SLOWING)
+        if compared and figures["previous_views"]:
+            change = round(figures["views"] / figures["previous_views"] - 1, 3)
     counts = [account["subscribers"] for account in accounts]
-    enough = len(videos) >= MIN_VIDEOS
     return {
         "id": channel["id"],
         "name": channel["name"],
         "avatar_url": channel["avatar_url"],
-        "momentum": momentum,
+        "source": None if not accounts else "google" if google else "public",
+        # The last day Google's figures cover; None for the public ones.
+        "through": figures["through"],
+        "views": figures["views"] if accounts else None,
+        "views_complete": figures["views_complete"],
         "change": change,
-        "views": current[0] if videos else None,
-        "views_complete": current[1],
-        "video_count": len(videos),
-        "new_videos": sum(v.published > now - window for v in videos),
-        "daily_views": _daily_views(videos, now, days),
-        "star": _star(videos, now) if enough else None,
-        "advice": advice(videos, now) if enough else None,
+        "net_subscribers": figures["net_subscribers"],
+        "verdict": {"word": word, "reason": reason},
+        "daily_views": figures["daily_views"],
+        "video": _moment(videos, now, days),
         "publishing_time": (
             publishing_time.recommend(videos, now) if accounts and show_publishing_time else None
         ),
         "subscribers": sum(counts) if counts and None not in counts else None,
-        "subscribers_goal": GOAL_SUBSCRIBERS,
-        "min_videos": MIN_VIDEOS,
         # None until the mailbox was read, and while the feature is off for the channel.
         "unread_emails": channel["emails_unread"] if show_emails else None,
+        # The two periods, when they can be compared; only the total uses them.
+        "compared": (
+            (figures["views"], figures["previous_views"])
+            if accounts and figures["covered"]
+            else None
+        ),
+    }
+
+
+def _total_daily(cards: list[dict]) -> list[list]:
+    """The curves of the channels counted in the views, added up on the days they all have:
+    a day one of them lacks would be a false sum."""
+    curves = [dict(card["daily_views"]) for card in cards]
+    if not curves:
+        return []
+    days = sorted(set.intersection(*(set(curve) for curve in curves)))
+    return [[day, sum(curve[day] for curve in curves)] for day in days]
+
+
+def _total(cards: list[dict]) -> dict:
+    """The channels added up. A figure a channel lacks is never counted as zero: the channel is
+    named instead. Takes `compared` off the cards."""
+    pairs = [(card, card.pop("compared")) for card in cards]
+    viewed = [card for card in cards if card["views"] is not None]
+    subscribed = [card for card in cards if card["net_subscribers"] is not None]
+    compared = [pair for _, pair in pairs if pair is not None]
+    previous = sum(pair[1] for pair in compared)
+    return {
+        "views": sum(card["views"] for card in viewed) if viewed else None,
+        "without_views": [card["name"] for card in cards if card["views"] is None],
+        "daily_views": _total_daily(viewed),
+        # Counted, but the history starts inside the period.
+        "partial_views": [card["name"] for card in viewed if not card["views_complete"]],
+        # Over the same channels on both sides.
+        "change": (
+            round(sum(pair[0] for pair in compared) / previous - 1, 3) if previous else None
+        ),
+        "without_change": [card["name"] for card, pair in pairs if pair is None],
+        "net_subscribers": (
+            sum(card["net_subscribers"] for card in subscribed) if subscribed else None
+        ),
+        "without_net_subscribers": [
+            card["name"] for card in cards if card["net_subscribers"] is None
+        ],
     }
 
 
@@ -614,27 +640,30 @@ def build(
     names = {channel["id"]: channel["name"] for channel in channels}
     emails_off = features.disabled_channels(conn, emails.FEATURE)
     publishing_time_off = features.disabled_channels(conn, publishing_time.FEATURE)
+    studio_off = features.disabled_channels(conn, channel_analytics.FEATURE)
     cards = [
         _card(
+            conn,
             channel,
             [a for a in accounts if a["channel_id"] == channel["id"]],
             [v for v in videos if v.channel_id == channel["id"]],
             now,
+            days=days,
+            studio=channel["id"] not in studio_off,
             show_emails=channel["id"] not in emails_off,
             show_publishing_time=channel["id"] not in publishing_time_off,
-            days=days,
         )
         for channel in channels
     ]
-    # Billing: channels with enough videos first, then by views gained over the period.
-    cards.sort(key=lambda c: (c["video_count"] < MIN_VIDEOS, -(c["views"] or 0)))
+    # What needs attention first, not the biggest channel: see `verdict.ORDER`.
+    cards.sort(key=lambda c: verdict.rank(c["verdict"]["word"], c["change"]))
+    total = _total(cards)
     synced = [a["videos_synced_at"] for a in accounts if a["videos_synced_at"]]
     return {
         # The oldest refresh among the accounts: no figure on the page is older than this.
         "updated_at": min(synced) if synced else None,
         "next_run_at": auto_refresh["next_run_at"],
         "youtube_accounts": len(accounts),
-        "kpis": _kpis(videos, len(channels), now, days * DAY),
         "today": _today(
             videos,
             accounts,
@@ -649,5 +678,6 @@ def build(
                 launch_estimates(conn),
             ),
         ),
+        "total": total | {"video": _moment(videos, now, days)},
         "channels": cards,
     }

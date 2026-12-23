@@ -55,29 +55,6 @@ def test_gain_over_a_week(age, points, expected):
     assert overview.gain(make_video(age, points), NOW - 7 * DAY, NOW) == expected
 
 
-def test_advice_prefers_the_format_with_more_views():
-    videos = [make_video(20 * DAY, views=300) for _ in range(3)]
-    videos += [make_video(20 * DAY, views=100, duration=30) for _ in range(3)]
-
-    assert overview.advice(videos, NOW) == {
-        "title": "Make more of this",
-        "text": "Long videos get about 3× the views of your Shorts here.",
-    }
-
-
-def test_advice_finds_the_best_length():
-    videos = [make_video(20 * DAY, views=300, duration=600) for _ in range(3)]
-    videos += [make_video(20 * DAY, views=100, duration=1200) for _ in range(4)]
-
-    assert "8 to 15 minutes get about 3×" in overview.advice(videos, NOW)["text"]
-
-
-def test_advice_waits_for_settled_videos():
-    videos = [make_video(DAY) for _ in range(5)]
-
-    assert "over a week old" in overview.advice(videos, NOW)["text"]
-
-
 def test_a_video_without_a_view_count_does_not_block_totals():
     counted = make_video(3 * DAY, {0: 70})
     hidden = make_video(30 * DAY, views=None)
@@ -145,7 +122,6 @@ def test_empty_overview(tmp_path):
         body = client.get("/api/overview").json()
 
     assert (body["channels"], body["today"], body["updated_at"]) == ([], [], None)
-    assert body["kpis"]["views"] is None
 
 
 def test_overview_respects_the_publishing_time_switch_per_channel(tmp_path):
@@ -178,23 +154,21 @@ def test_overview_reads_only_the_database(tmp_path, fake_youtube):
         body = client.get("/api/overview").json()
 
     assert len(fake_youtube.calls) == calls
-    assert [item["kind"] for item in body["today"]] == ["rising", "sinking", "launch", "problem"]
-    assert body["today"][-1]["title"] == "Automatic refresh is off"
-    lore, raid = body["channels"]  # enough videos first
-    assert (lore["name"], lore["video_count"], lore["star"]["score"]) == ("Lore", 3, 0.3)
-    assert (raid["momentum"], raid["star"], raid["advice"]) == ("new", None, None)
-    assert body["kpis"]["published"] == 2
-    assert body["kpis"]["rising"] == 1
-    assert body["kpis"]["views_change"] is None  # no two weeks of history yet
+    assert [item["kind"] for item in body["today"]] == ["rising", "sinking", "launch"]
+    cards = {card["name"]: card for card in body["channels"]}
+    assert cards["Lore"]["video"]["reason"] == "Rising now: +120 views in 24 h"
+    assert cards["Raid"]["verdict"]["reason"] == "1 of the 3 videos needed to compare."
+    lore = cards["Lore"]  # no two periods of history yet: nothing to compare
+    assert (lore["source"], lore["change"], lore["net_subscribers"]) == ("public", None, None)
     assert body["updated_at"] is not None
 
 
-def test_today_puts_a_refused_key_first_and_keeps_five_lines(tmp_path, fake_youtube):
+def test_today_puts_a_refused_key_first_and_keeps_three_lines(tmp_path, fake_youtube):
     fake_youtube.uploads[LORE] += [
         video_item(f"n{i}", iso(NOW - HOUR), viewCount="1") for i in range(8)
     ]
     settings = Settings(db_path=tmp_path / "viewflare.db", youtube_api_key="test-key")
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://localhost") as client:
         add_channel(tmp_path, "Lore", LORE)
         client.post("/api/videos/refresh")
         connection = connect(tmp_path / "viewflare.db")
@@ -280,9 +254,7 @@ def test_overview_follows_the_channel_and_period_filter(tmp_path, fake_youtube):
 
     assert [card["id"] for card in one["channels"]] == [lore]
     assert {item["channel_id"] for item in one["today"]} <= {lore, None}
-    assert one["kpis"]["channels"] == 1
     assert {card["id"] for card in everything["channels"]} == {raid, lore}
-    assert everything["kpis"]["published"] >= one["kpis"]["published"]
     assert refused == 422
 
 

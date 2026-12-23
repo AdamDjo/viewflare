@@ -105,7 +105,8 @@ def fake_youtube(monkeypatch):
 
 def make_client(tmp_path, api_key: str = "test-key") -> TestClient:
     return TestClient(
-        create_app(Settings(db_path=tmp_path / "viewflare.db", youtube_api_key=api_key))
+        create_app(Settings(db_path=tmp_path / "viewflare.db", youtube_api_key=api_key)),
+        base_url="http://localhost",
     )
 
 
@@ -408,10 +409,10 @@ def test_filter_by_period(table):
 
 
 def test_shorts_are_three_minutes_or_less(table):
-    shorts = table.get("/api/videos?format=short").json()
+    shorts = table.get("/api/videos?show=short").json()
     assert sorted(ids(shorts)) == ["raid_100%", "short"]
     assert all(video["is_short"] for video in shorts["videos"])
-    assert sorted(ids(table.get("/api/videos?format=long").json())) == ["boss", "old"]
+    assert sorted(ids(table.get("/api/videos?show=long").json())) == ["boss", "old"]
 
 
 def test_sort_by_a_count_puts_hidden_counts_last(table):
@@ -433,7 +434,7 @@ def test_pages(table):
 
 
 @pytest.mark.parametrize(
-    "params", ["sort=title", "order=up", "page=0", "per_page=500", "period=2d", "format=live"]
+    "params", ["sort=title", "order=up", "page=0", "per_page=500", "period=2d", "show=live"]
 )
 def test_unknown_filters_are_refused(table, params):
     assert table.get(f"/api/videos?{params}").status_code == 422
