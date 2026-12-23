@@ -15,7 +15,8 @@ const RELOAD_MS = 60_000
 const dates = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' })
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
 
-function CommentRow({ comment }: { comment: CommentToAnswer }) {
+/** One comment waiting for an answer; its video's title is left out on the video's own page. */
+export function CommentRow({ comment, onVideoPage = false }: { comment: CommentToAnswer; onVideoPage?: boolean }) {
   return (
     <li className="grid gap-x-4 gap-y-2 border-b px-4 py-3 last:border-b-0 hover:bg-muted min-[761px]:grid-cols-[1fr_auto] min-[761px]:items-start">
       <div className="min-w-0">
@@ -26,8 +27,8 @@ function CommentRow({ comment }: { comment: CommentToAnswer }) {
           <span className="font-semibold text-foreground">{comment.author}</span>
           {' · '}
           {dates.format(new Date(comment.published_at))}
-          {' · on '}
-          {comment.video_id === null ? (
+          {!onVideoPage && ' · on '}
+          {onVideoPage ? null : comment.video_id === null ? (
             <span className="italic">{comment.video_title}</span>
           ) : (
             <a href={appHref(`#/videos/${comment.video_id}`)} className="rounded-sm italic underline-offset-2 hover:underline">

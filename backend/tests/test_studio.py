@@ -249,6 +249,7 @@ def test_callback_stores_encrypted_tokens_and_fetches_studio_metrics(client, fak
         "ctr": pytest.approx(0.08),
         "impressions": 4000,
         "avg_view_seconds": 312.5,
+        "avg_view_percentage": 61.5,
         "subscribers_gained": 14,
     }
     assert by_id["v2"]["ctr"] == pytest.approx(0.005)

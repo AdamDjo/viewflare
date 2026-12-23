@@ -1,8 +1,10 @@
+import { useState } from 'react'
 import { Clapperboard } from 'lucide-react'
 
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { Video } from '@/lib/api'
-import { duration, numbers, SCORE_MIN_PEERS, scores } from '@/lib/format'
+import { duration, numbers } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 /** The thumbnail with the length in its corner. */
 export function Thumbnail({ video }: { video: Video }) {
@@ -24,65 +26,49 @@ export function Thumbnail({ video }: { video: Video }) {
   )
 }
 
-/** A figure from Google, or the reason there is none. */
-export function Studio({
-  value,
-  connected,
-  format,
-}: {
-  value: number | null | undefined
-  connected: boolean
-  format: (value: number) => string
-}) {
-  if (value !== null && value !== undefined) return <>{format(value)}</>
+/** A figure that is not there; the page says why once. */
+export function Missing() {
   return (
-    <Unknown
-      reason={
-        connected
-          ? 'Google has no figure yet. It arrives 1 to 2 days after release; click rate counts from the day Google was connected.'
-          : 'Studio stats are missing for this channel: click-through rate, watch time and subscribers gained per video. Connect Google from Settings.'
-      }
-    />
-  )
-}
-
-/** A figure ViewFlare can't give yet, with the reason on hover and for screen readers. */
-export function Unknown({ reason }: { reason: string }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        {/* Focusable, so keyboard users get the reason too; not a button: nothing happens on click. */}
-        <span tabIndex={0} className="cursor-help text-muted-foreground">
-          <span aria-hidden="true">—</span>
-          <span className="sr-only">{reason}</span>
-        </span>
-      </TooltipTrigger>
-      <TooltipContent>{reason}</TooltipContent>
-    </Tooltip>
-  )
-}
-
-export function Score({ video }: { video: Video }) {
-  const peers = video.score_peers ?? 0
-  if (video.score === null) {
-    const reason =
-      peers < SCORE_MIN_PEERS
-        ? `Needs ${SCORE_MIN_PEERS} comparable videos tracked at the same age, ${peers} so far`
-        : 'Comparable videos had no views at this age'
-    return <Unknown reason={reason} />
-  }
-  const meaning = `${scores.format(video.score)} times the typical views of ${peers} similar videos at the same age`
-  return (
-    <span title={meaning}>
-      <span aria-hidden="true">×{scores.format(video.score)}</span>
-      <span className="sr-only">{meaning}</span>
+    <span className="text-muted-foreground">
+      <span aria-hidden="true">–</span>
+      <span className="sr-only">not available</span>
     </span>
   )
 }
 
-/** A small line of the views over the last week, drawn to its own scale. */
+/** The verdict in a word or two; its reason on hover, focus or tap. */
+export function Verdict({ verdict, className }: { verdict: Video['verdict']; className?: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Tooltip open={open} onOpenChange={setOpen}>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          // A tap has no hover: it must open the reason, where the tooltip would close.
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            event.preventDefault()
+            setOpen(true)
+          }}
+          className={cn(
+            'rounded-full border border-border px-2.5 py-0.5 text-sm font-semibold whitespace-nowrap hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+            verdict.word === 'Rising' && 'text-rising',
+            verdict.word === 'Too early' && 'font-normal text-muted-foreground',
+            className,
+          )}
+        >
+          {verdict.word}
+          <span className="sr-only">: {verdict.reason}</span>
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{verdict.reason}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** A small line of the views over the last week, drawn to its own scale; nothing before 3 hours of history. */
 export function Trend({ points }: { points: [number, number][] }) {
-  if (points.length < 2) return <Unknown reason="The trend needs 3 hours of history" />
+  if (points.length < 2) return null
   const [start, first] = points[0]
   const [end, last] = points[points.length - 1]
   const values = points.map(([, views]) => views)

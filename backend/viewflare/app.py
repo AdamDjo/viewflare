@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import json
 import sqlite3
 import time
 from collections.abc import AsyncIterator
@@ -37,6 +38,7 @@ from viewflare import (
     search_terms,
     studio,
     traffic,
+    video_verdict,
     videos,
     youtube,
 )
@@ -250,6 +252,8 @@ VIDEO_SORTS = {
     "views_24h": VIEWS_24H,
     "likes": "videos.likes",
     "comments": "videos.comments",
+    "ctr": "s.ctr",
+    "watched": "s.avg_view_percentage",
 }
 VIDEO_PERIODS = {"7d": 7, "28d": 28, "90d": 90}
 
@@ -262,8 +266,11 @@ class VideoQuery(BaseModel):
     video_id: int | None = None
     q: str = ""
     period: Literal["all", "7d", "28d", "90d"] = "all"
-    format: Literal["all", "short", "long"] = "all"
-    sort: Literal["published", "views", "views_24h", "likes", "comments"] = "published"
+    # The chip pressed above the table.
+    show: Literal["all", "look", "rising", "short", "long"] = "all"
+    sort: Literal["published", "views", "views_24h", "likes", "comments", "ctr", "watched"] = (
+        "published"
+    )
     order: Literal["desc", "asc"] = "desc"
     page: int = Field(1, ge=1)
     per_page: int = Field(VIDEOS_PER_PAGE, ge=1, le=100)
@@ -341,13 +348,26 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
     if query.period != "all":
         where.append("videos.published_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)")
         params.append(f"-{VIDEO_PERIODS[query.period]} days")
-    if query.format == "short":
-        where.append(history.IS_SHORT_SQL)
-    elif query.format == "long":
-        where.append(f"NOT {history.IS_SHORT_SQL}")
+    verdicts = video_verdict.judge(conn, account_ids, int(datetime.now(UTC).timestamp()), _FRESH)
+    # What each chip keeps of the videos matching the channel, the period and the search,
+    # so its count is what a click on it shows.
+    matching = conn.execute(
+        f"SELECT id, {history.IS_SHORT_SQL} AS short, ({_FRESH}) AND videos.rising AS rising "
+        f"FROM videos WHERE {' AND '.join(where)}",
+        params,
+    ).fetchall()
+    chips = {
+        "look": [row["id"] for row in matching if verdicts[row["id"]].needs_look],
+        "rising": [row["id"] for row in matching if row["rising"]],
+        "short": [row["id"] for row in matching if row["short"] == 1],
+        "long": [row["id"] for row in matching if row["short"] == 0],
+    }
+    if query.show != "all":
+        where.append("videos.id IN (SELECT value FROM json_each(?))")
+        params.append(json.dumps(chips[query.show]))
     condition = " AND ".join(where)
 
-    total = conn.execute(f"SELECT count(*) FROM videos WHERE {condition}", params).fetchone()[0]
+    total = len(matching if query.show == "all" else chips[query.show])
     column = VIDEO_SORTS[query.sort]
     direction = "DESC" if query.order == "desc" else "ASC"
     rows = conn.execute(
@@ -357,7 +377,8 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         f"{VIEWS_24H} AS views_24h, ({_FRESH}) AND videos.rising AS rising, "
         "videos.score, videos.score_peers, s.ctr AS studio_ctr, "
         "s.impressions AS studio_impressions, s.avg_view_seconds AS studio_avg_view_seconds, "
-        "s.subscribers_gained AS studio_subscribers_gained FROM videos "
+        "s.subscribers_gained AS studio_subscribers_gained, "
+        "s.avg_view_percentage AS studio_avg_view_percentage FROM videos "
         "LEFT JOIN video_studio_stats s ON s.video_id = videos.id "
         "JOIN accounts ON accounts.id = videos.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
@@ -376,11 +397,18 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         video["trend"] = trends[video["id"]]
         studio_figures = {
             key: video.pop(f"studio_{key}")
-            for key in ("ctr", "impressions", "avg_view_seconds", "subscribers_gained")
+            for key in (
+                "ctr",
+                "impressions",
+                "avg_view_seconds",
+                "avg_view_percentage",
+                "subscribers_gained",
+            )
         }
         video["studio"] = (
             studio_figures if any(v is not None for v in studio_figures.values()) else None
         )
+        video["verdict"] = dataclasses.asdict(verdicts[video["id"]])
         found.append(video)
 
     return {
@@ -389,6 +417,7 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         "channels": channels,
         "videos": found,
         "total": total,
+        "chips": {name: len(ids) for name, ids in chips.items()},
         "page": query.page,
         "per_page": query.per_page,
     }
@@ -1088,14 +1117,14 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             conn.close()
 
     @api.get("/comments")
-    def list_comments() -> dict:
+    def list_comments(video_id: int | None = None) -> dict:
         """The comments to answer of every active channel, questions first.
 
         Reads the database only: it never spends API quota.
         """
         conn = connect(settings.db_path)
         try:
-            return {"channels": comments.list_by_channel(conn)}
+            return {"channels": comments.list_by_channel(conn, video_id)}
         finally:
             conn.close()
 
@@ -1112,7 +1141,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             conn.close()
 
     @api.get("/changes")
-    def list_changes() -> dict:
+    def list_changes(video_id: int | None = None) -> dict:
         """The latest title and thumbnail changes of every channel, with the click-through
         rate before and after each.
 
@@ -1120,7 +1149,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         """
         conn = connect(settings.db_path)
         try:
-            return {"channels": changes.list_by_channel(conn)}
+            return {"channels": changes.list_by_channel(conn, video_id)}
         finally:
             conn.close()
 
@@ -1145,6 +1174,18 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         conn = connect(settings.db_path)
         try:
             return _list_videos(conn, query, settings)
+        finally:
+            conn.close()
+
+    @api.get("/videos/{video_id}/reach")
+    def video_reach(video_id: int) -> dict:
+        """Thumbnail impressions and click-through rate of one video, by traffic source.
+
+        Reads the database only: it never calls Google.
+        """
+        conn = connect(settings.db_path)
+        try:
+            return traffic.reach_by_source(conn, video_id=video_id)
         finally:
             conn.close()
 
