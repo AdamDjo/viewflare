@@ -8,7 +8,8 @@ from viewflare.db import connect
 
 
 def make_client(tmp_path) -> TestClient:
-    return TestClient(create_app(Settings(db_path=tmp_path / "viewflare.db")))
+    app = create_app(Settings(db_path=tmp_path / "viewflare.db"))
+    return TestClient(app, base_url="http://localhost")
 
 
 def add_channel(client: TestClient, name: str, tiktok: str) -> dict:

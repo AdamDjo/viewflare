@@ -194,7 +194,7 @@ def test_today_puts_a_refused_key_first_and_keeps_five_lines(tmp_path, fake_yout
         video_item(f"n{i}", iso(NOW - HOUR), viewCount="1") for i in range(8)
     ]
     settings = Settings(db_path=tmp_path / "viewflare.db", youtube_api_key="test-key")
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://localhost") as client:
         add_channel(tmp_path, "Lore", LORE)
         client.post("/api/videos/refresh")
         connection = connect(tmp_path / "viewflare.db")

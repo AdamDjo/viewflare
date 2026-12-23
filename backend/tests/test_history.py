@@ -430,7 +430,7 @@ def test_the_app_refreshes_on_its_own_when_enabled(tmp_path, fake_youtube, monke
         db_path=tmp_path / "viewflare.db", youtube_api_key="test-key", auto_refresh=True
     )
 
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://localhost") as client:
         deadline = time.monotonic() + 10
         while True:
             status = client.get("/api/videos").json()["auto_refresh"]
@@ -454,7 +454,7 @@ def test_the_page_says_why_automatic_refresh_is_off(tmp_path, fake_youtube, api_
         db_path=tmp_path / "viewflare.db", youtube_api_key=api_key, auto_refresh=auto
     )
 
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), base_url="http://localhost") as client:
         status = client.get("/api/videos").json()["auto_refresh"]
 
     assert (status["enabled"], status["next_run_at"], status["last_run"]) == (False, None, None)
