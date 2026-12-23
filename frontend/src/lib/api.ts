@@ -1,3 +1,5 @@
+import type { Advice } from '@/lib/findings'
+
 // Client for the ViewFlare JSON API served under /api.
 
 export type Health = { status: string; version: string }
@@ -519,6 +521,50 @@ export class ApiError extends Error {
   }
 }
 
+/** A figure of the last days, and its change on the same number of days before when that means something. */
+export type GrowthCell = {
+  value: number | null
+  previous: number | null
+  change: number | null
+  /** The format's part of all views. */
+  share?: number | null
+  clicks?: number | null
+}
+
+export type GrowthFormat = 'long' | 'shorts'
+export type GrowthStep = 'shown' | 'clicked' | 'views' | 'watched'
+
+export type Funnel = {
+  formats: GrowthFormat[]
+  steps: Record<GrowthStep, Record<GrowthFormat, GrowthCell>>
+  subscribers: GrowthCell
+  weakest: { step: GrowthStep | 'subscribers'; format: GrowthFormat | null } | null
+  summary: string
+  notes: string[]
+}
+
+export type GrowthSources =
+  | { enabled: false }
+  | {
+      enabled: true
+      long: TrafficSource[]
+      shorts: TrafficSource[]
+      reach: VideoReach | null
+      reach_through: string | null
+      reach_note: string | null
+    }
+
+export type GrowthChannel = {
+  id: number
+  name: string
+  avatar_url: string | null
+  state: 'ready' | 'no_youtube' | 'off' | 'connect' | 'waiting'
+  reconnect: boolean
+  funnel: Funnel | null
+  actions: Advice[]
+  sources: GrowthSources | null
+}
+
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api${path}`, { signal, headers: { Accept: 'application/json' } })
   if (!response.ok) throw new Error(`GET /api${path} failed with ${response.status}`)
@@ -562,6 +608,10 @@ export const api = {
   overview: (channelId: number | undefined, period: number, signal?: AbortSignal) =>
     getJson<Overview>(`/overview?period=${period}${channelId ? `&channel_id=${channelId}` : ''}`, signal),
   filterChannels: (signal?: AbortSignal) => getJson<FilterChannel[]>('/filter-channels', signal),
+  growth: (channelId: number | undefined, period: number, signal?: AbortSignal) => {
+    const channel = channelId === undefined ? '' : `&channel_id=${channelId}`
+    return getJson<{ channels: GrowthChannel[] }>(`/growth?period=${period}${channel}`, signal)
+  },
   insights: (signal?: AbortSignal) => getJson<{ channels: InsightChannel[] }>('/insights', signal),
   createChannel: (channel: NewChannel) => sendJson<Channel>('POST', '/channels', channel),
   updateChannel: (id: number, update: ChannelUpdate) => sendJson<Channel>('PATCH', `/channels/${id}`, update),

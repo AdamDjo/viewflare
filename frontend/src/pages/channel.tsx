@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChannelAvatar } from '@/components/channel-avatar'
 import { Trend, Verdict } from '@/components/channel-figures'
 import { ChannelMenu, EmailDialog, RenameForm } from '@/components/channel-menu'
+import { ChannelGrowth } from '@/components/growth'
 import { Findings } from '@/components/findings'
 import { PageTabs } from '@/components/page-tabs'
 import { FigureGrid, MomentCard, NetCard, ViewsCard } from '@/components/figure-cards'
@@ -46,6 +47,7 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
         label="Channel sections"
         tabs={[
           { id: 'views', label: 'Views', content: <Figures card={card} period={period} /> },
+          { id: 'growth', label: 'Growth', content: <ChannelGrowth key={id} id={id} period={period} /> },
           { id: 'todo', label: 'To do', count: data.today.length, content: <Actions data={data} single /> },
           {
             id: 'advice',
@@ -62,7 +64,7 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
 
 /** The views and their curve, and beside them subscribers, the video of the moment and the best time. */
 function Figures({ card, period }: { card: ChannelSummary; period: number }) {
-  // A Growth tab (#74) and a Money tab (#76) join the tabs above, not this one.
+  // A Money tab (#76) joins the tabs above, not this one.
   if (card.source === null) {
     return (
       <p className="text-muted-foreground">

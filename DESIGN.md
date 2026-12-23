@@ -252,7 +252,10 @@ It answers in order: how am I doing, what do I do next, why. On top, the views c
 Three parts: the finding, the number against the channel's own usual, and one next step that follows from it (none when nothing honest follows), then the video that proves it. No invented benchmark and no promise. With too little data, say what is missing and, when known, from which day.
 
 ### Channel Page
-Picture, name in the page-title face and "…" menu, then tabs: "Views" (the same top cards as Overview, plus the best time), "To do" and "Advice" ("To improve" and "What works"). Growth and Money will be further tabs. An unknown or archived channel is one quiet sentence with a link to Overview.
+Picture, name in the page-title face and "…" menu, then tabs: "Views" (the same top cards as Overview, plus the best time), "To do" and "Advice" ("To improve" and "What works"). "Growth" comes second; Money will be a further tab. An unknown or archived channel is one quiet sentence with a link to Overview.
+
+### Growth
+From thumbnail shown to subscriber, each step against the channel's own previous period, long videos and Shorts in their own column, the weakest step said in one sentence and marked "Weakest" in ink. The steps are never drawn or worked out as a subtraction: they come from reports with different days. On a channel page it sits beside at most three next steps (shaped like Advice, about the channel as a whole), above views and click rate by traffic source. On Overview, one card per channel in the channel list's order, never by size.
 
 ### Filter and Breadcrumb
 The header is one row in the content's own column: the title or breadcrumb on the left, the filter on the right, ending on the cards' edge, sticky. The app has one width, 80rem, owned by `App.tsx`; pages set none. The filter has no band and no words: a channel button (avatar, name, chevron; a cross beside it returns to all channels) and a 7d / 28d / 90d segmented control with a quiet selected state (no period on Comments). Network will sit between them. No filter on Settings, Inbox or a video. On a phone it takes one line under the title.

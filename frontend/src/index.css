@@ -222,6 +222,13 @@ html[data-titles="plain"] .font-heading:not([data-wordmark]) {
   color: var(--foreground);
 }
 
+/* Four or five page tabs must fit a phone. */
+@media (width < 40rem) {
+  [data-slot="tabs-trigger"] {
+    padding-inline: 0.5rem;
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

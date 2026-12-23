@@ -83,12 +83,12 @@ def _last_day(conn: sqlite3.Connection, account_id: int) -> str:
     ).fetchone()[0]
 
 
-def period_figures(conn: sqlite3.Connection, account_ids: list[int], days: int) -> dict | None:
-    """Views and net subscribers of the last `days` days Google knows about, and the views of
-    the `days` before. None unless every one of these accounts has figures from Google.
-
-    Both periods end on the last available day (`through`), one to two days ago. `covered`
-    is False when the history starts after the earlier period does.
+def window(
+    conn: sqlite3.Connection, account_ids: list[int], days: int
+) -> tuple[date, date, date, date] | None:
+    """The two periods of `days` days these accounts have figures for: the first day of their
+    history, the first day of the earlier period, and the first and last day of the later one.
+    None unless every one of these accounts has figures from Google.
     """
     if not account_ids:
         return None
@@ -103,7 +103,21 @@ def period_figures(conn: sqlite3.Connection, account_ids: list[int], days: int) 
     first = date.fromisoformat(max(row[0] for row in firsts))
     end = date.fromisoformat(min(_last_day(conn, account) for account in account_ids))
     start = end - timedelta(days=days - 1)
-    before = start - timedelta(days=days)
+    return first, start - timedelta(days=days), start, end
+
+
+def period_figures(conn: sqlite3.Connection, account_ids: list[int], days: int) -> dict | None:
+    """Views and net subscribers of the last `days` days Google knows about, and the views of
+    the `days` before. None unless every one of these accounts has figures from Google.
+
+    Both periods end on the last available day (`through`), one to two days ago. `covered`
+    is False when the history starts after the earlier period does.
+    """
+    found = window(conn, account_ids, days)
+    if found is None:
+        return None
+    first, before, start, end = found
+    marks = ", ".join("?" * len(account_ids))
     rows = conn.execute(
         "SELECT day, SUM(views) AS views, SUM(subscribers_gained) AS gained, "
         "SUM(subscribers_lost) AS lost FROM channel_analytics_days "

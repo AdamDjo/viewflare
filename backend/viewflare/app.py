@@ -30,6 +30,7 @@ from viewflare import (
     discord,
     emails,
     features,
+    growth,
     history,
     insights,
     overview,
@@ -1109,6 +1110,19 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             now = int(datetime.now(UTC).timestamp())
             status = _auto_refresh_status(conn, settings)
             return overview.build(conn, status, now, channel_id, int(period))
+        finally:
+            conn.close()
+
+    @api.get("/growth")
+    def get_growth(channel_id: int | None = None, period: Literal["7", "28", "90"] = "28") -> dict:
+        """Where each channel loses people, against its own past, and what to do next.
+
+        Reads the database only: it never calls Google.
+        """
+        conn = connect(settings.db_path)
+        try:
+            conn.execute("BEGIN")  # Keep the figures of one answer in one snapshot.
+            return {"channels": growth.build(conn, int(period), channel_id)}
         finally:
             conn.close()
 
