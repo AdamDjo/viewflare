@@ -2,6 +2,10 @@ import type { Platform } from '@/lib/api'
 
 export const numbers = new Intl.NumberFormat('en')
 export const gains = new Intl.NumberFormat('en', { signDisplay: 'exceptZero' })
+export const percents = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 0 })
+/** A click-through rate: 0.084 → "8.4%". */
+export const rate = (ratio: number) =>
+  new Intl.NumberFormat('en', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(ratio)
 export const scores = new Intl.NumberFormat('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 export const dates = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' })
 const shortDays = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', timeZone: 'UTC' })

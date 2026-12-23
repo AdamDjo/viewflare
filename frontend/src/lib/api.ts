@@ -83,12 +83,16 @@ export type Video = {
   views_24h: number | null
   /** The last 24 hours brought at least twice the video's usual daily views. */
   rising: boolean
-  /** Views against the median of similar videos of the channel at the same age. */
-  score: number | null
-  /** How many videos the score compares with; three are needed. Null when unknown. */
-  score_peers: number | null
-  /** [Unix seconds, views] over the last week; empty until a few hours of history. */
-  trend: [number, number][]
+  /** How it does against the channel's videos of its format, in a word or two. */
+  verdict: {
+    word: string
+    reason: string
+    needs_look: boolean
+    /** The video's figure against the channel's usual; null when there is none to show. */
+    number: string | null
+    /** What to do next; null when nothing honest follows from the finding. */
+    step: string | null
+  }
   /** Figures from Google (Studio); null until the channel is connected and Google has data. */
   studio: StudioFigures | null
 }
@@ -99,6 +103,8 @@ export type StudioFigures = {
   impressions: number | null
   /** Average time watched per view, in seconds. */
   avg_view_seconds: number | null
+  /** Average share of the video watched, in percent (61.5); replays can pass 100. */
+  avg_view_percentage: number | null
   subscribers_gained: number | null
 }
 
@@ -396,7 +402,16 @@ export type TrafficChannel = {
 
 export type TrafficList = { channels: TrafficChannel[] }
 
-export type VideoSort = 'published' | 'views' | 'views_24h' | 'likes' | 'comments'
+export type VideoSort = 'published' | 'views' | 'views_24h' | 'ctr' | 'watched' | 'likes' | 'comments' | 'subs'
+
+/** The chips above the table; `all` is none pressed. */
+export type VideoShow = 'all' | 'look' | 'rising' | 'short' | 'long'
+
+/** Impressions, clicks and click-through rate (a ratio) of one traffic source. */
+export type Reach = { impressions: number; clicks: number; ctr: number | null }
+
+/** A video's reach by source, under the group of its format. */
+export type VideoReach = Record<'long' | 'shorts' | 'unknown', Reach & { sources: (Reach & { source: string; label: string })[] }>
 
 /** Filters, sort and page of the Videos table. Omitted fields use the API's defaults. */
 export type VideoQuery = {
@@ -404,7 +419,7 @@ export type VideoQuery = {
   video_id?: number
   q?: string
   period?: 'all' | '7d' | '28d' | '90d'
-  format?: 'all' | 'short' | 'long'
+  show?: VideoShow
   sort?: VideoSort
   order?: 'desc' | 'asc'
   page?: number
@@ -419,6 +434,8 @@ export type VideoList = {
   /** One page of videos matching the filters. */
   videos: Video[]
   total: number
+  /** How many videos each chip keeps, with the same channel, period and search. */
+  chips: Record<Exclude<VideoShow, 'all'>, number>
   page: number
   per_page: number
 }
@@ -564,9 +581,13 @@ export const api = {
   retention: (videoIds: number[], signal?: AbortSignal) =>
     getJson<RetentionList>(`/retention?${videoIds.map((id) => `video_id=${id}`).join('&')}`, signal),
   /** Comments to answer; reading them spends no API quota. */
-  comments: (signal?: AbortSignal) => getJson<CommentList>('/comments', signal),
+  comments: (signal?: AbortSignal, videoId?: number) =>
+    getJson<CommentList>(videoId ? `/comments?video_id=${videoId}` : '/comments', signal),
   /** Latest title and thumbnail changes; reading them spends no API quota. */
-  changes: (signal?: AbortSignal) => getJson<ChangeList>('/changes', signal),
+  changes: (signal?: AbortSignal, videoId?: number) =>
+    getJson<ChangeList>(videoId ? `/changes?video_id=${videoId}` : '/changes', signal),
+  /** Click-through rate of a video by source; reading it spends no API quota. */
+  reach: (videoId: number, signal?: AbortSignal) => getJson<VideoReach>(`/videos/${videoId}/reach`, signal),
   /** Where views come from, per channel and per video; reading it spends no API quota. */
   traffic: (signal?: AbortSignal) => getJson<TrafficList>('/traffic', signal),
   /** Stored videos; reading them spends no API quota. */

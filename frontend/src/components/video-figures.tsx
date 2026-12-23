@@ -1,8 +1,10 @@
+import { useState, type ReactNode } from 'react'
 import { Clapperboard } from 'lucide-react'
 
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { Video } from '@/lib/api'
-import { duration, numbers, SCORE_MIN_PEERS, scores } from '@/lib/format'
+import { duration } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 /** The thumbnail with the length in its corner. */
 export function Thumbnail({ video }: { video: Video }) {
@@ -24,84 +26,62 @@ export function Thumbnail({ video }: { video: Video }) {
   )
 }
 
-/** A figure from Google, or the reason there is none. */
-export function Studio({
-  value,
-  connected,
-  format,
-}: {
-  value: number | null | undefined
-  connected: boolean
-  format: (value: number) => string
-}) {
-  if (value !== null && value !== undefined) return <>{format(value)}</>
+/** Something to read in a few more words, on hover, focus or tap. */
+export function Hint({ text, className, children }: { text: string; className?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
   return (
-    <Unknown
-      reason={
-        connected
-          ? 'Google has no figure yet. It arrives 1 to 2 days after release; click rate counts from the day Google was connected.'
-          : 'Studio stats are missing for this channel: click-through rate, watch time and subscribers gained per video. Connect Google from Settings.'
-      }
-    />
-  )
-}
-
-/** A figure ViewFlare can't give yet, with the reason on hover and for screen readers. */
-export function Unknown({ reason }: { reason: string }) {
-  return (
-    <Tooltip>
+    <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger asChild>
-        {/* Focusable, so keyboard users get the reason too; not a button: nothing happens on click. */}
-        <span tabIndex={0} className="cursor-help text-muted-foreground">
-          <span aria-hidden="true">—</span>
-          <span className="sr-only">{reason}</span>
-        </span>
+        <button
+          type="button"
+          // A tap has no hover: it must open the text, where the tooltip would close.
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            event.preventDefault()
+            setOpen(true)
+          }}
+          className={cn('rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring', className)}
+        >
+          {children}
+          <span className="sr-only">: {text}</span>
+        </button>
       </TooltipTrigger>
-      <TooltipContent>{reason}</TooltipContent>
+      <TooltipContent>{text}</TooltipContent>
     </Tooltip>
   )
 }
 
-export function Score({ video }: { video: Video }) {
-  const peers = video.score_peers ?? 0
-  if (video.score === null) {
-    const reason =
-      peers < SCORE_MIN_PEERS
-        ? `Needs ${SCORE_MIN_PEERS} comparable videos tracked at the same age, ${peers} so far`
-        : 'Comparable videos had no views at this age'
-    return <Unknown reason={reason} />
+/** A figure that is not there; `why` says the reason on hover or focus. */
+export function Missing({ why }: { why?: string }) {
+  const dash = <span aria-hidden="true">–</span>
+  if (!why) {
+    return (
+      <span className="text-muted-foreground">
+        {dash}
+        <span className="sr-only">not available</span>
+      </span>
+    )
   }
-  const meaning = `${scores.format(video.score)} times the typical views of ${peers} similar videos at the same age`
   return (
-    <span title={meaning}>
-      <span aria-hidden="true">×{scores.format(video.score)}</span>
-      <span className="sr-only">{meaning}</span>
-    </span>
+    <Hint text={why} className="min-w-6 text-muted-foreground">
+      {dash}
+    </Hint>
   )
 }
 
-/** A small line of the views over the last week, drawn to its own scale. */
-export function Trend({ points }: { points: [number, number][] }) {
-  if (points.length < 2) return <Unknown reason="The trend needs 3 hours of history" />
-  const [start, first] = points[0]
-  const [end, last] = points[points.length - 1]
-  const values = points.map(([, views]) => views)
-  const low = Math.min(...values)
-  const range = Math.max(...values) - low
-  const line = points
-    .map(([time, views]) => {
-      const x = 1 + (70 * (time - start)) / (end - start)
-      const y = range ? 21 - (20 * (views - low)) / range : 21
-      return `${x.toFixed(1)},${y.toFixed(1)}`
-    })
-    .join(' ')
-  const hours = Math.round((end - start) / 3600)
-  const span = hours < 48 ? `${hours} hours` : `${Math.round(hours / 24)} days`
-  const meaning = `Views went from ${numbers.format(first)} to ${numbers.format(last)} over ${span}`
+/** The verdict in a word or two; its reason on hover, focus or tap. */
+export function Verdict({ verdict, className }: { verdict: Video['verdict']; className?: string }) {
   return (
-    <svg viewBox="0 0 72 22" className="h-[22px] w-[72px] overflow-visible text-muted-foreground" role="img" aria-label={meaning}>
-      <title>{meaning}</title>
-      <polyline points={line} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+    <Hint
+      text={verdict.reason}
+      className={cn(
+        'rounded-full border border-border px-2.5 py-0.5 text-sm font-semibold whitespace-nowrap hover:bg-muted',
+        verdict.word === 'Rising' && 'text-rising',
+        verdict.word === 'Too early' && 'font-normal text-muted-foreground',
+        className,
+      )}
+    >
+      {verdict.word}
+    </Hint>
   )
 }

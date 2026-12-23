@@ -111,7 +111,6 @@ def test_every_refresh_adds_a_snapshot(tmp_path, fake_youtube):
     one = next(v for v in body["videos"] if v["platform_id"] == "one")
     assert one["views_24h"] == 120
     assert one["rising"] is True  # 120 in a day against about 34 a day before
-    assert [point[1] for point in one["trend"]] == [1000, 1000, 1120]
 
 
 def test_first_refresh_has_nothing_to_compare_yet(tmp_path, fake_youtube):
@@ -121,7 +120,6 @@ def test_first_refresh_has_nothing_to_compare_yet(tmp_path, fake_youtube):
 
     for video in body["videos"]:
         assert (video["views_24h"], video["rising"], video["score"]) == (None, False, None)
-        assert video["trend"] == []
 
 
 def test_sort_by_the_last_24_hours_puts_unknown_last(tmp_path, fake_youtube):
@@ -293,19 +291,6 @@ def test_a_hidden_count_has_no_figures(conn):
     row = metrics(conn, video)
 
     assert (row["views_24h"], row["rising"], row["score"]) == (None, 0, None)
-
-
-def test_trend_is_thinned_and_waits_for_a_few_hours(conn):
-    hourly = {hours * HOUR: 1000 - hours for hours in range(0, 8 * 24)}
-    long = add_video(conn, "long", 100 * DAY, hourly)
-    brief = add_video(conn, "brief", 100 * DAY, {HOUR: 1, 0: 2})
-
-    found = history.trends(conn, [long, brief], NOW)
-
-    assert found[brief] == []
-    assert history.TREND_POINTS <= len(found[long]) <= history.TREND_POINTS + 2
-    assert found[long][0] == [NOW - 7 * DAY, 1000 - 7 * 24]
-    assert found[long][-1] == [NOW, 1000]
 
 
 def test_migration_6_starts_the_history_from_the_stored_stats(tmp_path):

@@ -1,104 +1,270 @@
 import { useCallback, type ReactNode } from 'react'
-import { ArrowLeft } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
 
+import { ChangeLog } from '@/components/change-log'
 import { ChannelLink } from '@/components/channel-link'
-import { Button } from '@/components/ui/button'
+import { PageTabs } from '@/components/page-tabs'
+import { Retention } from '@/components/retention-curve'
+import { SearchTerms } from '@/components/search-terms'
+import { TrafficSources } from '@/components/traffic-sources'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Score, Studio, Thumbnail, Trend, Unknown } from '@/components/video-figures'
-import { api, type Video, type VideoList } from '@/lib/api'
-import { appHref, canGoBack } from '@/lib/filter'
-import { count, dates, duration, gains, scores } from '@/lib/format'
+import { Missing, Thumbnail, Verdict } from '@/components/video-figures'
+import { api, type Video } from '@/lib/api'
+import { appHref } from '@/lib/filter'
+import { count, dates, duration, gains, percents, rate } from '@/lib/format'
+import { videoId } from '@/lib/routes'
+import { studioGap } from '@/lib/studio'
 import { useRequest } from '@/lib/use-request'
+import { CommentRow } from '@/pages/comments'
 import { ApiError } from '@/pages/overview'
 
-/** One video: what it is and the figures stored for it. */
+// A tab is the same page: its history entry keeps where the video was opened from, so the
+// breadcrumb still leads back there rather than to the tab before.
+let opened: { video?: number; from: string } = { from: '' }
+function keepOrigin() {
+  const video = videoId(window.location.hash)
+  const entry = history.state?.viewflare
+  if (!entry) return
+  if (video !== undefined && video === opened.video) {
+    history.replaceState({ ...history.state, viewflare: { ...entry, from: opened.from } }, '')
+  } else opened = { video, from: entry.from }
+}
+window.addEventListener('hashchange', keepOrigin)
+keepOrigin()
+
+/** Everything stored about one video. A part that could not be read is null. */
+async function loadVideo(id: number, signal: AbortSignal) {
+  const part = <T,>(request: Promise<T>) => request.catch(() => null)
+  const [list, retention, traffic, reach, search, changes, comments] = await Promise.all([
+    api.videos({ video_id: id }, signal),
+    part(api.retention([id], signal)),
+    part(api.traffic(signal)),
+    part(api.reach(id, signal)),
+    part(api.searchTerms(signal)),
+    part(api.changes(signal, id)),
+    part(api.comments(signal, id)),
+  ])
+  return { list, retention, traffic, reach, search, changes, comments }
+}
+
+type Loaded = Awaited<ReturnType<typeof loadVideo>>
+
+/** One video: how it does and its key figures, then one tab per thing that explains them. */
 export function VideoPage({ id }: { id: number }) {
-  const load = useCallback((signal: AbortSignal) => api.videos({ video_id: id }, signal), [id])
+  const load = useCallback((signal: AbortSignal) => loadVideo(id, signal), [id])
   const { state, reload } = useRequest(load, 60_000)
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
-      <Button asChild variant="ghost" size="sm" className="-ml-2 self-start">
-        <a
-          href={appHref('#/videos')}
-          onClick={(event) => {
-            if (!canGoBack()) return
-            event.preventDefault()
-            history.back()
-          }}
-        >
-          <ArrowLeft />
-          Back
-        </a>
-      </Button>
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
       {state.status === 'loading' ? (
         <Skeleton className="h-96 w-full" />
       ) : state.status === 'error' ? (
         <ApiError onRetry={reload} />
       ) : (
-        <Details list={state.data} />
+        <Details data={state.data} />
       )}
     </div>
   )
 }
 
-function Details({ list }: { list: VideoList }) {
-  const video: Video | undefined = list.videos[0]
+const UNREAD = "Couldn't be read; it is tried again in a minute."
+
+function Details({ data }: { data: Loaded }) {
+  const video: Video | undefined = data.list.videos[0]
   if (!video) {
-    return <p className="rounded-lg border bg-card p-5 text-muted-foreground">This video is not in ViewFlare.</p>
+    return <p className="frame p-5 text-muted-foreground">This video is not in ViewFlare.</p>
   }
-  const connected = list.channels.some((channel) =>
-    channel.accounts.some((account) => account.id === video.account_id && account.google.connected),
+  const channel = video.channel_id
+  const google = data.list.channels.flatMap((item) => item.accounts).find((account) => account.id === video.account_id)?.google
+  const retention = data.retention?.channels.find((item) => item.id === channel)
+  const traffic = data.traffic?.channels.find((item) => item.id === channel)
+  const search = data.search?.channels.find((item) => item.id === channel)
+  const comments = data.comments?.channels.find((item) => item.id === channel)
+  // Channels with the change log off are left out of the answer.
+  const changeLog = data.changes?.channels.find((item) => item.id === channel)
+  const curve = retention?.enabled ? retention.videos[String(video.id)] : null
+  const views = traffic?.enabled ? (traffic.videos[String(video.id)] ?? []) : []
+  const reach = traffic?.enabled ? data.reach : null
+  const rated = !!reach && reach[video.is_short ? 'shorts' : 'long'].sources.length > 0
+  const terms = search?.enabled ? (search.videos[String(video.id)] ?? []) : []
+  const connected = !!google?.connected && !google.needs_reconnect
+  const gap = studioGap(video, google)
+  const figures = video.studio
+  const { verdict } = video
+
+  /** The one line of a tab with nothing to show: off, not read, or what is missing and when it comes. */
+  const nothing = (what: string, read: boolean, enabled: boolean | undefined, coming: string) => (
+    <Quiet>
+      {!read ? UNREAD : enabled === false ? `${what} is turned off for this channel in Settings.` : coming}
+      {(enabled === false || !connected) && read && (
+        <>
+          {' '}
+          <a
+            href={appHref(`#/settings${enabled === false ? '' : '?section=connections'}`)}
+            className="underline underline-offset-2 hover:text-foreground"
+          >
+            Open Settings
+          </a>
+        </>
+      )}
+    </Quiet>
   )
+
+  const retentionTab = curve ? (
+    <Retention curve={curve} seconds={curve.duration_seconds ?? video.duration_seconds} />
+  ) : (
+    nothing('Retention', data.retention !== null, retention?.enabled, connected ? `No retention curve yet. ${gap}` : `No retention curve. ${gap}`)
+  )
+
+  const trafficTab =
+    views.length > 0 || rated || terms.length > 0 ? (
+      <div className="grid items-start gap-8 lg:grid-cols-[3fr_2fr]">
+        <Section title="Where views come from">
+          {views.length > 0 || rated ? (
+            <TrafficSources views={views} reach={reach} short={video.is_short} />
+          ) : (
+            nothing('Traffic sources', data.traffic !== null, traffic?.enabled, `No sources yet. ${gap}`)
+          )}
+        </Section>
+        <Section title="Searches that bring viewers">
+          {terms.length > 0 ? (
+            <SearchTerms terms={terms} />
+          ) : (
+            nothing('Search terms', data.search !== null, search?.enabled, `No search term yet. ${gap}`)
+          )}
+        </Section>
+      </div>
+    ) : (
+      nothing(
+        'Traffic sources',
+        data.traffic !== null && data.search !== null,
+        traffic?.enabled === false && search?.enabled === false ? false : undefined,
+        `No traffic source or search term yet. ${gap}`,
+      )
+    )
+
+  const changesTab = changeLog?.changes.length ? (
+    <ChangeLog changes={changeLog.changes} />
+  ) : (
+    <Quiet>
+      {data.changes === null
+        ? UNREAD
+        : changeLog
+          ? 'No title or thumbnail change seen since ViewFlare follows this video.'
+          : 'The change log is turned off for this channel in Settings.'}
+    </Quiet>
+  )
+
+  const commentsTab = comments?.total ? (
+    <>
+      <ul className="frame overflow-hidden">
+        {comments.comments.map((comment) => (
+          <CommentRow key={comment.id} comment={comment} onVideoPage />
+        ))}
+      </ul>
+      {comments.total > comments.comments.length && (
+        <p className="text-sm text-muted-foreground">And {comments.total - comments.comments.length} more.</p>
+      )}
+    </>
+  ) : (
+    <Quiet>
+      {data.comments === null
+        ? UNREAD
+        : comments?.enabled === false
+          ? 'Comments are turned off for this channel in Settings.'
+          : 'No comment waiting for an answer.'}
+    </Quiet>
+  )
+
   return (
-    <article aria-labelledby="video-title" className="flex flex-col gap-4">
-      <div className="max-w-md">
-        <Thumbnail video={video} />
+    <article aria-labelledby="video-title" className="flex flex-col gap-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+        <div className="w-full max-w-sm shrink-0 sm:w-64">
+          <Thumbnail video={video} />
+        </div>
+        <div className="flex min-w-0 flex-col items-start gap-2">
+          <h2 id="video-title" className="text-lg font-semibold break-words text-balance">
+            {video.title}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            <ChannelLink id={video.channel_id} name={video.channel_name} className="font-semibold text-foreground" />
+            {' · '}
+            <time dateTime={video.published_at}>{dates.format(new Date(video.published_at))}</time>
+            {video.is_short && ' · Short'}
+            {' · '}
+            <a href={video.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline-offset-2 hover:underline">
+              YouTube
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+            </a>
+          </p>
+          <div className="mt-1 flex flex-col items-start gap-1">
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Verdict verdict={verdict} />
+              <span aria-hidden="true" className="font-semibold">
+                {verdict.reason}
+              </span>
+            </p>
+            {verdict.number && <p className="text-sm text-muted-foreground tabular-nums">{verdict.number}</p>}
+            {verdict.step && <p>{verdict.step}</p>}
+          </div>
+        </div>
       </div>
-      <div className="flex flex-col gap-1">
-        <h2 id="video-title" className="text-lg font-semibold break-words text-balance">
-          {video.title}
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          <ChannelLink id={video.channel_id} name={video.channel_name} className="font-semibold text-foreground" />
-          {' · '}
-          <time dateTime={video.published_at}>{dates.format(new Date(video.published_at))}</time>
-          {video.is_short && ' · Short'}
-        </p>
-      </div>
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border tabular-nums sm:grid-cols-3">
+
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 frame px-5 py-4 tabular-nums shadow-[4px_4px_0_var(--pop)] sm:grid-cols-4 lg:grid-cols-7">
         <Figure label="Views">{count(video.views, 'Hidden')}</Figure>
         <Figure label="Last 24h">
-          {video.views_24h === null ? <Unknown reason="Not enough history yet" /> : gains.format(video.views_24h)}
-          {video.rising && <span className="ml-2 text-xs font-semibold text-rising">Rising</span>}
+          {video.views_24h === null ? <Missing why="Needs a day of history and a recent refresh." /> : gains.format(video.views_24h)}
         </Figure>
-        <Figure label="Trend · 7 days">
-          <Trend points={video.trend} />
+        {/* A Short's rate only counts thumbnails met outside the feed. */}
+        <Figure label="CTR" note={video.is_short ? 'outside the feed' : undefined}>
+          {figures?.ctr == null ? <Missing why={gap} /> : rate(figures.ctr)}
         </Figure>
-        <Figure label="Score">
-          <Score video={video} />
+        <Figure
+          label="Watched"
+          note={figures?.avg_view_seconds != null ? `${duration(Math.round(figures.avg_view_seconds))} on average` : undefined}
+        >
+          {figures?.avg_view_percentage == null ? <Missing why={gap} /> : percents.format(figures.avg_view_percentage / 100)}
         </Figure>
         <Figure label="Likes">{count(video.likes, 'Hidden')}</Figure>
         <Figure label="Comments">{count(video.comments, 'Off')}</Figure>
-        <Figure label="Click rate">
-          <Studio value={video.studio?.ctr} connected={connected} format={(v) => `${scores.format(v * 100)}%`} />
-        </Figure>
-        <Figure label="Avg. watched">
-          <Studio value={video.studio?.avg_view_seconds} connected={connected} format={(v) => duration(Math.round(v))} />
-        </Figure>
-        <Figure label="New subs">
-          <Studio value={video.studio?.subscribers_gained} connected={connected} format={(v) => gains.format(v)} />
-        </Figure>
+        <Figure label="New subs">{figures?.subscribers_gained == null ? <Missing why={gap} /> : gains.format(figures.subscribers_gained)}</Figure>
       </dl>
+
+      {/* Four tabs share a narrow phone: less room around each name. */}
+      <div className="[&_[data-slot=tabs-trigger]]:px-2 sm:[&_[data-slot=tabs-trigger]]:px-4">
+        <PageTabs
+          label="About this video"
+          tabs={[
+            { id: 'retention', label: 'Retention', content: retentionTab },
+            { id: 'traffic', label: 'Traffic', content: trafficTab },
+            { id: 'changes', label: 'Changes', content: changesTab },
+            { id: 'comments', label: 'Comments', count: comments?.total, content: commentsTab },
+          ]}
+        />
+      </div>
     </article>
   )
 }
 
-function Figure({ label, children }: { label: string; children: ReactNode }) {
+function Quiet({ children }: { children: ReactNode }) {
+  return <p className="text-muted-foreground">{children}</p>
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="bg-card px-4 py-3">
+    <section aria-label={title} className="flex min-w-0 flex-col gap-3">
+      <h3 className="font-heading text-2xl leading-none font-extrabold uppercase">{title}</h3>
+      {children}
+    </section>
+  )
+}
+
+function Figure({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
+  return (
+    <div>
       <dt className="text-sm text-muted-foreground">{label}</dt>
       <dd className="mt-1 text-lg font-semibold">{children}</dd>
+      {note && <dd className="text-xs text-muted-foreground">{note}</dd>}
     </div>
   )
 }

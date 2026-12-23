@@ -42,10 +42,6 @@ RISING_MIN_AGE = 2 * DAY
 SCORE_MIN_PEERS = 3
 AGE_TOLERANCE = 0.10
 
-TREND_SPAN = 7 * DAY
-TREND_MIN_SPAN = 3 * HOUR
-TREND_POINTS = 28
-
 
 def epoch(iso: str) -> int:
     """Unix seconds of an ISO 8601 date such as 2026-12-05T10:00:00Z."""
@@ -189,31 +185,3 @@ def update_metrics(conn: sqlite3.Connection, account_id: int, now: int) -> None:
             "UPDATE videos SET views_24h = ?, rising = ?, score = ?, score_peers = ? WHERE id = ?",
             results,
         )
-
-
-def trends(conn: sqlite3.Connection, video_ids: list[int], now: int) -> dict[int, list[list[int]]]:
-    """For each video, up to about TREND_POINTS [time, views] pairs over the last week.
-
-    A video whose history there spans less than TREND_MIN_SPAN gets an empty list.
-    """
-    marks = ",".join("?" * len(video_ids)) or "NULL"
-    series: dict[int, list[tuple[int, int]]] = defaultdict(list)
-    for row in conn.execute(
-        f"SELECT video_id, taken_at, views FROM video_snapshots WHERE video_id IN ({marks}) "
-        "AND taken_at >= ? AND views IS NOT NULL ORDER BY video_id, taken_at",
-        (*video_ids, now - TREND_SPAN),
-    ):
-        series[row["video_id"]].append((row["taken_at"], row["views"]))
-
-    found: dict[int, list[list[int]]] = {}
-    for video_id in video_ids:
-        points = series.get(video_id, [])
-        span = points[-1][0] - points[0][0] if points else 0
-        if span < TREND_MIN_SPAN:
-            found[video_id] = []
-            continue
-        step = max(1, span // TREND_POINTS)
-        # The last point of each time slice, plus the very first one.
-        slices = {(t - points[0][0]) // step: (t, views) for t, views in points[1:]}
-        found[video_id] = [list(point) for point in [points[0], *slices.values()]]
-    return found

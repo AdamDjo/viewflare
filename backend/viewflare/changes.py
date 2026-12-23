@@ -121,8 +121,9 @@ def _reach_days(
     return days
 
 
-def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
-    """Every active channel that keeps the change log on, with its latest changes."""
+def list_by_channel(conn: sqlite3.Connection, video_id: int | None = None) -> list[dict]:
+    """Every active channel that keeps the change log on, with its latest changes, or with
+    those of one video."""
     off = features.disabled_channels(conn, FEATURE)
     studio_off = features.disabled_channels(conn, "studio_metrics")
     connected = studio.connection_states(conn)
@@ -145,8 +146,9 @@ def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
         for row in conn.execute(
             "SELECT c.id, c.field, c.old_value, c.new_value, c.detected_at, v.platform_id, "
             "v.id AS video_id, v.title FROM video_changes c JOIN videos v ON v.id = c.video_id "
-            "WHERE v.account_id = ? ORDER BY c.detected_at DESC, c.id DESC LIMIT ?",
-            (account["id"], LIST_LIMIT),
+            "WHERE v.account_id = ? AND (? IS NULL OR v.id = ?) "
+            "ORDER BY c.detected_at DESC, c.id DESC LIMIT ?",
+            (account["id"], video_id, video_id, LIST_LIMIT),
         ):
             if has_studio:
                 same_video = [
@@ -182,4 +184,5 @@ def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
     for channel in channels.values():  # accounts of one channel are merged: re-sort
         channel["changes"].sort(key=lambda c: (c["detected_at"], c["id"]), reverse=True)
         del channel["changes"][LIST_LIMIT:]
-    return [c for c in channels.values() if c["changes"]]
+    # For one video, a channel with the log on is listed even without a change: absent means off.
+    return [c for c in channels.values() if c["changes"] or video_id is not None]
