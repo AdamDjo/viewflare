@@ -15,6 +15,7 @@ KEY = Fernet.generate_key().decode()
 CHANNEL = "UC" + "a" * 22
 SCOPE = " ".join(google.SCOPES)
 REACH_URL = "https://youtubereporting.googleapis.com/v1/media/download/r1"
+SOURCE_URL = "https://youtubereporting.googleapis.com/v1/media/download/s1"
 CSV = (
     "date,channel_id,video_id,video_thumbnail_impressions,video_thumbnail_impressions_ctr\n"
     f"20261201,{CHANNEL},v1,1000,5.0\n"
@@ -46,6 +47,9 @@ class FakeGoogle:
         self.report_queries: list[dict] = []
         self.traffic_rows = [["YT_SEARCH", 600], ["RELATED_VIDEO", 300], ["NOTIFICATION", 100]]
         self.traffic_queries: list[dict] = []
+        self.source_reports: list[dict] = []
+        self.source_csv = ""
+        self.source_error: Exception | None = None
 
     def __call__(self, method, url, *, token=None, form=None, body=None) -> bytes:
         parsed = urlparse(url)
@@ -84,11 +88,20 @@ class FakeGoogle:
             ]
             return json.dumps({"rows": self.analytics_rows}).encode()
         if url == f"{google.REPORTING_URL}/jobs":
+            if method == "POST" and body["reportTypeId"] == google.REACH_SOURCE_REPORT:
+                self.jobs.append({"id": "job2", "reportTypeId": google.REACH_SOURCE_REPORT})
+                return json.dumps(self.jobs[-1]).encode()
             if method == "POST":
                 assert body["reportTypeId"] == google.REACH_REPORT
                 self.jobs = [{"id": "job1", "reportTypeId": google.REACH_REPORT}]
                 return json.dumps(self.jobs[0]).encode()
             return json.dumps({"jobs": self.jobs}).encode()
+        if "/jobs/job2/reports" in url:
+            if self.source_error:
+                raise self.source_error
+            return json.dumps({"reports": self.source_reports}).encode()
+        if url == SOURCE_URL:
+            return self.source_csv.encode()
         if "/reports" in url:
             return json.dumps({"reports": self.reports}).encode()
         if url == REACH_URL:

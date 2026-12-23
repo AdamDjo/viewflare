@@ -16,7 +16,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
-from viewflare import features, google, studio
+from viewflare import features, google, history, studio
 from viewflare.config import Settings
 from viewflare.vault import VaultError
 
@@ -50,6 +50,23 @@ GROUPS = {
     "PLAYLIST": "playlists",
     "YT_PLAYLIST_PAGE": "playlists",
 }
+
+# The Reporting API's numeric `traffic_source_type` codes (reach report by source), under the
+# same names as above. Documented codes without a source of their own count as "other"; a
+# code Google adds later stays visible as "unknown:<code>".
+REACH_GROUPS = {
+    "3": "browse",  # Browse features
+    "4": "channel",
+    "5": "search",
+    "7": "suggested",
+    "9": "external",
+    "14": "playlists",
+    "18": "playlists",  # playlist pages
+    "24": "shorts",
+}
+REACH_OTHER = frozenset(
+    str(code) for code in (0, 1, 8, 11, 17, 19, 20, 23, 25, 26, 27, 28, 29, 30, 31, 32, 34)
+)
 
 log = logging.getLogger(__name__)
 
@@ -283,3 +300,79 @@ def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
         channel["total"] = group(by_video.pop("", []))
         channel["videos"] = {video: group(rows) for video, rows in by_video.items()}
     return list(channels.values())
+
+
+def reach_source(code: str) -> str:
+    """The source a reach report code belongs to."""
+    return REACH_GROUPS.get(code) or ("other" if code in REACH_OTHER else f"unknown:{code}")
+
+
+def _rate(impressions: int, clicks: float) -> dict:
+    return {
+        "impressions": impressions,
+        "clicks": clicks,
+        "ctr": clicks / impressions if impressions else None,
+    }
+
+
+def reach_by_source(
+    conn: sqlite3.Connection,
+    *,
+    channel_id: int | None = None,
+    video_id: int | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> dict[str, dict]:
+    """Thumbnail impressions, clicks and rate by traffic source, for a channel or a video.
+
+    `start` and `end` are inclusive days (YYYY-MM-DD). Long videos, Shorts and videos whose
+    format is unknown are returned apart and must never be added up or compared: views from
+    the Shorts feed are not impressions, so a Short's rate means something else. `ctr` is a
+    ratio (0.05 = 5%), None without impressions. Reads the database only.
+    """
+    if (channel_id is None) == (video_id is None):
+        raise ValueError("Give a channel or a video.")
+    where = ["videos.id = ?" if video_id is not None else "accounts.channel_id = ?"]
+    values: list = [video_id if video_id is not None else channel_id]
+    for day, operator in ((start, ">="), (end, "<=")):
+        if day:
+            where.append(f"r.day {operator} ?")
+            values.append(day.replace("-", ""))  # stored as the report writes it
+    groups: dict[str, dict[str, list]] = {"long": {}, "shorts": {}, "unknown": {}}
+    for row in conn.execute(
+        "SELECT videos.format, videos.duration_seconds, r.source, "
+        "sum(r.impressions) AS impressions, sum(r.clicks) AS clicks "
+        "FROM video_reach_source_days r JOIN accounts ON accounts.id = r.account_id "
+        "LEFT JOIN videos ON videos.account_id = r.account_id "
+        "AND videos.platform_id = r.video_platform_id "
+        f"WHERE accounts.archived_at IS NULL AND {' AND '.join(where)} "
+        "GROUP BY videos.format, videos.duration_seconds, r.source",
+        values,
+    ):
+        short = history.is_short(row["format"], row["duration_seconds"])
+        kind = "unknown" if short is None else "shorts" if short else "long"
+        total = groups[kind].setdefault(reach_source(row["source"]), [0, 0.0])
+        total[0] += row["impressions"]
+        total[1] += row["clicks"]
+    order = list(LABELS)
+    return {
+        kind: _rate(sum(n for n, _ in sources.values()), sum(c for _, c in sources.values()))
+        | {
+            "sources": [
+                {
+                    "source": key,
+                    "label": LABELS.get(key) or f"Unknown ({key.partition(':')[2]})",
+                    **_rate(*figures),
+                }
+                for key, figures in sorted(
+                    sources.items(),
+                    key=lambda kv: (
+                        -kv[1][0],
+                        order.index(kv[0]) if kv[0] in order else len(order),
+                        kv[0],
+                    ),
+                )
+            ]
+        }
+        for kind, sources in groups.items()
+    }

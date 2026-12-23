@@ -12,6 +12,7 @@ import contextlib
 import csv
 import io
 import logging
+import math
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
@@ -26,6 +27,9 @@ STATE_MAX_AGE_SECONDS = 600
 MAX_PENDING_STATES = 20
 # Refresh an access token a little early, so it never expires mid-run.
 EXPIRY_MARGIN_SECONDS = 120
+# Reports by source read per account and sync; the Reporting API allows few calls a minute,
+# and a new job starts with a month of reports. The rest follow at the next syncs.
+MAX_SOURCE_REPORTS_PER_SYNC = 20
 
 log = logging.getLogger(__name__)
 
@@ -193,6 +197,8 @@ def finish_connect(conn: sqlite3.Connection, settings: Settings, state: str, cod
                 tokens.scope,
             ),
         )
+        # A new connection reads the reports again, like the overall ones above.
+        conn.execute("DELETE FROM reach_source_jobs WHERE account_id = ?", (account_id,))
     return outcome
 
 
@@ -377,6 +383,100 @@ def _sync_reach(conn: sqlite3.Connection, token: str, row) -> None:
             )
 
 
+def _source_rows(csv_text: str) -> dict[tuple[str, str, str], tuple[int, float]]:
+    """Parse the report by source into (day, video, source) -> (impressions, clicks).
+
+    The report has one row per device, operating system and source detail too, so rows are
+    summed. A malformed row is skipped; a file without the expected columns is an error.
+    """
+    reader = csv.DictReader(io.StringIO(csv_text))
+    expected = {
+        "date",
+        "video_id",
+        "traffic_source_type",
+        "video_thumbnail_impressions",
+        "video_thumbnail_impressions_ctr",
+    }
+    if not expected <= set(reader.fieldnames or ()):
+        raise google.GoogleError("The reach report by source does not have the expected columns.")
+    values = []
+    for row in reader:
+        try:
+            day, video, source = row["date"], row["video_id"], row["traffic_source_type"]
+            impressions = int(row["video_thumbnail_impressions"])
+            rate = float(row["video_thumbnail_impressions_ctr"] or ("" if impressions else 0))
+        except (TypeError, ValueError):
+            continue
+        if day and video and source and impressions >= 0 and math.isfinite(rate) and rate >= 0:
+            values.append((day, video, source, impressions, rate))
+    # Google sends ratios; should a file hold percentages, one value is above 1 (see above).
+    scale = 100.0 if any(rate > 1 for *_, rate in values) else 1.0
+    totals: dict[tuple[str, str, str], tuple[int, float]] = {}
+    for day, video, source, impressions, rate in values:
+        shown, clicked = totals.get((day, video, source), (0, 0.0))
+        totals[day, video, source] = (shown + impressions, clicked + impressions * rate / scale)
+    return totals
+
+
+def _store_source_reach(conn: sqlite3.Connection, account_id: int, csv_text: str) -> None:
+    """Replace the days the report covers, so a report read twice or corrected counts once."""
+    totals = _source_rows(csv_text)
+    with conn:
+        conn.executemany(
+            "DELETE FROM video_reach_source_days WHERE account_id = ? AND day = ?",
+            [(account_id, day) for day in {day for day, _, _ in totals}],
+        )
+        conn.executemany(
+            "INSERT INTO video_reach_source_days "
+            "(account_id, day, video_platform_id, source, impressions, clicks) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [(account_id, *key, *figures) for key, figures in totals.items()],
+        )
+
+
+def _sync_source_reach(conn: sqlite3.Connection, token: str, account_id: int) -> None:
+    """Fetch impressions and clicks by traffic source, through their own reporting job.
+
+    A failure is kept on that job and never stops the other figures, except a connection
+    Google no longer accepts, which the caller handles like anywhere else.
+    """
+    with conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO reach_source_jobs (account_id) VALUES (?)", (account_id,)
+        )
+    job = conn.execute(
+        "SELECT job_id, reach_after FROM reach_source_jobs WHERE account_id = ?", (account_id,)
+    ).fetchone()
+
+    def keep(column: str, value: str | None) -> None:
+        with conn:
+            conn.execute(
+                f"UPDATE reach_source_jobs SET {column} = ? WHERE account_id = ?",
+                (value, account_id),
+            )
+
+    try:
+        job_id = job["job_id"]
+        if not job_id:
+            job_id = google.ensure_reach_job(token, google.REACH_SOURCE_REPORT)
+            keep("job_id", job_id)
+        reports = google.list_reach_reports(token, job_id, job["reach_after"])
+        for report in reports[:MAX_SOURCE_REPORTS_PER_SYNC]:
+            csv_text = google.download_report(token, report["downloadUrl"])
+            _store_source_reach(conn, account_id, csv_text)
+            keep("reach_after", report.get("createTime") or job["reach_after"])
+    except google.GoogleError as exc:
+        if exc.needs_reconnect:
+            raise
+        log.warning("Reach by traffic source failed: %s", exc)
+        keep("error", str(exc))
+    except Exception as exc:  # the overall figures must not depend on this report
+        log.exception("Reach by traffic source failed")
+        keep("error", f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs.")
+    else:
+        keep("error", None)
+
+
 def _write_stats(conn: sqlite3.Connection, account_id: int, analytics: dict) -> None:
     """Merge Analytics figures and the reach days into one row per video."""
     reach = {
@@ -433,6 +533,7 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
         analytics = google.fetch_analytics(token, [v["platform_id"] for v in videos], start, end)
     _sync_reach(conn, token, row)
     _write_stats(conn, account_id, analytics)
+    _sync_source_reach(conn, token, account_id)  # last: it must not delay the figures above
 
 
 def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = False) -> list[str]:
