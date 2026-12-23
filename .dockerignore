@@ -1,0 +1,28 @@
+# Allow list: nothing enters the build context unless named here.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!backend/viewflare
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/vite.config.ts
+!frontend/tsconfig*.json
+!frontend/components.json
+!frontend/public
+!frontend/src
+
+# And never these, wherever they are.
+backend/viewflare/web
+**/__pycache__
+**/*.py[cod]
+**/.env
+**/.env.*
+**/.git
+**/data
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/secret.key
+**/.secret.key.*
