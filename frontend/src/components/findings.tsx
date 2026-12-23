@@ -12,8 +12,8 @@ export function Findings({ channel }: { channel: InsightChannel }) {
   const note = findingsNote(channel)
   return (
     <section aria-labelledby="findings-title" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h2 id="findings-title" className="text-lg font-semibold">
+      <div className="flex flex-wrap items-baseline gap-x-3">
+        <h2 id="findings-title" className="sr-only">
           What the figures say
         </h2>
         <p className="text-sm text-muted-foreground">Videos of the last 30 days</p>

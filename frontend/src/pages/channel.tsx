@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Eye, TrendingUp, Users } from 'lucide-react'
 
 import { ChannelAvatar } from '@/components/channel-avatar'
-import { Change, Missing, NetSubscribers, Total, Verdict } from '@/components/channel-figures'
+import { Change, Missing, NetSubscribers, Verdict } from '@/components/channel-figures'
 import { ChannelMenu, EmailDialog, RenameForm } from '@/components/channel-menu'
 import { Findings } from '@/components/findings'
-import { TabBar } from '@/components/tab-bar'
+import { PageTabs } from '@/components/page-tabs'
+import { StatCard } from '@/components/stat-card'
+import { Card } from '@/components/ui/card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ViewsChart } from '@/components/views-chart'
-import { api, type ChannelSummary, type InsightChannel, type PublishingTime } from '@/lib/api'
-import { appHref, setTab, useTab, type Period } from '@/lib/filter'
+import { api, type ChannelSummary, type PublishingTime } from '@/lib/api'
+import { appHref, type Period } from '@/lib/filter'
 import { day, numbers } from '@/lib/format'
 import { onSetupSignal } from '@/lib/setup-events'
 import type { Act } from '@/lib/use-channel-actions'
@@ -17,11 +20,6 @@ import { Actions, ApiError, Freshness, SummarySkeleton } from '@/pages/overview'
 
 // The page reloads this often, so automatic refreshes show up without a click.
 const RELOAD_MS = 60_000
-
-/** The tabs of a channel; the bar shows once there is more than one. */
-const TABS = [{ id: 'summary', label: 'Summary', Panel: Summary }]
-
-type Props = { card: ChannelSummary; period: number; actions: ReactNode; freshness: ReactNode; insight?: InsightChannel }
 
 /** The page of one channel. */
 export function ChannelPage({ id, period, act }: { id: number; period: Period; act: Act }) {
@@ -34,8 +32,6 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
   )
   const { state, reload, refresh } = useRequest(load, RELOAD_MS)
   useEffect(() => onSetupSignal('channels', refresh), [refresh])
-  const asked = useTab()
-  const tab = TABS.find((item) => item.id === asked) ?? TABS[0]
 
   if (state.status === 'error') return <ApiError onRetry={reload} />
   // Never show the figures of the previous period under the new one.
@@ -45,36 +41,67 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
   const card = data.channels.length > 0 && data.channels[0].id === id ? data.channels[0] : undefined
   if (!card) return <NoSuchChannel />
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <Header card={card} act={act} />
-      {TABS.length > 1 && <TabBar label="Channel sections" tabs={TABS} current={tab.id} onChange={setTab} />}
-      <tab.Panel
-        card={card}
-        period={period}
-        actions={<Actions data={data} single />}
-        freshness={<Freshness data={data} />}
-        insight={insight}
+      <PageTabs
+        label="Channel sections"
+        tabs={[
+          { id: 'views', label: 'Views', content: <Figures card={card} period={period} /> },
+          { id: 'todo', label: 'To do', count: data.today.length, content: <Actions data={data} single /> },
+          {
+            id: 'advice',
+            label: 'Advice',
+            count: insight?.findings.length,
+            content: insight && <Findings channel={insight} />,
+          },
+        ]}
       />
+      <Freshness data={data} />
     </div>
   )
 }
 
-function Summary({ card, period, actions, freshness, insight }: Props) {
+/** The figures, the curve, and beside it the video of the moment and the best time. */
+function Figures({ card, period }: { card: ChannelSummary; period: number }) {
   return (
     <>
-      {actions}
-      <Views card={card} period={period} />
-      <MomentVideo card={card} />
-      {card.publishing_time?.status === 'recommended' && <BestTime timing={card.publishing_time} />}
-      {insight && <Findings channel={insight} />}
-      {freshness}
+      {card.source !== null && (
+        <dl className="grid grid-cols-3 gap-2 sm:gap-4">
+          <StatCard icon={Eye} label="Views">
+            {card.views === null ? <Missing /> : numbers.format(card.views)}
+          </StatCard>
+          <StatCard icon={TrendingUp} label="Trend">
+            <Change value={card.change} />
+          </StatCard>
+          <StatCard icon={Users} label="Net subscribers">
+            <NetSubscribers value={card.net_subscribers} />
+          </StatCard>
+        </dl>
+      )}
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <Card className="min-w-0 p-4">
+          <Views card={card} period={period} />
+        </Card>
+        <div className="flex min-w-0 flex-col gap-4">
+          {card.video && (
+            <Card className="p-4">
+              <MomentVideo card={card} />
+            </Card>
+          )}
+          {card.publishing_time?.status === 'recommended' && (
+            <Card className="p-4">
+              <BestTime timing={card.publishing_time} />
+            </Card>
+          )}
+        </div>
+      </div>
     </>
   )
 }
 
 function NoSuchChannel() {
   return (
-    <p className="mx-auto w-full max-w-3xl border-y py-4 text-muted-foreground">
+    <p className="mx-auto w-full max-w-6xl border-y py-4 text-muted-foreground">
       This channel does not exist or is archived.{' '}
       <a href={appHref('#/')} className="font-semibold text-foreground underline underline-offset-4">
         Go to Overview
@@ -138,7 +165,7 @@ function Header({ card, act }: { card: ChannelSummary; act: Act }) {
 function Views({ card, period }: { card: ChannelSummary; period: number }) {
   if (card.source === null) {
     return (
-      <p className="border-y py-4 text-muted-foreground">
+      <p className="text-muted-foreground">
         Figures need a YouTube account.{' '}
         <a href={appHref('#/settings')} className="underline underline-offset-2 hover:text-foreground">
           Settings
@@ -157,24 +184,15 @@ function Views({ card, period }: { card: ChannelSummary; period: number }) {
       <div className="flex flex-wrap items-center justify-between gap-x-3">
         <h2 id="views-title" className="text-lg font-semibold">
           <a href={appHref('#/videos')} className="rounded-sm underline-offset-4 hover:underline">
-            Views
+            Views, last {period} days
           </a>
         </h2>
         <Verdict verdict={card.verdict} />
       </div>
-      <dl className="flex flex-wrap gap-x-8 gap-y-2 tabular-nums">
-        <Total label={`Last ${period} days`}>{card.views === null ? <Missing /> : numbers.format(card.views)}</Total>
-        <Total label="Trend">
-          <Change value={card.change} />
-        </Total>
-        <Total label="Net subscribers">
-          <NetSubscribers value={card.net_subscribers} />
-        </Total>
-      </dl>
       {card.daily_views.length > 1 ? (
         <ViewsChart points={card.daily_views} />
       ) : (
-        <p className="border-y py-4 text-muted-foreground">The daily curve needs 2 days of history.</p>
+        <p className="py-4 text-muted-foreground">The daily curve needs 2 days of history.</p>
       )}
       <p className="text-sm text-muted-foreground">
         {note}.
@@ -200,9 +218,9 @@ function MomentVideo({ card }: { card: ChannelSummary }) {
       <h2 id="moment-title" className="text-lg font-semibold">
         Video of the moment
       </h2>
-      <a href={appHref(`#/videos/${video.video_id}`)} className="group grid items-center gap-4 border-y py-3 sm:grid-cols-[12rem_1fr]">
+      <a href={appHref(`#/videos/${video.video_id}`)} className="group grid items-center gap-3 sm:grid-cols-[12rem_1fr] lg:grid-cols-1">
         {video.thumbnail_url ? (
-          <img src={video.thumbnail_url} alt="" referrerPolicy="no-referrer" className="aspect-video w-full max-w-72 rounded-md bg-muted object-cover" />
+          <img src={video.thumbnail_url} alt="" referrerPolicy="no-referrer" className="aspect-video w-full max-w-72 rounded-md bg-muted object-cover lg:max-w-none" />
         ) : (
           <span aria-hidden="true" className="hidden aspect-video rounded-md bg-muted sm:block" />
         )}

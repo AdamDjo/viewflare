@@ -1,12 +1,15 @@
 import { useCallback, useEffect } from 'react'
-import { Flame, MessageSquareText, Plus, Rocket, RotateCw, ShieldCheck, Sparkles, TrendingDown, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { Eye, Flame, MessageSquareText, Plus, Rocket, RotateCw, ShieldCheck, Sparkles, TrendingDown, TrendingUp, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
 
 import { ChannelAvatar } from '@/components/channel-avatar'
-import { Change, Missing, NetSubscribers, Total } from '@/components/channel-figures'
+import { Change, Missing, NetSubscribers } from '@/components/channel-figures'
 import { ChannelLink } from '@/components/channel-link'
+import { PageTabs } from '@/components/page-tabs'
+import { StatCard } from '@/components/stat-card'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, type ChannelSummary, type Overview, type OverviewTotal, type TodayItem } from '@/lib/api'
+import { api, type ChannelSummary, type InsightFinding, type Overview, type OverviewTotal, type TodayItem } from '@/lib/api'
 import { appHref, type Period } from '@/lib/filter'
 import { findingLine } from '@/lib/findings'
 import { numbers } from '@/lib/format'
@@ -19,7 +22,7 @@ import { ChannelList } from '@/pages/overview-channels'
 const RELOAD_MS = 60_000
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto', style: 'short' })
 
-/** All the channels at once: what they add up to, what to do, and one piece of advice each. */
+/** All the channels at once: what they add up to, then what to do, the channels, and advice. */
 export function OverviewPage({ period }: { period: Period }) {
   const load = useCallback(
     async (signal: AbortSignal) => ({ period, data: await api.overview(undefined, period, signal) }),
@@ -27,85 +30,106 @@ export function OverviewPage({ period }: { period: Period }) {
   )
   const { state, reload, refresh } = useRequest(load, RELOAD_MS)
   useEffect(() => onSetupSignal('channels', refresh), [refresh])
+  const insights = useRequest(api.insights, RELOAD_MS)
 
   if (state.status === 'error') return <ApiError onRetry={reload} />
   // Never show the figures of the previous period under the new one.
   if (state.status === 'loading' || state.data.period !== period) return <SummarySkeleton label="Loading Overview" />
   const { data } = state.data
   if (data.channels.length === 0) return <NoChannel />
+  const advice = data.channels.flatMap((channel) => {
+    const found = insights.state.status === 'success' ? insights.state.data.channels : []
+    const finding = found.find((item) => item.id === channel.id)?.findings[0]
+    return finding ? [{ channel, finding }] : []
+  })
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <Totals total={data.total} period={period} />
-      <Actions data={data} />
-      <ChannelList channels={data.channels} period={period} />
-      <Advice channels={data.channels} />
+      <PageTabs
+        label="Overview sections"
+        tabs={[
+          { id: 'channels', label: 'Channels', content: <ChannelList channels={data.channels} period={period} /> },
+          { id: 'todo', label: 'To do', count: data.today.length, content: <Actions data={data} /> },
+          {
+            id: 'advice',
+            label: 'Advice',
+            count: advice.length,
+            content: <Advice rows={advice} status={insights.state.status} onRetry={insights.reload} />,
+          },
+        ]}
+      />
       <Freshness data={data} />
     </div>
   )
 }
 
-const names = (list: string[]) => new Intl.ListFormat('en').format(list)
+/** What each channel lacks, one short line per channel. */
+function leftOut(total: OverviewTotal) {
+  const missing = new Map<string, string[]>()
+  const add = (names: string[], what: string) =>
+    names.forEach((name) => missing.set(name, [...(missing.get(name) ?? []), what]))
+  if (total.views !== null) add(total.without_views, 'views')
+  if (total.change !== null) add(total.without_change, 'trend')
+  if (total.net_subscribers !== null) add(total.without_net_subscribers, 'net subscribers')
+  return [
+    ...[...missing].map(([name, what]) => `${name} is not in ${what.join(' or ')}.`),
+    ...total.partial_views.map((name) => `${name} has a partial history.`),
+  ]
+}
 
 /** The channels added up. A channel a figure cannot count is named, never counted as zero. */
 function Totals({ total, period }: { total: OverviewTotal; period: number }) {
-  const notes = [
-    total.views !== null && total.without_views.length > 0 && `Views leave out ${names(total.without_views)}.`,
-    total.partial_views.length > 0 && `Partial history for ${names(total.partial_views)}.`,
-    total.change !== null && total.without_change.length > 0 && `Trend leaves out ${names(total.without_change)}.`,
-    total.net_subscribers !== null &&
-      total.without_net_subscribers.length > 0 &&
-      `Net subscribers leave out ${names(total.without_net_subscribers)}.`,
-  ].filter(Boolean)
+  const notes = leftOut(total)
   return (
     <section aria-labelledby="total-title" className="flex flex-col gap-2">
       <h2 id="total-title" className="sr-only">
-        All channels
+        All channels, last {period} days
       </h2>
-      <dl className="flex flex-wrap gap-x-8 gap-y-2 tabular-nums">
-        <Total label={`Views, last ${period} days`}>{total.views === null ? <Missing /> : numbers.format(total.views)}</Total>
-        <Total label="Trend">
+      <dl className="grid grid-cols-3 gap-2 sm:gap-4">
+        <StatCard icon={Eye} label="Views">
+          {total.views === null ? <Missing /> : numbers.format(total.views)}
+        </StatCard>
+        <StatCard icon={TrendingUp} label="Trend">
           <Change value={total.change} />
-        </Total>
-        <Total label="Net subscribers">
+        </StatCard>
+        <StatCard icon={Users} label="Net subscribers">
           <NetSubscribers value={total.net_subscribers} />
-        </Total>
+        </StatCard>
       </dl>
       {notes.length > 0 && <p className="text-sm text-muted-foreground">{notes.join(' ')}</p>}
     </section>
   )
 }
 
+type AdviceRow = { channel: ChannelSummary; finding: InsightFinding }
+
 /** The first thing the figures say about each channel, with a link to the proof. */
-function Advice({ channels }: { channels: ChannelSummary[] }) {
-  const { state, reload } = useRequest(api.insights, RELOAD_MS)
-  if (state.status === 'loading') return <Skeleton className="h-24 w-full" />
-  if (state.status === 'error') {
+function Advice({ rows, status, onRetry }: { rows: AdviceRow[]; status: string; onRetry: () => void }) {
+  if (status === 'loading') return <Skeleton className="h-24 w-full" />
+  if (status === 'error') {
     return (
       <div role="alert" className="flex flex-wrap items-center gap-3">
         <p>Advice could not be loaded.</p>
-        <Button size="sm" variant="outline" onClick={reload}>
+        <Button size="sm" variant="outline" onClick={onRetry}>
           Try again
         </Button>
       </div>
     )
   }
-  const rows = channels.flatMap((channel) => {
-    const finding = state.data.channels.find((item) => item.id === channel.id)?.findings[0]
-    return finding ? [{ channel, finding }] : []
-  })
-  if (rows.length === 0) return null
+  if (rows.length === 0) return <p className="border-y py-4 text-muted-foreground">No advice yet.</p>
   return (
     <section aria-labelledby="advice-title" className="flex flex-col gap-3">
-      <h2 id="advice-title" className="text-lg font-semibold">
+      <h2 id="advice-title" className="sr-only">
         Advice
       </h2>
-      <ul className="flex flex-col">
+      <ul className="grid gap-3 lg:grid-cols-2">
         {rows.map(({ channel, finding }) => {
           // One video proves it; several are listed on the channel's page.
           const video =
             finding.kind !== 'best' ? finding : finding.videos.length === 1 ? finding.videos[0] : undefined
           return (
-            <li key={channel.id} className="flex items-start gap-3 border-t py-3 last:border-b">
+            <li key={channel.id} className="min-w-0">
+              <Card className="flex h-full items-start gap-3 p-4">
               <ChannelAvatar name={channel.name} url={channel.avatar_url} className="size-9 text-sm" />
               <div className="min-w-0 break-words">
                 <p>
@@ -120,6 +144,7 @@ function Advice({ channels }: { channels: ChannelSummary[] }) {
                   {video ? video.title : 'See the videos'}
                 </a>
               </div>
+              </Card>
             </li>
           )
         })}
@@ -169,19 +194,19 @@ const KINDS: Record<TodayItem['kind'], { icon: LucideIcon; tone: string }> = {
 export function Actions({ data, single = false }: { data: Overview; single?: boolean }) {
   return (
     <section aria-labelledby="actions-title" className="flex flex-col gap-3">
-      <h2 id="actions-title" className="text-lg font-semibold">
+      <h2 id="actions-title" className="sr-only">
         To do
       </h2>
       {data.today.length === 0 ? (
         <p className="border-y py-4 text-muted-foreground">Nothing urgent.</p>
       ) : (
-        <ul className="flex flex-col">
+        <ul className="flex flex-col gap-3">
           {data.today.map((item, index) => {
             const { icon: Icon, tone } = KINDS[item.kind]
             return (
               <li
                 key={`${index}-${item.kind}-${item.href}`}
-                className="grid grid-cols-[2.25rem_1fr] items-center gap-x-3.5 gap-y-2 border-t py-3 last:border-b sm:grid-cols-[2.25rem_1fr_auto]"
+                className="grid grid-cols-[2.25rem_1fr] items-center gap-x-3.5 gap-y-2 rounded-lg border bg-card p-4 sm:grid-cols-[2.25rem_1fr_auto]"
               >
                 <span className={cn('grid size-9 place-items-center self-start rounded-lg', tone)}>
                   <Icon className="size-4.5" aria-hidden="true" />
@@ -234,7 +259,7 @@ function NoChannel() {
 
 export function SummarySkeleton({ label }: { label: string }) {
   return (
-    <div role="status" aria-label={label} className="mx-auto flex w-full max-w-3xl flex-col gap-3">
+    <div role="status" aria-label={label} className="mx-auto flex w-full max-w-6xl flex-col gap-3">
       <Skeleton className="h-16 w-full" />
       <Skeleton className="h-16 w-full" />
       <Skeleton className="h-40 w-full" />

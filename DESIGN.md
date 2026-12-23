@@ -209,7 +209,7 @@ Both are self-hosted through @fontsource.
 
 A left rail plus a content inset. The rail is 16rem wide on desktop, collapses to a 3rem icon strip, and becomes an 18rem slide-over sheet on mobile. The header is sticky, 4rem tall, separated by a 1px bottom rule, and holds the rail toggle, the page title and the API status pushed to the right.
 
-Content padding steps with the viewport: 1rem, 1.5rem from 640px, 2.5rem from 1024px. Overview and Settings are a single centred column at a 48rem maximum, as are plain panels. Breakpoints are Tailwind's defaults (640, 768, 1024px).
+Content padding steps with the viewport: 1rem, 1.5rem from 640px, 2.5rem from 1024px. Overview, channel pages and Videos are a centred column at a 72rem maximum; Settings and plain panels stay at 48rem. Breakpoints are Tailwind's defaults (640, 768, 1024px).
 
 ## Elevation & Depth
 
@@ -236,13 +236,13 @@ All controls are shadcn/ui primitives used close to stock, re-coloured by the th
 The empty Overview: 2px ink border, 0.225rem corners, a display headline, the primary action and the read-only promise. Only there.
 
 ### Overview
-Always all channels, chosen period only. Top to bottom: the totals (views, trend, net subscribers), with one muted line naming the channels a figure leaves out; "To do" (at most three actions, each with a button to its proof); one row per channel (views, trend, net subscribers, verdict, and the verdict's reason in words), the whole row opening the channel; "Advice", one finding per channel with a link to its proof. A verdict is a word in an outlined pill with its reason in a tooltip; only "Growing" is teal. A missing figure is a quiet dash, never a zero.
+All channels, with the same filter band as Videos; choosing a channel there opens its page. Three stat cards (views, trend, net subscribers), with one muted line naming what a figure leaves out. Below, one section at a time in pill tabs, a count badge on the tab: "Channels" (open by default: one card per channel with its verdict, three figures, a sparkline of daily views and the reason; the whole card opens the channel), "To do" (at most three action cards, each with a button to its proof) and "Advice" (one finding per channel). A verdict is a word in an outlined pill; only "Growing" is teal. A missing figure is a quiet dash, never a zero. The open tab is in the address.
 
 ### Channel Page
-Its picture, name and "…" menu, then its actions, its daily views curve (one series, ink line over a faint accent fill, tooltip on hover), the video of the moment and "What the figures say", every finding folded on 1px rules. An unknown or archived channel is one quiet sentence with a link to Overview.
+The filter band, then its picture, name and "…" menu, then tabs: "Views" (the three stat cards, the daily curve in a card, with the video of the moment and the best time beside it on a wide screen), "To do" and "Advice" (every finding folded on 1px rules). An unknown or archived channel is one quiet sentence with a link to Overview.
 
 ### Filter and Breadcrumb
-The filter sits at the top of the page content, never in the header: a tonal band with labelled "Channel" (Videos, Comments) and "Period" (three buttons, one pressed) choices. A channel filter gets an ink border and a "Show all" button. On a channel or a video the header title is a breadcrumb: Overview or Videos, then the channel.
+The filter sits at the top of the page content, never in the header: a tonal band with labelled "Channel" (Overview, channel pages, Videos, Comments) and "Period" (three buttons, one pressed) choices. A channel filter gets an ink border and a "Show all" button. On a channel or a video the header title is a breadcrumb: Overview or Videos, then the channel.
 
 ### Plain Panels
 Messages and placeholder pages: 1px rule, 0.375rem corners, sheet ground, 1.5rem to 2rem padding, a Title and Body. Error panels swap to a vermilion rule at 40% over a 5% vermilion wash with a warning icon and a retry button.

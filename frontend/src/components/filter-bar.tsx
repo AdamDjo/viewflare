@@ -38,7 +38,7 @@ export function FilterBar({
 }) {
   const current = channels?.find((channel) => channel.id === filter.channel)
   return (
-    <div role="group" aria-label="Filter" className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2 rounded-lg bg-muted px-3 py-2">
+    <div role="group" aria-label="Filter" className="flex w-fit max-w-full min-w-0 flex-wrap items-center gap-x-6 gap-y-2 rounded-lg bg-muted px-3 py-2">
       {channels && (
         <div className="flex min-w-0 max-w-full items-center gap-2">
           <span className="text-sm font-semibold">Channel</span>

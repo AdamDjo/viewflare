@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { ChannelSummary } from '@/lib/api'
@@ -21,7 +21,7 @@ export function Missing() {
 export function Change({ value }: { value: number | null }) {
   if (value === null) return <Missing />
   return (
-    <span className={cn('font-semibold', value > 0 && 'text-rising')}>
+    <span className={cn('font-semibold whitespace-nowrap', value > 0 && 'text-rising')}>
       <span aria-hidden="true">{value > 0 ? '▲ ' : value < 0 ? '▼ ' : ''}</span>
       <span className="sr-only">{value > 0 ? 'up ' : value < 0 ? 'down ' : ''}</span>
       {percents.format(Math.abs(value))}
@@ -31,16 +31,6 @@ export function Change({ value }: { value: number | null }) {
 
 export function NetSubscribers({ value }: { value: number | null }) {
   return value === null ? <Missing /> : <>{gains.format(value)}</>
-}
-
-/** One large figure with its label, inside a `dl`. */
-export function Total({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="text-2xl font-semibold">{children}</dd>
-    </div>
-  )
 }
 
 /** The verdict in a word or two; its reason on hover, focus or tap. */

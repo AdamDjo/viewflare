@@ -49,7 +49,11 @@ export function appHref(href: string): string {
 /** Change the filter on the current page. It adds a history entry, so Back undoes it. */
 export function setFilter(change: Partial<Filter>) {
   const { path, params } = read(window.location.hash)
-  window.location.hash = write(path, params, { ...parse(path, params), ...change })
+  const next = { ...parse(path, params), ...change }
+  // Choosing a channel on Overview or on a channel page moves to that page.
+  const choosing = 'channel' in change && (path === '#/' || CHANNEL_PATH.test(path))
+  const target = choosing ? (next.channel ? `#/channels/${next.channel}` : '#/') : path
+  window.location.hash = write(target, params, next)
 }
 
 /** The tab of the current page, written next to the filter. */
