@@ -1,40 +1,85 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { ChannelAvatar } from '@/components/channel-avatar'
-import { Change, Missing, NetSubscribers, Verdict } from '@/components/channel-figures'
+import { Change, Missing, NetSubscribers, Total, Verdict } from '@/components/channel-figures'
 import { ChannelMenu, EmailDialog, RenameForm } from '@/components/channel-menu'
+import { Findings } from '@/components/findings'
+import { TabBar } from '@/components/tab-bar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ViewsChart } from '@/components/views-chart'
-import { api, type ChannelSummary, type PublishingTime } from '@/lib/api'
-import { appHref, setFilter } from '@/lib/filter'
+import { api, type ChannelSummary, type InsightChannel, type PublishingTime } from '@/lib/api'
+import { appHref, setTab, useTab, type Period } from '@/lib/filter'
 import { day, numbers } from '@/lib/format'
 import { onSetupSignal } from '@/lib/setup-events'
 import type { Act } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
+import { Actions, ApiError, Freshness, SummarySkeleton } from '@/pages/overview'
 
-/** Overview filtered on one channel: the channel's page. */
-export function ChannelPage({
-  card,
-  period,
-  actions,
-  freshness,
-  act,
-}: {
-  card: ChannelSummary
-  period: number
-  actions: ReactNode
-  freshness: ReactNode
-  act: Act
-}) {
+// The page reloads this often, so automatic refreshes show up without a click.
+const RELOAD_MS = 60_000
+
+/** The tabs of a channel; the bar shows once there is more than one. */
+const TABS = [{ id: 'summary', label: 'Summary', Panel: Summary }]
+
+type Props = { card: ChannelSummary; period: number; actions: ReactNode; freshness: ReactNode; insight?: InsightChannel }
+
+/** The page of one channel. */
+export function ChannelPage({ id, period, act }: { id: number; period: Period; act: Act }) {
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const [data, insights] = await Promise.all([api.overview(id, period, signal), api.insights(signal)])
+      return { period, data, insight: insights.channels.find((channel) => channel.id === id) }
+    },
+    [id, period],
+  )
+  const { state, reload, refresh } = useRequest(load, RELOAD_MS)
+  useEffect(() => onSetupSignal('channels', refresh), [refresh])
+  const asked = useTab()
+  const tab = TABS.find((item) => item.id === asked) ?? TABS[0]
+
+  if (state.status === 'error') return <ApiError onRetry={reload} />
+  // Never show the figures of the previous period under the new one.
+  if (state.status === 'loading' || state.data.period !== period) return <SummarySkeleton label="Loading the channel" />
+  const { data, insight } = state.data
+  // The API answers with every channel when the one asked for is unknown or archived.
+  const card = data.channels.length > 0 && data.channels[0].id === id ? data.channels[0] : undefined
+  if (!card) return <NoSuchChannel />
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+      <Header card={card} act={act} />
+      {TABS.length > 1 && <TabBar label="Channel sections" tabs={TABS} current={tab.id} onChange={setTab} />}
+      <tab.Panel
+        card={card}
+        period={period}
+        actions={<Actions data={data} single />}
+        freshness={<Freshness data={data} />}
+        insight={insight}
+      />
+    </div>
+  )
+}
+
+function Summary({ card, period, actions, freshness, insight }: Props) {
   return (
     <>
-      <Header card={card} act={act} />
       {actions}
       <Views card={card} period={period} />
       <MomentVideo card={card} />
       {card.publishing_time?.status === 'recommended' && <BestTime timing={card.publishing_time} />}
+      {insight && <Findings channel={insight} />}
       {freshness}
     </>
+  )
+}
+
+function NoSuchChannel() {
+  return (
+    <p className="mx-auto w-full max-w-3xl border-y py-4 text-muted-foreground">
+      This channel does not exist or is archived.{' '}
+      <a href={appHref('#/')} className="font-semibold text-foreground underline underline-offset-4">
+        Go to Overview
+      </a>
+    </p>
   )
 }
 
@@ -81,7 +126,7 @@ function Header({ card, act }: { card: ChannelSummary; act: Act }) {
             act={act}
             onRename={() => setRenaming(true)}
             onEditEmail={() => setEditingEmail(true)}
-            onArchived={() => setFilter({ channel: undefined })}
+            onArchived={() => (window.location.hash = appHref('#/'))}
           />
         )}
       </div>
@@ -144,15 +189,6 @@ function Views({ card, period }: { card: ChannelSummary; period: number }) {
         )}
       </p>
     </section>
-  )
-}
-
-function Total({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="text-2xl font-semibold">{children}</dd>
-    </div>
   )
 }
 

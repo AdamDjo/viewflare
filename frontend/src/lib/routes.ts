@@ -1,18 +1,20 @@
 import { useSyncExternalStore } from 'react'
-import { Clapperboard, Inbox, LayoutDashboard, MessageSquareText, Settings, Sparkles, type LucideIcon } from 'lucide-react'
+import { Clapperboard, Inbox, LayoutDashboard, MessageSquareText, Settings, Tv, type LucideIcon } from 'lucide-react'
 
-export type RouteId = 'overview' | 'videos' | 'insights' | 'comments' | 'inbox' | 'settings'
+export type RouteId = 'overview' | 'channel' | 'videos' | 'comments' | 'inbox' | 'settings'
 
-export type Route = { id: RouteId; path: string; label: string; icon: LucideIcon; isNew?: boolean }
+export type Route = { id: RouteId; path: string; label: string; icon: LucideIcon }
 
 export const ROUTES: Route[] = [
   { id: 'overview', path: '#/', label: 'Overview', icon: LayoutDashboard },
   { id: 'videos', path: '#/videos', label: 'Videos', icon: Clapperboard },
-  { id: 'insights', path: '#/insights', label: 'Insights', icon: Sparkles, isNew: true },
   { id: 'comments', path: '#/comments', label: 'Comments', icon: MessageSquareText },
   { id: 'inbox', path: '#/inbox', label: 'Inbox', icon: Inbox },
   { id: 'settings', path: '#/settings', label: 'Settings', icon: Settings },
 ]
+
+/** The page of one channel; the sidebar lists the channels themselves. */
+const CHANNEL: Route = { id: 'channel', path: '#/channels', label: 'Channel', icon: Tv }
 
 /** The video a `#/videos/<id>` address asks for. */
 export function videoId(hash: string): number | undefined {
@@ -20,31 +22,48 @@ export function videoId(hash: string): number | undefined {
   return found ? Number(found[1]) : undefined
 }
 
+/** The channel a `#/channels/<id>` address asks for. */
+export function channelId(hash: string): number | undefined {
+  const found = /^#\/channels\/(\d+)\/?(\?|$)/.exec(hash)
+  return found ? Number(found[1]) : undefined
+}
+
 function currentRoute(): Route {
   // Ignore a query and a trailing slash: `#/videos/?x=1` is the Videos page.
   const path = (window.location.hash || '#/').split('?')[0].replace(/(.)\/$/, '$1')
   // `#/videos/12` is the page of one video, under Videos.
-  if (videoId(path) !== undefined) return ROUTES[1]
+  if (videoId(path) !== undefined) return ROUTES.find((route) => route.id === 'videos')!
+  if (channelId(path) !== undefined) return CHANNEL
   return ROUTES.find((route) => route.path === path) ?? ROUTES[0]
 }
 
-// An unknown page falls back to Overview: make the address say so too.
+/**
+ * Old and unknown addresses are rewritten where they stand: no history entry is added, so
+ * Back never lands on them again.
+ */
 function normalizeHash() {
-  const route = currentRoute()
-  const [path, query] = window.location.hash.split('?')
-  if (route.id === 'overview' && path && path !== '#/') {
-    history.replaceState(null, '', query ? `#/?${query}` : '#/')
-  }
+  const [path, query = ''] = window.location.hash.split('?')
+  const params = new URLSearchParams(query)
+  const insights = /^#\/insights\/?$/.test(path)
+  const channel = Number(params.get('channel'))
+  let target: string
+  if ((insights || path === '#/' || path === '') && Number.isInteger(channel) && channel > 0) {
+    target = `#/channels/${channel}`
+  } else if (insights || (path && path !== '#/' && currentRoute().id === 'overview')) {
+    target = '#/'
+  } else return
+  params.delete('channel')
+  const rest = params.toString()
+  history.replaceState(history.state, '', rest ? `${target}?${rest}` : target)
 }
 
+// Before React subscribes, so no page ever renders an old address.
+normalizeHash()
+window.addEventListener('hashchange', normalizeHash)
+
 function subscribe(onChange: () => void) {
-  const handle = () => {
-    normalizeHash()
-    onChange()
-  }
-  normalizeHash()
-  window.addEventListener('hashchange', handle)
-  return () => window.removeEventListener('hashchange', handle)
+  window.addEventListener('hashchange', onChange)
+  return () => window.removeEventListener('hashchange', onChange)
 }
 
 /** Hash-based routing: the backend serves one page, so no server routes are needed. */

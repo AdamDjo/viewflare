@@ -226,8 +226,21 @@ export type Overview = {
   next_run_at: string | null
   youtube_accounts: number
   today: TodayItem[]
+  total: OverviewTotal
   /** Those needing attention first. */
   channels: ChannelSummary[]
+}
+
+/** The channels added up over the period. A figure names the channels it leaves out. */
+export type OverviewTotal = {
+  views: number | null
+  without_views: string[]
+  /** Counted, but their history starts inside the period. */
+  partial_views: string[]
+  change: number | null
+  without_change: string[]
+  net_subscribers: number | null
+  without_net_subscribers: string[]
 }
 
 export type VideoDiagnosis = {

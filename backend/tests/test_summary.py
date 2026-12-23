@@ -189,3 +189,46 @@ def test_a_channel_with_too_few_videos_shows_no_percentage(database):
     found = card(conn, lore, [make_video(30 * DAY)])
 
     assert (found["verdict"]["word"], found["change"]) == ("Too early", None)
+
+
+def test_the_total_names_the_channels_a_figure_leaves_out():
+    def channel(name, views, net, compared, complete=True):
+        return {
+            "name": name,
+            "views": views,
+            "net_subscribers": net,
+            "compared": compared,
+            "views_complete": complete,
+        }
+
+    cards = [
+        channel("Google", 300, 4, (300, 200)),
+        channel("Public", 100, None, None, complete=False),
+        channel("Empty", None, None, None),
+    ]
+
+    total = overview._total(cards)
+
+    assert (total["views"], total["change"], total["net_subscribers"]) == (400, 0.5, 4)
+    assert total["without_views"] == ["Empty"]
+    assert total["partial_views"] == ["Public"]
+    assert total["without_change"] == total["without_net_subscribers"] == ["Public", "Empty"]
+    assert all("compared" not in card for card in cards)
+
+
+def test_a_total_without_any_figure_stays_missing():
+    total = overview._total([])
+
+    assert (total["views"], total["change"], total["net_subscribers"]) == (None, None, None)
+
+
+def test_the_overview_carries_the_total(database):
+    conn, lore, _ = database
+    connect_google(conn, lore, "2026-07-02T10:00:00Z", {day(13): (400, 0, 0), day(0): (200, 3, 1)})
+    auto = {"enabled": True, "off_reason": None, "last_run": None, "next_run_at": None}
+
+    found = overview.build(conn, auto, NOW, days=7)
+
+    assert (found["total"]["views"], found["total"]["net_subscribers"]) == (200, 2)
+    assert found["total"]["without_net_subscribers"] == ["Other"]
+    assert all("compared" not in channel for channel in found["channels"])

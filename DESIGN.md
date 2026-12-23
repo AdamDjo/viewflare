@@ -236,13 +236,19 @@ All controls are shadcn/ui primitives used close to stock, re-coloured by the th
 The empty Overview: 2px ink border, 0.225rem corners, a display headline, the primary action and the read-only promise. Only there.
 
 ### Overview
-Sections under Title headings, separated by space; rows on 1px rules. "To do" holds at most three actions, each with a button to its proof. All channels: one row per channel (views, trend, net subscribers, verdict), and the whole row filters on it. One channel: its picture, name and "…" menu, then its actions, its daily views curve (one series, ink line over a faint accent fill, tooltip on hover) and the video of the moment. A verdict is a word in an outlined pill with its reason in a tooltip; only "Growing" is teal. A missing figure is a quiet dash, explained once.
+Always all channels, chosen period only. Top to bottom: the totals (views, trend, net subscribers), with one muted line naming the channels a figure leaves out; "To do" (at most three actions, each with a button to its proof); one row per channel (views, trend, net subscribers, verdict, and the verdict's reason in words), the whole row opening the channel; "Advice", one finding per channel with a link to its proof. A verdict is a word in an outlined pill with its reason in a tooltip; only "Growing" is teal. A missing figure is a quiet dash, never a zero.
+
+### Channel Page
+Its picture, name and "…" menu, then its actions, its daily views curve (one series, ink line over a faint accent fill, tooltip on hover), the video of the moment and "What the figures say", every finding folded on 1px rules. An unknown or archived channel is one quiet sentence with a link to Overview.
+
+### Filter and Breadcrumb
+The filter sits at the top of the page content, never in the header: a tonal band with labelled "Channel" (Videos, Comments) and "Period" (three buttons, one pressed) choices. A channel filter gets an ink border and a "Show all" button. On a channel or a video the header title is a breadcrumb: Overview or Videos, then the channel.
 
 ### Plain Panels
 Messages and placeholder pages: 1px rule, 0.375rem corners, sheet ground, 1.5rem to 2rem padding, a Title and Body. Error panels swap to a vermilion rule at 40% over a 5% vermilion wash with a warning icon and a retry button.
 
 ### Navigation
-The rail holds the brand mark and wordmark, then Overview, Videos, Comments, Inbox and Settings with 16px line icons and Label type, and the theme menu at the foot. Active and hover items fill with marigold deep in light, or night marigold with marigold-lit text in dark; the active item is semibold and carries aria-current. Collapsed, items show tooltips.
+The rail holds the brand mark and wordmark, then Overview, a "Channels" group (one item per channel, its picture and name), Videos, Comments, Inbox and Settings, with 16px line icons and Label type, and the theme menu at the foot. Active and hover items fill with marigold deep in light, or night marigold with marigold-lit text in dark; the active item is semibold and carries aria-current. Collapsed, items show tooltips.
 
 ### Status Line
 A 0.5rem dot plus words, in Label type with tabular figures: teal "API online · v…", vermilion "API offline", a pulsing faded dot for "Checking API…". Re-checked every 30 seconds.

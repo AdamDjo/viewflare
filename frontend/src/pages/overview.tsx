@@ -1,82 +1,130 @@
 import { useCallback, useEffect } from 'react'
 import { Flame, MessageSquareText, Plus, Rocket, RotateCw, ShieldCheck, Sparkles, TrendingDown, TriangleAlert, type LucideIcon } from 'lucide-react'
 
-import { ActionNotices } from '@/components/action-notices'
+import { ChannelAvatar } from '@/components/channel-avatar'
+import { Change, Missing, NetSubscribers, Total } from '@/components/channel-figures'
 import { ChannelLink } from '@/components/channel-link'
-import { TabBar } from '@/components/tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, type Overview, type TodayItem } from '@/lib/api'
-import { appHref, setTab, useTab, type Filter } from '@/lib/filter'
-import { announceChannelsChanged, onSetupSignal } from '@/lib/setup-events'
-import { useChannelActions, type Act } from '@/lib/use-channel-actions'
+import { api, type ChannelSummary, type Overview, type OverviewTotal, type TodayItem } from '@/lib/api'
+import { appHref, type Period } from '@/lib/filter'
+import { findingLine } from '@/lib/findings'
+import { numbers } from '@/lib/format'
+import { onSetupSignal } from '@/lib/setup-events'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
-import { ChannelPage } from '@/pages/overview-channel'
 import { ChannelList } from '@/pages/overview-channels'
 
 // The page reloads this often, so automatic refreshes show up without a click.
 const RELOAD_MS = 60_000
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto', style: 'short' })
 
-/** The tabs of Overview; the bar shows once there is more than one. */
-const TABS = [{ id: 'summary', label: 'Summary', Panel: Summary }]
-
-export function OverviewPage({ filter }: { filter: Filter }) {
-  const asked = useTab()
-  const tab = TABS.find((item) => item.id === asked) ?? TABS[0]
-  // Held here: archiving a channel leaves its page, and the confirmation must stay.
-  const { act, notice, failure } = useChannelActions(announceChannelsChanged)
-  return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      {TABS.length > 1 && <TabBar label="Overview sections" tabs={TABS} current={tab.id} onChange={setTab} />}
-      {TABS.length > 1 ? (
-        <div role="tabpanel" id={`panel-${tab.id}`} aria-labelledby={`tab-${tab.id}`} className="flex flex-col gap-6">
-          <tab.Panel filter={filter} act={act} />
-        </div>
-      ) : (
-        <tab.Panel filter={filter} act={act} />
-      )}
-      <ActionNotices notice={notice} failure={failure} />
-    </div>
-  )
-}
-
-function Summary({ filter, act }: { filter: Filter; act: Act }) {
-  const { channel, period } = filter
+/** All the channels at once: what they add up to, what to do, and one piece of advice each. */
+export function OverviewPage({ period }: { period: Period }) {
   const load = useCallback(
-    async (signal: AbortSignal) => ({ channel, period, data: await api.overview(channel, period, signal) }),
-    [channel, period],
+    async (signal: AbortSignal) => ({ period, data: await api.overview(undefined, period, signal) }),
+    [period],
   )
   const { state, reload, refresh } = useRequest(load, RELOAD_MS)
   useEffect(() => onSetupSignal('channels', refresh), [refresh])
 
   if (state.status === 'error') return <ApiError onRetry={reload} />
-  // Never show the figures of the previous filter under the new one.
-  if (state.status === 'loading' || state.data.channel !== channel || state.data.period !== period) {
-    return <SummarySkeleton />
-  }
+  // Never show the figures of the previous period under the new one.
+  if (state.status === 'loading' || state.data.period !== period) return <SummarySkeleton label="Loading Overview" />
   const { data } = state.data
   if (data.channels.length === 0) return <NoChannel />
-  const freshness = <Freshness data={data} />
-  if (channel !== undefined) {
-    return (
-      <ChannelPage
-        key={channel}
-        card={data.channels[0]}
-        period={period}
-        actions={<Actions data={data} single />}
-        freshness={freshness}
-        act={act}
-      />
-    )
-  }
   return (
-    <>
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+      <Totals total={data.total} period={period} />
       <Actions data={data} />
       <ChannelList channels={data.channels} period={period} />
-      {freshness}
-    </>
+      <Advice channels={data.channels} />
+      <Freshness data={data} />
+    </div>
+  )
+}
+
+const names = (list: string[]) => new Intl.ListFormat('en').format(list)
+
+/** The channels added up. A channel a figure cannot count is named, never counted as zero. */
+function Totals({ total, period }: { total: OverviewTotal; period: number }) {
+  const notes = [
+    total.views !== null && total.without_views.length > 0 && `Views leave out ${names(total.without_views)}.`,
+    total.partial_views.length > 0 && `Partial history for ${names(total.partial_views)}.`,
+    total.change !== null && total.without_change.length > 0 && `Trend leaves out ${names(total.without_change)}.`,
+    total.net_subscribers !== null &&
+      total.without_net_subscribers.length > 0 &&
+      `Net subscribers leave out ${names(total.without_net_subscribers)}.`,
+  ].filter(Boolean)
+  return (
+    <section aria-labelledby="total-title" className="flex flex-col gap-2">
+      <h2 id="total-title" className="sr-only">
+        All channels
+      </h2>
+      <dl className="flex flex-wrap gap-x-8 gap-y-2 tabular-nums">
+        <Total label={`Views, last ${period} days`}>{total.views === null ? <Missing /> : numbers.format(total.views)}</Total>
+        <Total label="Trend">
+          <Change value={total.change} />
+        </Total>
+        <Total label="Net subscribers">
+          <NetSubscribers value={total.net_subscribers} />
+        </Total>
+      </dl>
+      {notes.length > 0 && <p className="text-sm text-muted-foreground">{notes.join(' ')}</p>}
+    </section>
+  )
+}
+
+/** The first thing the figures say about each channel, with a link to the proof. */
+function Advice({ channels }: { channels: ChannelSummary[] }) {
+  const { state, reload } = useRequest(api.insights, RELOAD_MS)
+  if (state.status === 'loading') return <Skeleton className="h-24 w-full" />
+  if (state.status === 'error') {
+    return (
+      <div role="alert" className="flex flex-wrap items-center gap-3">
+        <p>Advice could not be loaded.</p>
+        <Button size="sm" variant="outline" onClick={reload}>
+          Try again
+        </Button>
+      </div>
+    )
+  }
+  const rows = channels.flatMap((channel) => {
+    const finding = state.data.channels.find((item) => item.id === channel.id)?.findings[0]
+    return finding ? [{ channel, finding }] : []
+  })
+  if (rows.length === 0) return null
+  return (
+    <section aria-labelledby="advice-title" className="flex flex-col gap-3">
+      <h2 id="advice-title" className="text-lg font-semibold">
+        Advice
+      </h2>
+      <ul className="flex flex-col">
+        {rows.map(({ channel, finding }) => {
+          // One video proves it; several are listed on the channel's page.
+          const video =
+            finding.kind !== 'best' ? finding : finding.videos.length === 1 ? finding.videos[0] : undefined
+          return (
+            <li key={channel.id} className="flex items-start gap-3 border-t py-3 last:border-b">
+              <ChannelAvatar name={channel.name} url={channel.avatar_url} className="size-9 text-sm" />
+              <div className="min-w-0 break-words">
+                <p>
+                  <ChannelLink id={channel.id} name={channel.name} className="font-semibold" />
+                  {' · '}
+                  {findingLine(finding)}
+                </p>
+                <a
+                  href={appHref(video ? `#/videos/${video.video_id}` : `#/channels/${channel.id}`)}
+                  className="inline-block max-w-full truncate rounded-sm py-1 text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                >
+                  {video ? video.title : 'See the videos'}
+                </a>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
   )
 }
 
@@ -97,7 +145,7 @@ function upcoming(iso: string | null) {
   return iso && Date.parse(iso) - Date.now() > 60_000 ? iso : null
 }
 
-function Freshness({ data }: { data: Overview }) {
+export function Freshness({ data }: { data: Overview }) {
   const next = upcoming(data.next_run_at)
   return (
     <a href={appHref('#/videos')} className="self-start rounded-sm text-sm text-muted-foreground tabular-nums hover:text-foreground">
@@ -118,7 +166,7 @@ const KINDS: Record<TodayItem['kind'], { icon: LucideIcon; tone: string }> = {
 }
 
 /** The few things most worth doing, most urgent first. */
-function Actions({ data, single = false }: { data: Overview; single?: boolean }) {
+export function Actions({ data, single = false }: { data: Overview; single?: boolean }) {
   return (
     <section aria-labelledby="actions-title" className="flex flex-col gap-3">
       <h2 id="actions-title" className="text-lg font-semibold">
@@ -184,9 +232,9 @@ function NoChannel() {
   )
 }
 
-function SummarySkeleton() {
+export function SummarySkeleton({ label }: { label: string }) {
   return (
-    <div role="status" aria-label="Loading Overview" className="flex flex-col gap-3">
+    <div role="status" aria-label={label} className="mx-auto flex w-full max-w-3xl flex-col gap-3">
       <Skeleton className="h-16 w-full" />
       <Skeleton className="h-16 w-full" />
       <Skeleton className="h-40 w-full" />

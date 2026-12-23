@@ -511,6 +511,39 @@ def _card(
         "subscribers": sum(counts) if counts and None not in counts else None,
         # None until the mailbox was read, and while the feature is off for the channel.
         "unread_emails": channel["emails_unread"] if show_emails else None,
+        # The two periods, when they can be compared; only the total uses them.
+        "compared": (
+            (figures["views"], figures["previous_views"])
+            if accounts and figures["covered"]
+            else None
+        ),
+    }
+
+
+def _total(cards: list[dict]) -> dict:
+    """The channels added up. A figure a channel lacks is never counted as zero: the channel is
+    named instead. Takes `compared` off the cards."""
+    pairs = [(card, card.pop("compared")) for card in cards]
+    viewed = [card for card in cards if card["views"] is not None]
+    subscribed = [card for card in cards if card["net_subscribers"] is not None]
+    compared = [pair for _, pair in pairs if pair is not None]
+    previous = sum(pair[1] for pair in compared)
+    return {
+        "views": sum(card["views"] for card in viewed) if viewed else None,
+        "without_views": [card["name"] for card in cards if card["views"] is None],
+        # Counted, but the history starts inside the period.
+        "partial_views": [card["name"] for card in viewed if not card["views_complete"]],
+        # Over the same channels on both sides.
+        "change": (
+            round(sum(pair[0] for pair in compared) / previous - 1, 3) if previous else None
+        ),
+        "without_change": [card["name"] for card, pair in pairs if pair is None],
+        "net_subscribers": (
+            sum(card["net_subscribers"] for card in subscribed) if subscribed else None
+        ),
+        "without_net_subscribers": [
+            card["name"] for card in cards if card["net_subscribers"] is None
+        ],
     }
 
 
@@ -601,6 +634,7 @@ def build(
     ]
     # What needs attention first, not the biggest channel: see `verdict.ORDER`.
     cards.sort(key=lambda c: verdict.rank(c["verdict"]["word"], c["change"]))
+    total = _total(cards)
     synced = [a["videos_synced_at"] for a in accounts if a["videos_synced_at"]]
     return {
         # The oldest refresh among the accounts: no figure on the page is older than this.
@@ -616,5 +650,6 @@ def build(
             comments.counts(conn, channel_id),
             launches.find(videos, now, features.disabled_channels(conn, launches.FEATURE)),
         ),
+        "total": total,
         "channels": cards,
     }

@@ -8,7 +8,7 @@ import { day, numbers } from '@/lib/format'
 
 const COLUMNS = 'sm:grid-cols-[minmax(0,1fr)_6rem_5rem_5.5rem_7rem]'
 
-/** One row per channel, those needing attention first; a row filters on its channel. */
+/** One row per channel, those needing attention first; a row opens its channel's page. */
 export function ChannelList({ channels, period }: { channels: ChannelSummary[]; period: number }) {
   const noSubscribers = channels.some((channel) => channel.source === 'public')
   return (
@@ -37,7 +37,7 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
                 <ChannelAvatar name={channel.name} url={channel.avatar_url} className="size-9 text-sm" />
                 <div className="min-w-0">
                   {/* The link covers the whole row. */}
-                  <a href={appHref(`#/?channel=${channel.id}`)} className="block truncate font-semibold after:absolute after:inset-0">
+                  <a href={appHref(`#/channels/${channel.id}`)} className="block truncate font-semibold after:absolute after:inset-0">
                     {channel.name}
                   </a>
                   <p className="truncate text-sm text-muted-foreground">
@@ -64,6 +64,8 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
               <div className="col-start-2 row-start-1 justify-self-end sm:col-start-auto sm:row-start-auto">
                 <Verdict verdict={channel.verdict} />
               </div>
+              {/* The reason in words, so the verdict reads without hovering. */}
+              <p className="col-span-full text-sm text-muted-foreground sm:pl-12">{channel.verdict.reason}</p>
             </li>
           ))}
         </ul>

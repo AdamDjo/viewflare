@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { ChannelSummary } from '@/lib/api'
@@ -31,6 +31,16 @@ export function Change({ value }: { value: number | null }) {
 
 export function NetSubscribers({ value }: { value: number | null }) {
   return value === null ? <Missing /> : <>{gains.format(value)}</>
+}
+
+/** One large figure with its label, inside a `dl`. */
+export function Total({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="text-2xl font-semibold">{children}</dd>
+    </div>
+  )
 }
 
 /** The verdict in a word or two; its reason on hover, focus or tap. */
