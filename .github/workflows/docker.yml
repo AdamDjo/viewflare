@@ -1,0 +1,127 @@
+name: Docker
+
+# The real install test: Docker is what people run. Only when something in the image can change.
+on:
+  push:
+    branches: [main, develop, "release/*"]
+    paths:
+      - Dockerfile
+      - compose.yaml
+      - .dockerignore
+      - .github/workflows/docker.yml
+      - pyproject.toml
+      - README.md
+      - LICENSE
+      - backend/viewflare/**
+      - frontend/**
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - Dockerfile
+      - compose.yaml
+      - .dockerignore
+      - .github/workflows/docker.yml
+      - pyproject.toml
+      - README.md
+      - LICENSE
+      - backend/viewflare/**
+      - frontend/**
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Docker install
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BASE: http://127.0.0.1:8000
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Start with no .env
+        run: |
+          test ! -e .env
+          docker compose up --build --wait --wait-timeout 120
+
+      - name: Interface and health answer
+        run: |
+          curl -fsS "$BASE/api/health" | grep -q '"status":"ok"'
+          page=$(curl -fsS "$BASE/")
+          echo "$page" | grep -q 'id="root"'
+          curl -fsS -o /dev/null "$BASE$(echo "$page" | grep -o '/assets/[^"]*\.js' | head -1)"
+          docker compose exec -T viewflare python -c "import zoneinfo; zoneinfo.ZoneInfo('America/Los_Angeles')"
+
+      - name: Reachable from this computer only, foreign hosts refused
+        run: |
+          test "$(docker compose port viewflare 8000)" = "127.0.0.1:8000"
+          status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+          test "$(status "$BASE/api/connections")" = 200
+          test "$(status -H 'Host: evil.example' "$BASE/api/connections")" = 403
+          test "$(status -X POST -H 'Host: evil.example' "$BASE/api/google/connect")" = 403
+          test "$(status -X POST -H 'Origin: http://evil.example' "$BASE/api/google/connect")" = 403
+
+      - name: Not root
+        run: |
+          test "$(docker compose exec -T viewflare id -u)" != 0
+          test "$(docker compose exec -T viewflare stat -c %u /proc/1)" != 0
+
+      - name: Data and key survive down and up, clean stop
+        run: |
+          curl -fsS -H 'Content-Type: application/json' -o /dev/null \
+            -d '{"name": "Kept channel", "tiktok_url": "https://www.tiktok.com/@kept"}' \
+            "$BASE/api/channels"
+          key=$(docker compose exec -T viewflare sha256sum /data/secret.key)
+          docker compose stop
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq viewflare)")" = 0
+          docker compose down
+          docker compose up --wait --wait-timeout 60
+          curl -fsS "$BASE/api/channels" | grep -q 'Kept channel'
+          test "$(docker compose exec -T viewflare sha256sum /data/secret.key)" = "$key"
+          echo "KEY=${key%% *}" >> "$GITHUB_ENV"
+
+      - name: Backup and restore, as written in the README
+        run: |
+          docker compose stop
+          docker compose cp viewflare:/data/. ../viewflare-backup
+          docker compose start
+          docker compose down -v
+          docker compose create
+          docker compose run --rm --no-deps --user root -v ../viewflare-backup:/backup:ro viewflare sh -c "test -f /backup/viewflare.db && find /data -mindepth 1 -delete && cp -a /backup/. /data/ && chown -R viewflare:viewflare /data && chmod -R go-rwx /data"
+          docker compose up -d --wait --wait-timeout 60
+          curl -fsS "$BASE/api/channels" | grep -q 'Kept channel'
+          test "$(docker compose exec -T viewflare sha256sum /data/secret.key | cut -d' ' -f1)" = "$KEY"
+
+      - name: A .env changes the port, never where the data is
+        run: |
+          printf 'VIEWFLARE_PORT=9000\nVIEWFLARE_HOST=127.0.0.1\nVIEWFLARE_DB_PATH=data/other.db\n' > .env
+          docker compose up -d --wait --wait-timeout 60
+          test "$(docker compose port viewflare 9000)" = "127.0.0.1:9000"
+          curl -fsS http://127.0.0.1:9000/api/channels | grep -q 'Kept channel'
+          curl -fsS http://127.0.0.1:9000/api/connections | grep -q 'http://localhost:9000/api/google/callback'
+          docker compose down
+          rm .env
+
+      - name: No secret or local data in the build context or the image
+        run: |
+          mkdir -p data backend/viewflare/data frontend/src
+          touch .env data/secret.key backend/viewflare/.env backend/viewflare/data/x \
+            backend/viewflare/x.db frontend/.env frontend/src/.env.local
+          forbidden='( -name .env -o -name .env.* -o -name .git -o -name data -o -name secret.key -o -name *.db )'
+          set -f
+          printf 'FROM busybox\nCOPY . /context\n' | docker build -q -t context-check -f - .
+          found=$(docker run --rm context-check find /context $forbidden)
+          test -z "$found" || { echo "In the build context: $found"; exit 1; }
+          docker compose build
+          found=$(docker run --rm viewflare-viewflare sh -c "
+            find /app /data /opt/venv/lib/python3.12/site-packages/viewflare -mindepth 1 \( -name '.env*' -o -name .git -o -name data -o -name secret.key -o -name '*.db' \)
+            find / -xdev \( -name .env -o -name .git -o -name secret.key \)")
+          test -z "$found" || { echo "In the image: $found"; exit 1; }
+          docker image ls viewflare-viewflare
+
+      - name: Logs
+        if: failure()
+        run: docker compose logs --no-color
