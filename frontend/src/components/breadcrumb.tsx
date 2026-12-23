@@ -25,7 +25,7 @@ function Trail({ crumbs, current, title }: { crumbs: Crumb[]; current: string; t
           </li>
         ))}
         <li className="min-w-0" aria-current="page">
-          <h1 ref={title} tabIndex={-1} className="truncate font-semibold outline-none">
+          <h1 ref={title} tabIndex={-1} className="truncate text-base font-semibold outline-none">
             {current}
           </h1>
         </li>

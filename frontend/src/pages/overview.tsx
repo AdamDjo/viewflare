@@ -1,15 +1,14 @@
 import { useCallback, useEffect } from 'react'
-import { Eye, Flame, MessageSquareText, Plus, Rocket, RotateCw, ShieldCheck, Sparkles, TrendingDown, TrendingUp, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
+import { Flame, MessageSquareText, Plus, Rocket, RotateCw, ShieldCheck, Sparkles, TrendingDown, TriangleAlert, type LucideIcon } from 'lucide-react'
 
-import { Change, Missing, NetSubscribers } from '@/components/channel-figures'
+import { Trend } from '@/components/channel-figures'
 import { ChannelLink } from '@/components/channel-link'
 import { PageTabs } from '@/components/page-tabs'
-import { StatCard } from '@/components/stat-card'
+import { FigureGrid, MomentCard, NetCard, ViewsCard } from '@/components/figure-cards'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, type Overview, type OverviewTotal, type TodayItem } from '@/lib/api'
+import { api, type Overview, type TodayItem } from '@/lib/api'
 import { appHref, type Period } from '@/lib/filter'
-import { NETWORK, numbers } from '@/lib/format'
 import { onSetupSignal } from '@/lib/setup-events'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
@@ -20,7 +19,7 @@ import { ChannelList } from '@/pages/overview-channels'
 const RELOAD_MS = 60_000
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto', style: 'short' })
 
-/** All the channels at once: what they add up to, then what to do, the channels, and advice. */
+/** All the channels at once: what they add up to, then the channels, what to do, and advice. */
 export function OverviewPage({ period }: { period: Period }) {
   const load = useCallback(
     async (signal: AbortSignal) => ({ period, data: await api.overview(undefined, period, signal) }),
@@ -38,13 +37,12 @@ export function OverviewPage({ period }: { period: Period }) {
   const found = insights.state.status === 'success' ? insights.state.data.channels : []
   const advised = found.filter((channel) => channel.findings.length > 0).length
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
-      <Totals total={data.total} period={period} />
+    <div className="flex w-full flex-col gap-6">
+      <Totals data={data} period={period} />
       <PageTabs
         label="Overview sections"
-        // What to do next, unless there is nothing: then the channels.
-        initial={data.today.length > 0 ? 'todo' : 'channels'}
         tabs={[
+          { id: 'channels', label: 'Channels', content: <ChannelList channels={data.channels} period={period} /> },
           { id: 'todo', label: 'To do', count: data.today.length, content: <Actions data={data} /> },
           {
             id: 'advice',
@@ -54,7 +52,6 @@ export function OverviewPage({ period }: { period: Period }) {
               <AdviceList channels={data.channels} insights={found} status={insights.state.status} onRetry={insights.reload} />
             ),
           },
-          { id: 'channels', label: 'Channels', content: <ChannelList channels={data.channels} period={period} /> },
         ]}
       />
       <Freshness data={data} />
@@ -62,48 +59,50 @@ export function OverviewPage({ period }: { period: Period }) {
   )
 }
 
-/** What each channel lacks, one short line per channel. */
-function leftOut(total: OverviewTotal) {
-  const missing = new Map<string, string[]>()
-  const add = (names: string[], what: string) =>
-    names.forEach((name) => missing.set(name, [...(missing.get(name) ?? []), what]))
-  if (total.views !== null) add(total.without_views, 'views')
-  if (total.change !== null) add(total.without_change, 'trend')
-  if (total.net_subscribers !== null) add(total.without_net_subscribers, 'net subscribers')
-  return [
-    ...[...missing].map(([name, what]) => `${name} is not in ${what.join(' or ')}.`),
-    ...total.partial_views.map((name) => `${name} has a partial history.`),
-  ]
-}
+const names = (list: string[]) => list.join(', ')
+// Fewer days than this, shared by every channel, draw no useful curve for their sum.
+const CURVE_DAYS = 7
 
-/** The channels added up. A channel a figure cannot count is named, never counted as zero. */
-function Totals({ total, period }: { total: OverviewTotal; period: number }) {
-  const notes = leftOut(total)
+/** The channels added up. A channel a figure cannot count is named on the card, never counted as zero. */
+function Totals({ data, period }: { data: Overview; period: number }) {
+  const { total } = data
+  const video = total.video
+  const curve = total.daily_views.length >= CURVE_DAYS
+  const notes = [
+    total.views !== null && total.without_views.length > 0 && `Without ${names(total.without_views)}.`,
+    total.partial_views.length > 0 && `Partial history: ${names(total.partial_views)}.`,
+    total.change !== null && total.without_change.length > 0 && `Trend without ${names(total.without_change)}.`,
+    !curve && total.views !== null && `A total curve needs ${CURVE_DAYS} days every channel has.`,
+  ].filter(Boolean)
   return (
-    <section aria-labelledby="total-title" className="flex flex-col gap-2">
+    <section aria-labelledby="total-title">
       <h2 id="total-title" className="sr-only">
         All channels, last {period} days
       </h2>
-      <dl className="grid grid-cols-3 gap-2 sm:gap-4">
-        <StatCard icon={Eye} label={`${NETWORK} views`} hint={`Last ${period} days`}>
-          {total.views === null ? <Missing reason="Not yet" /> : numbers.format(total.views)}
-        </StatCard>
-        <StatCard
-          icon={TrendingUp}
-          label="Views trend"
-          hint={total.change === null ? 'No channel has enough history to compare.' : `Against the ${period} days before`}
-        >
-          <Change value={total.change} />
-        </StatCard>
-        <StatCard
-          icon={Users}
-          label="Net subscribers"
-          hint={total.net_subscribers === null ? 'Needs Google connected.' : `Last ${period} days`}
-        >
-          <NetSubscribers value={total.net_subscribers} />
-        </StatCard>
-      </dl>
-      {notes.length > 0 && <p className="text-sm text-muted-foreground">{notes.join(' ')}</p>}
+      <FigureGrid
+        curve={curve}
+        views={
+          <ViewsCard
+            views={total.views}
+            period={period}
+            points={curve ? total.daily_views : []}
+            trend={<Trend value={total.change} period={period} reason="No trend yet: not enough history to compare." />}
+          >
+            {notes.length > 0 && notes.join(' ')}
+          </ViewsCard>
+        }
+      >
+        <NetCard
+          value={total.net_subscribers}
+          period={period}
+          note={
+            total.net_subscribers === null
+              ? 'Needs Google connected.'
+              : total.without_net_subscribers.length > 0 && `Without ${names(total.without_net_subscribers)}.`
+          }
+        />
+        {video && <MomentCard video={video} channel={data.channels.find((channel) => channel.id === video.channel_id)?.name} />}
+      </FigureGrid>
     </section>
   )
 }
@@ -214,7 +213,7 @@ function NoChannel() {
 
 export function SummarySkeleton({ label }: { label: string }) {
   return (
-    <div role="status" aria-label={label} className="mx-auto flex w-full max-w-6xl flex-col gap-3">
+    <div role="status" aria-label={label} className="flex w-full flex-col gap-3">
       <Skeleton className="h-16 w-full" />
       <Skeleton className="h-16 w-full" />
       <Skeleton className="h-40 w-full" />
@@ -226,7 +225,7 @@ export function ApiError({ onRetry }: { onRetry: () => void }) {
   return (
     <section
       role="alert"
-      className="mx-auto flex w-full max-w-5xl flex-col gap-4 rounded-lg border border-destructive/40 bg-destructive/5 p-6 sm:flex-row sm:items-start"
+      className="flex w-full flex-col gap-4 rounded-lg border border-destructive/40 bg-destructive/5 p-6 sm:flex-row sm:items-start"
     >
       <TriangleAlert className="size-5 shrink-0 text-destructive" aria-hidden="true" />
       <div className="flex flex-1 flex-col gap-1">

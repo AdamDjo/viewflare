@@ -1,19 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Eye, TrendingUp, Users } from 'lucide-react'
 
 import { ChannelAvatar } from '@/components/channel-avatar'
-import { Change, Missing, NetSubscribers, Verdict } from '@/components/channel-figures'
+import { Trend, Verdict } from '@/components/channel-figures'
 import { ChannelMenu, EmailDialog, RenameForm } from '@/components/channel-menu'
 import { Findings } from '@/components/findings'
 import { PageTabs } from '@/components/page-tabs'
-import { StatCard } from '@/components/stat-card'
+import { FigureGrid, MomentCard, NetCard, ViewsCard } from '@/components/figure-cards'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { ViewsChart } from '@/components/views-chart'
 import { api, type ChannelSummary, type PublishingTime } from '@/lib/api'
 import { appHref, type Period } from '@/lib/filter'
-import { day, NETWORK, numbers } from '@/lib/format'
+import { day, numbers } from '@/lib/format'
 import { onSetupSignal } from '@/lib/setup-events'
 import type { Act } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
@@ -42,7 +40,7 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
   const card = data.channels.length > 0 && data.channels[0].id === id ? data.channels[0] : undefined
   if (!card) return <NoSuchChannel />
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
+    <div className="flex w-full flex-col gap-6">
       <Header card={card} act={act} />
       <PageTabs
         label="Channel sections"
@@ -62,48 +60,64 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
   )
 }
 
-/** The figures, the curve, and beside it the video of the moment and the best time. */
+/** The views and their curve, and beside them subscribers, the video of the moment and the best time. */
 function Figures({ card, period }: { card: ChannelSummary; period: number }) {
   // A Growth tab (#74) and a Money tab (#76) join the tabs above, not this one.
+  if (card.source === null) {
+    return (
+      <p className="text-muted-foreground">
+        Figures need a YouTube account.{' '}
+        <a href={appHref('#/settings')} className="underline underline-offset-2 hover:text-foreground">
+          Settings
+        </a>
+      </p>
+    )
+  }
+  const note = [
+    card.through ? `Google figures up to ${day(card.through)}` : 'Public view counts',
+    !card.views_complete && 'partial history',
+  ]
+    .filter(Boolean)
+    .join(', ')
   return (
-    <>
-      {card.source !== null && (
-        <dl className="grid grid-cols-3 gap-2 sm:gap-4">
-          <StatCard icon={Eye} label={`${NETWORK} views`} hint={`Last ${period} days`}>
-            {card.views === null ? <Missing /> : numbers.format(card.views)}
-          </StatCard>
-          <StatCard icon={TrendingUp} label="Views trend" hint={card.change === null ? card.verdict.reason : `Against the ${period} days before`}>
-            <Change value={card.change} />
-          </StatCard>
-          <StatCard icon={Users} label="Net subscribers" hint={card.net_subscribers === null ? 'Needs Google connected.' : `Last ${period} days`}>
-            <NetSubscribers value={card.net_subscribers} />
-          </StatCard>
-        </dl>
-      )}
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <Card className="min-w-0 p-4">
-          <Views card={card} period={period} />
+    <FigureGrid
+      curve={card.daily_views.length > 1}
+      views={
+        <ViewsCard
+          views={card.views}
+          period={period}
+          points={card.daily_views}
+          aside={<Verdict verdict={card.verdict} />}
+          trend={<Trend value={card.change} period={period} reason={card.verdict.reason} />}
+        >
+          {note}.{card.daily_views.length < 2 && ' The daily curve needs 2 days of history.'}
+        </ViewsCard>
+      }
+    >
+      <NetCard
+        value={card.net_subscribers}
+        period={period}
+        note={
+          card.net_subscribers === null && (
+            <a href={appHref('#/settings?section=connections')} className="underline underline-offset-2 hover:text-foreground">
+              Connect Google
+            </a>
+          )
+        }
+      />
+      {card.video && <MomentCard video={card.video} />}
+      {card.publishing_time?.status === 'recommended' && (
+        <Card className="p-4 sm:p-5">
+          <BestTime timing={card.publishing_time} />
         </Card>
-        <div className="flex min-w-0 flex-col gap-4">
-          {card.video && (
-            <Card className="p-4">
-              <MomentVideo card={card} />
-            </Card>
-          )}
-          {card.publishing_time?.status === 'recommended' && (
-            <Card className="p-4">
-              <BestTime timing={card.publishing_time} />
-            </Card>
-          )}
-        </div>
-      </div>
-    </>
+      )}
+    </FigureGrid>
   )
 }
 
 function NoSuchChannel() {
   return (
-    <p className="mx-auto w-full max-w-6xl border-y py-4 text-muted-foreground">
+    <p className="w-full border-y py-4 text-muted-foreground">
       This channel does not exist or is archived.{' '}
       <a href={appHref('#/')} className="font-semibold text-foreground underline underline-offset-4">
         Go to Overview
@@ -166,77 +180,6 @@ function Header({ card, act }: { card: ChannelSummary; act: Act }) {
       </div>
       {editingEmail && channel && <EmailDialog channel={channel} onClose={() => setEditingEmail(false)} act={act} />}
     </div>
-  )
-}
-
-function Views({ card, period }: { card: ChannelSummary; period: number }) {
-  if (card.source === null) {
-    return (
-      <p className="text-muted-foreground">
-        Figures need a YouTube account.{' '}
-        <a href={appHref('#/settings')} className="underline underline-offset-2 hover:text-foreground">
-          Settings
-        </a>
-      </p>
-    )
-  }
-  const note = [
-    card.through ? `Google figures up to ${day(card.through)}` : 'Public view counts',
-    !card.views_complete && 'partial history',
-  ]
-    .filter(Boolean)
-    .join(', ')
-  return (
-    <section aria-labelledby="views-title" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-x-3">
-        <h2 id="views-title" className="text-lg font-semibold">
-          <a href={appHref('#/videos')} className="rounded-sm underline-offset-4 hover:underline">
-            {NETWORK} views, last {period} days
-          </a>
-        </h2>
-        <Verdict verdict={card.verdict} />
-      </div>
-      {card.daily_views.length > 1 ? (
-        <ViewsChart points={card.daily_views} />
-      ) : (
-        <p className="py-4 text-muted-foreground">The daily curve needs 2 days of history.</p>
-      )}
-      <p className="text-sm text-muted-foreground">
-        {note}.
-        {card.source === 'public' && (
-          <>
-            {' '}
-            <a href={appHref('#/settings?section=connections')} className="underline underline-offset-2 hover:text-foreground">
-              Connect Google
-            </a>{' '}
-            for net subscribers.
-          </>
-        )}
-      </p>
-    </section>
-  )
-}
-
-function MomentVideo({ card }: { card: ChannelSummary }) {
-  const video = card.video
-  if (!video) return null
-  return (
-    <section aria-labelledby="moment-title" className="flex flex-col gap-3">
-      <h2 id="moment-title" className="text-lg font-semibold">
-        Video of the moment
-      </h2>
-      <a href={appHref(`#/videos/${video.video_id}`)} className="group grid items-center gap-3 sm:grid-cols-[12rem_1fr] lg:grid-cols-1">
-        {video.thumbnail_url ? (
-          <img src={video.thumbnail_url} alt="" referrerPolicy="no-referrer" className="aspect-video w-full max-w-72 rounded-md bg-muted object-cover lg:max-w-none" />
-        ) : (
-          <span aria-hidden="true" className="hidden aspect-video rounded-md bg-muted sm:block" />
-        )}
-        <span className="min-w-0">
-          <span className="line-clamp-2 font-semibold break-words underline-offset-4 group-hover:underline">{video.title}</span>
-          <span className="block text-sm text-muted-foreground tabular-nums">{video.reason}</span>
-        </span>
-      </a>
-    </section>
   )
 }
 

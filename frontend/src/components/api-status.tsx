@@ -14,7 +14,8 @@ function useHealth() {
 export function ApiStatus() {
   const state = useHealth()
   return (
-    <p role="status" className="flex items-center gap-2 text-sm font-semibold text-destructive">
+    // Kept in the page while empty, so a screen reader hears it appear.
+    <p role="status" className="flex items-center gap-2 text-sm font-semibold text-destructive empty:-ml-4">
       {state.status === 'error' && (
         <>
           <span aria-hidden="true" className="size-2 rounded-full bg-destructive" />

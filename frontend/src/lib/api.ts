@@ -192,11 +192,20 @@ export type ChannelSummary = {
   /** [YYYY-MM-DD, views gained that day]. */
   daily_views: [string, number][]
   /** The video of the moment. */
-  video: { video_id: number; title: string; thumbnail_url: string | null; reason: string } | null
+  video: MomentVideo | null
   publishing_time: PublishingTime | null
   subscribers: number | null
   /** Unread emails sent to the channel's alias; null when unknown or turned off. */
   unread_emails: number | null
+}
+
+/** The one video to look at, and why. */
+export type MomentVideo = {
+  video_id: number
+  channel_id: number
+  title: string
+  thumbnail_url: string | null
+  reason: string
 }
 
 export type PublishingTime =
@@ -235,6 +244,10 @@ export type Overview = {
 export type OverviewTotal = {
   views: number | null
   without_views: string[]
+  /** [YYYY-MM-DD, views gained that day], on the days every counted channel has. */
+  daily_views: [string, number][]
+  /** The video of the moment among all the channels. */
+  video: MomentVideo | null
   /** Counted, but their history starts inside the period. */
   partial_views: string[]
   change: number | null

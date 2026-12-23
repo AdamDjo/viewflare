@@ -1,12 +1,14 @@
 import type { ReactNode } from 'react'
 
 import { ChannelAvatar } from '@/components/channel-avatar'
-import { Change, Missing, NetSubscribers, Verdict } from '@/components/channel-figures'
+import { Missing, NetSubscribers, Trend } from '@/components/channel-figures'
 import { Sparkline } from '@/components/sparkline'
 import { Card } from '@/components/ui/card'
 import type { ChannelSummary } from '@/lib/api'
 import { appHref } from '@/lib/filter'
 import { day, NETWORK, numbers } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import { verdictTone } from '@/lib/verdict'
 
 /** One card per channel, those needing attention first; a card opens its channel's page. */
 export function ChannelList({ channels, period }: { channels: ChannelSummary[]; period: number }) {
@@ -16,15 +18,16 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
       <h2 id="channels-title" className="sr-only">
         Channels, last {period} days
       </h2>
-      <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      {/* Up to three columns; one or two channels share the whole width. */}
+      <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(18rem,calc((100%_-_2rem)/3))),1fr))] gap-4">
         {channels.map((channel) => (
           <li key={channel.id} className="min-w-0">
-            <Card className="relative flex h-full flex-col gap-4 p-4 tabular-nums hover:border-foreground/40">
+            <Card className="relative flex h-full flex-col gap-3 p-4 tabular-nums focus-within:border-foreground focus-within:ring-3 focus-within:ring-ring/50 hover:border-foreground/50 hover:bg-muted/40 sm:p-5">
               <div className="flex items-center gap-3">
                 <ChannelAvatar name={channel.name} url={channel.avatar_url} className="size-11 text-base" />
                 <div className="min-w-0 flex-1">
                   {/* The link covers the whole card. */}
-                  <a href={appHref(`#/channels/${channel.id}`)} className="block truncate text-lg font-semibold after:absolute after:inset-0">
+                  <a href={appHref(`#/channels/${channel.id}`)} className="block truncate text-lg font-semibold outline-none after:absolute after:inset-0">
                     {channel.name}
                   </a>
                   <p className="truncate text-sm text-muted-foreground">
@@ -38,19 +41,22 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
                       .join(' · ')}
                   </p>
                 </div>
-                <Verdict verdict={channel.verdict} className="self-start" />
               </div>
-              <dl className="grid grid-cols-3 gap-2">
+              <p className="text-sm text-muted-foreground">
+                <span className={cn('font-semibold', verdictTone(channel.verdict.word) ?? 'text-foreground')}>{channel.verdict.word}.</span>{' '}
+                {channel.verdict.reason}
+              </p>
+              <dl className="mt-auto grid grid-cols-2 gap-3">
                 <Figure label={`${NETWORK} views`}>{channel.views === null ? <Missing /> : numbers.format(channel.views)}</Figure>
-                <Figure label="Trend">
-                  <Change value={channel.change} />
-                </Figure>
-                <Figure label="Net subs">
+                <Figure label="Net subscribers">
                   <NetSubscribers value={channel.net_subscribers} reason={channel.source === 'public' ? 'Needs Google' : undefined} />
                 </Figure>
               </dl>
+              {/* The verdict's reason already says why there is no change. */}
+              <div className="flex min-h-6 items-center">
+                {channel.change !== null && <Trend value={channel.change} period={period} reason="" />}
+              </div>
               <Sparkline points={channel.daily_views} />
-              <p className="mt-auto text-sm text-muted-foreground">{channel.verdict.reason}</p>
             </Card>
           </li>
         ))}
@@ -72,7 +78,7 @@ function Figure({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="text-xl font-semibold">{children}</dd>
+      <dd className="text-2xl font-semibold">{children}</dd>
     </div>
   )
 }

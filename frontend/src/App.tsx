@@ -91,33 +91,38 @@ export default function App() {
       <SidebarProvider>
         <AppSidebar current={route} channels={channels ?? []} channel={page} />
         <SidebarInset>
-          <header className="sticky top-0 z-10 flex min-h-16 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b bg-background px-4 py-2 sm:px-6">
-            <SidebarTrigger className="-ml-1" />
-            {video !== undefined ? (
-              <VideoBreadcrumb key={video} id={video} title={title} />
-            ) : route.id === 'channel' ? (
-              <ChannelBreadcrumb channel={open} title={title} />
-            ) : (
-              <h1 ref={title} tabIndex={-1} className="font-heading outline-none text-3xl leading-none font-extrabold uppercase">
-                {route.label}
-              </h1>
-            )}
-            <div className="ml-auto">
-              <ApiStatus />
-            </div>
-            {bar && channels && channels.length > 0 && (
-              <div className="w-full">
-                <FilterBar channels={channels} filter={filter} periods={bar.periods} />
+          <header className="sticky top-0 z-10 shrink-0 border-b bg-background px-4 sm:px-6 lg:px-10">
+            {/* The same column as the content below: their edges line up at every width. */}
+            <div className="mx-auto flex min-h-14 w-full max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 py-2">
+              <div className="flex min-w-0 flex-1 items-center">
+                {video !== undefined ? (
+                  <VideoBreadcrumb key={video} id={video} title={title} />
+                ) : route.id === 'channel' ? (
+                  <ChannelBreadcrumb channel={open} title={title} />
+                ) : (
+                  <h1 ref={title} tabIndex={-1} className="font-heading outline-none text-3xl leading-none font-extrabold uppercase">
+                    {route.label}
+                  </h1>
+                )}
               </div>
-            )}
+              {/* On a phone the sidebar is a sheet: its button sits at the end of the title line. */}
+              <SidebarTrigger className="-mr-1 md:hidden" />
+              <ApiStatus />
+              {bar && channels && channels.length > 0 && (
+                <div className="w-full md:w-auto">
+                  <FilterBar channels={channels} filter={filter} periods={bar.periods} />
+                </div>
+              )}
+            </div>
           </header>
           <main id="main" tabIndex={-1} className="flex flex-1 flex-col p-4 outline-none sm:p-6 lg:p-10">
+            <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col">
             {video !== undefined ? (
               <VideoPage key={video} id={video} />
             ) : route.id === 'settings' ? (
               <SettingsPage />
             ) : checking ? (
-              <Skeleton className="mx-auto h-64 w-full max-w-5xl" />
+              <Skeleton className="h-64 w-full" />
             ) : route.id === 'overview' ? (
               <OverviewPage period={filter.period} />
             ) : page !== undefined ? (
@@ -130,6 +135,7 @@ export default function App() {
               <ComingSoonPage route={route} />
             )}
             <ActionNotices notice={notice} failure={failure} />
+            </div>
           </main>
         </SidebarInset>
       </SidebarProvider>

@@ -417,6 +417,7 @@ def _moment(videos: list[Video], now: int, days: int) -> dict | None:
         reason = f"Most viewed {when}: {_count(best.views, 'view')}"
     return {
         "video_id": best.id,
+        "channel_id": best.channel_id,
         "title": best.title,
         "thumbnail_url": best.thumbnail_url,
         "reason": reason,
@@ -525,6 +526,16 @@ def _card(
     }
 
 
+def _total_daily(cards: list[dict]) -> list[list]:
+    """The curves of the channels counted in the views, added up on the days they all have:
+    a day one of them lacks would be a false sum."""
+    curves = [dict(card["daily_views"]) for card in cards]
+    if not curves:
+        return []
+    days = sorted(set.intersection(*(set(curve) for curve in curves)))
+    return [[day, sum(curve[day] for curve in curves)] for day in days]
+
+
 def _total(cards: list[dict]) -> dict:
     """The channels added up. A figure a channel lacks is never counted as zero: the channel is
     named instead. Takes `compared` off the cards."""
@@ -536,6 +547,7 @@ def _total(cards: list[dict]) -> dict:
     return {
         "views": sum(card["views"] for card in viewed) if viewed else None,
         "without_views": [card["name"] for card in cards if card["views"] is None],
+        "daily_views": _total_daily(viewed),
         # Counted, but the history starts inside the period.
         "partial_views": [card["name"] for card in viewed if not card["views_complete"]],
         # Over the same channels on both sides.
@@ -655,6 +667,6 @@ def build(
             comments.counts(conn, channel_id),
             launches.find(videos, now, features.disabled_channels(conn, launches.FEATURE)),
         ),
-        "total": total,
+        "total": total | {"video": _moment(videos, now, days)},
         "channels": cards,
     }

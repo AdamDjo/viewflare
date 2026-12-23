@@ -76,7 +76,7 @@ export function SettingsPage() {
   const current = tabs.some((item) => item.id === tab) ? tab : 'channels'
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+    <div className="flex w-full flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {tabs.length > 1 ? (
           <TabBar label="Settings sections" tabs={tabs} current={current} onChange={setTab} />

@@ -199,6 +199,7 @@ def test_the_total_names_the_channels_a_figure_leaves_out():
             "net_subscribers": net,
             "compared": compared,
             "views_complete": complete,
+            "daily_views": [],
         }
 
     cards = [
@@ -250,3 +251,14 @@ def test_google_history_gives_the_day_it_can_be_compared(database):
     found = channel_analytics.period_figures(conn, [lore], 7)
 
     assert found["comparable_from"] == END + timedelta(days=3)
+
+
+def test_total_curve_only_adds_days_every_counted_channel_has() -> None:
+    cards = [
+        {"daily_views": [["2026-01-01", 5], ["2026-01-02", 7]]},
+        {"daily_views": [["2026-01-02", 3], ["2026-01-03", 9]]},
+    ]
+
+    assert overview._total_daily(cards) == [["2026-01-02", 10]]
+    assert overview._total_daily([*cards, {"daily_views": []}]) == []
+    assert overview._total_daily([]) == []

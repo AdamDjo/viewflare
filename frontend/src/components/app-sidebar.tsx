@@ -14,6 +14,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
+  SidebarTrigger,
   useSidebar,
 } from '@/components/ui/sidebar'
 import type { FilterChannel } from '@/lib/api'
@@ -47,17 +48,18 @@ export function AppSidebar({
 
   return (
     <Sidebar collapsible="icon">
-      <SidebarHeader>
-        <SidebarMenu>
+      <SidebarHeader className="flex-row items-center group-data-[collapsible=icon]:flex-col">
+        <SidebarMenu className="min-w-0 flex-1">
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" asChild className="hover:bg-transparent active:bg-transparent">
               <a href={appHref('#/')} onClick={closeOnMobile}>
                 <BrandMark className="size-8 shrink-0 text-sidebar-primary" />
-                <span data-wordmark className="font-heading text-2xl font-extrabold uppercase">ViewFlare</span>
+                <span data-wordmark className="font-heading text-2xl font-extrabold uppercase group-data-[collapsible=icon]:hidden">ViewFlare</span>
               </a>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
+        <SidebarTrigger className="hidden shrink-0 md:inline-flex" />
       </SidebarHeader>
 
       <SidebarContent>

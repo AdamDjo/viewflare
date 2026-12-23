@@ -139,7 +139,7 @@ components:
 
 **Creative North Star: "The Festival Bill"**
 
-ViewFlare is a working tool in operate mode, printed like a festival poster: its inks, its tall condensed page titles and its flat surfaces. The content itself stays quiet: what to do first, then one row per channel, those needing attention on top. There are no rows of identical stat cards led by one big number.
+ViewFlare is a working tool in operate mode, printed like a festival poster: its inks, its tall condensed page titles and its flat surfaces. The content itself stays quiet: the figures, then one card per channel, those needing attention on top. There are no rows of identical stat cards led by one big number.
 
 The palette is printed matter. In light, a marigold rail runs down a cool paper ground with poster-ink text. In dark, the ground turns to near-neutral ink and marigold survives as the brand, the primary action and the selection. A tall condensed display face sets only titles; a quiet grotesque sets every control, label and number. Surfaces stay flat. Depth comes from rules, never from shadows or blur.
 
@@ -207,7 +207,7 @@ Both are self-hosted through @fontsource.
 
 ## Layout
 
-A left rail plus a content inset. The rail is 16rem wide on desktop, collapses to a 3rem icon strip, and becomes an 18rem slide-over sheet on mobile. The header is sticky, 4rem tall, separated by a 1px bottom rule, and holds the rail toggle, the page title and the API status pushed to the right.
+A left rail plus a content inset. The rail is 16rem wide on desktop, collapses to a 3rem icon strip, and becomes an 18rem slide-over sheet on mobile. The header is sticky and slim, separated by a 1px bottom rule, and holds one row in the content's column: title and filter. The rail toggle sits in the rail beside the wordmark (at the end of the title line on a phone).
 
 Content padding steps with the viewport: 1rem, 1.5rem from 640px, 2.5rem from 1024px. Overview and channel pages are a centred column at an 80rem maximum, Videos at 72rem; Settings and plain panels stay at 48rem. Breakpoints are Tailwind's defaults (640, 768, 1024px).
 
@@ -239,16 +239,16 @@ The empty Overview: 2px ink border, 0.225rem corners, a display headline, the pr
 Channel first, network second. A channel is the brand and groups its YouTube, TikTok and Instagram accounts: there is no page or menu per network. Network is a filter of the channel page, Videos and Comments, beside the period (`network=` in the address is reserved for it); it ships with the first second network. Views of different networks are never added into one figure, "usual" values stay per network, and advice compares a video with the same channel on the same network. A view figure names its network; advice and actions name it once a channel has two with data.
 
 ### Overview
-It answers in order: how am I doing, what do I do next, why. The filter band (choosing a channel opens its page), three stat cards (YouTube views, views trend, net subscribers), each with what it is compared with or why it is missing, then pill tabs: "To do" (at most three action cards, one primary button, open first unless empty), "Advice" (one per channel, what to fix before what works) and "Channels" (one card per channel, the whole card opening it). A missing figure is said in words, never a lone dash or a zero.
+It answers in order: how am I doing, what do I do next, why. On top, the views card on two thirds (number, change chip, daily curve), beside it net subscribers and the video of the moment. Then pill tabs: "Channels" (open first; one card per channel, the whole card opening it, as many columns as fit), "To do" (at most three action cards, one primary button) and "Advice" (one per channel, what to fix before what works).\n\nCard rules: no card for an empty figure; a change is a chip beside its number, or a short quiet reason; what a figure leaves out is written on its own card; a missing figure is small and in words, never a lone dash or a zero. A total curve only shows days every counted channel has.
 
 ### Advice
 Three parts: the finding, the number against the channel's own usual, and one next step that follows from it (none when nothing honest follows), then the video that proves it. No invented benchmark and no promise. With too little data, say what is missing and, when known, from which day.
 
 ### Channel Page
-The filter band, its picture, name in the page-title face and "…" menu, then tabs: "Views" (three stat cards, the daily curve in a card, the video of the moment and best time beside it on a wide screen), "To do" and "Advice" ("To improve" and "What works"). Growth and Money will be further tabs. An unknown or archived channel is one quiet sentence with a link to Overview.
+Picture, name in the page-title face and "…" menu, then tabs: "Views" (the same top cards as Overview, plus the best time), "To do" and "Advice" ("To improve" and "What works"). Growth and Money will be further tabs. An unknown or archived channel is one quiet sentence with a link to Overview.
 
 ### Filter and Breadcrumb
-The filter is part of the app frame, written once in `App.tsx`: one bar directly under the page title, left-aligned, in the same place on every filtered page, and sticky with the header. A tonal band with the channel (avatar and name, and "All channels" to clear it) then the period (left out on Comments). Network will sit between them. No bar on Settings, Inbox or a video. On a phone the two labels are hidden and periods read "7d". On a channel or a video the header title is a breadcrumb: Overview or Videos, then the channel.
+The header is one row in the content's own column: the title or breadcrumb on the left, the filter on the right, ending on the cards' edge, sticky. The app has one width, 80rem, owned by `App.tsx`; pages set none. The filter has no band and no words: a channel button (avatar, name, chevron; a cross beside it returns to all channels) and a 7d / 28d / 90d segmented control with a quiet selected state (no period on Comments). Network will sit between them. No filter on Settings, Inbox or a video. On a phone it takes one line under the title.
 
 ### Plain Panels
 Messages and placeholder pages: 1px rule, 0.375rem corners, sheet ground, 1.5rem to 2rem padding, a Title and Body. Error panels swap to a vermilion rule at 40% over a 5% vermilion wash with a warning icon and a retry button.

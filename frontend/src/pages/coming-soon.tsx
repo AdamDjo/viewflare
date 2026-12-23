@@ -9,7 +9,7 @@ export function ComingSoonPage({ route }: { route: Route }) {
   return (
     <section
       aria-labelledby="coming-soon-title"
-      className="mx-auto flex w-full max-w-3xl flex-col gap-3 rounded-lg border border-border bg-card p-6 sm:p-8"
+      className="flex w-full flex-col gap-3 rounded-lg border border-border bg-card p-6 sm:p-8"
     >
       <route.icon className="size-6 text-muted-foreground" aria-hidden="true" />
       <h2 id="coming-soon-title" className="text-lg font-semibold">

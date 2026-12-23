@@ -24,8 +24,8 @@ function NeedsLook() {
 }
 
 /**
- * The filter under the page title, in the same place on every page. `periods` is off where no
- * figure follows the period.
+ * The filter at the end of the title row, in the same place on every page. `periods` is off where
+ * no figure follows the period.
  */
 export function FilterBar({
   channels,
@@ -38,57 +38,55 @@ export function FilterBar({
 }) {
   const current = channels.find((channel) => channel.id === filter.channel)
   return (
-    <div role="group" aria-label="Filter" className="flex w-fit max-w-full min-w-0 flex-wrap items-center gap-x-6 gap-y-1 rounded-lg bg-muted px-2 py-1 sm:px-3 sm:py-1.5">
-        <div className="flex min-w-0 max-w-full items-center gap-2">
-          <span className="text-sm font-semibold max-sm:sr-only">Channel</span>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className={cn('min-w-0 shrink bg-background', current && 'border-foreground')}>
-                {current && <ChannelAvatar name={current.name} url={current.avatar_url} />}
-                <span className="sr-only">Channel: </span>
-                <span className="max-w-32 truncate sm:max-w-48">{current?.name ?? 'All channels'}</span>
-                <ChevronDown aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-auto max-w-[min(20rem,90vw)] min-w-56">
-              <DropdownMenuRadioGroup
-                value={String(filter.channel ?? '')}
-                onValueChange={(value) => setFilter({ channel: value ? Number(value) : undefined })}
-              >
-                <DropdownMenuRadioItem value="">All channels</DropdownMenuRadioItem>
-                {channels.map((channel) => (
-                  <DropdownMenuRadioItem key={channel.id} value={String(channel.id)}>
-                    <ChannelAvatar name={channel.name} url={channel.avatar_url} />
-                    <span className="truncate">{channel.name}</span>
-                    {channel.needs_look && <NeedsLook />}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          {current && (
-            <Button variant="ghost" size="sm" className="shrink-0" aria-label="Show all channels" onClick={() => setFilter({ channel: undefined })}>
-              <X aria-hidden="true" />
-              <span className="max-sm:hidden">All channels</span>
+    <div role="group" aria-label="Filter" className="flex min-w-0 items-center justify-between gap-2 sm:justify-start sm:gap-3">
+      <div className="flex min-w-0 items-center gap-1">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" className={cn('h-9 min-w-0 shrink', current && 'border-foreground/60')}>
+              {current && <ChannelAvatar name={current.name} url={current.avatar_url} />}
+              <span className="sr-only">Channel: </span>
+              <span className="max-w-28 truncate sm:max-w-48">{current?.name ?? 'All channels'}</span>
+              <ChevronDown aria-hidden="true" />
             </Button>
-          )}
-        </div>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-auto max-w-[min(20rem,90vw)] min-w-56">
+            <DropdownMenuRadioGroup
+              value={String(filter.channel ?? '')}
+              onValueChange={(value) => setFilter({ channel: value ? Number(value) : undefined })}
+            >
+              <DropdownMenuRadioItem value="">All channels</DropdownMenuRadioItem>
+              {channels.map((channel) => (
+                <DropdownMenuRadioItem key={channel.id} value={String(channel.id)}>
+                  <ChannelAvatar name={channel.name} url={channel.avatar_url} />
+                  <span className="truncate">{channel.name}</span>
+                  {channel.needs_look && <NeedsLook />}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {current && (
+          <Button variant="ghost" size="icon" className="size-9 shrink-0" aria-label="Show all channels" title="All channels" onClick={() => setFilter({ channel: undefined })}>
+            <X aria-hidden="true" />
+          </Button>
+        )}
+      </div>
       {periods && (
-        <div role="group" aria-label="Period" className="flex items-center gap-1">
-          <span className="mr-1 text-sm font-semibold max-sm:sr-only">Period</span>
+        <div role="group" aria-label="Period" className="flex h-9 shrink-0 items-center rounded-lg border p-0.5">
           {PERIODS.map((period) => (
-            <Button
+            <button
               key={period}
-              size="sm"
-              variant={period === filter.period ? 'default' : 'ghost'}
+              type="button"
               aria-pressed={period === filter.period}
-              className="tabular-nums"
+              aria-label={`${period} days`}
+              className={cn(
+                'h-full rounded-md px-2.5 text-sm tabular-nums outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:px-3',
+                period === filter.period ? 'bg-foreground/10 font-semibold' : 'text-muted-foreground hover:text-foreground',
+              )}
               onClick={() => setFilter({ period })}
             >
-              {period}
-              <span className="max-sm:hidden"> days</span>
-              <span className="sm:hidden">d</span>
-            </Button>
+              {period}d
+            </button>
           ))}
         </div>
       )}

@@ -10,7 +10,9 @@ export function ViewsChart({ points }: { points: [string, number][] }) {
   const data = points.map(([date, views]) => ({ date, views }))
   return (
     <>
-      <div className="h-48 tabular-nums">
+      {/* Fills the height the card has left, never under 12rem. */}
+      <div className="relative min-h-48 flex-1 tabular-nums">
+        <div className="absolute inset-0">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} title="Views per day">
             <CartesianGrid vertical={false} stroke="var(--border)" />
@@ -56,6 +58,7 @@ export function ViewsChart({ points }: { points: [string, number][] }) {
             />
           </AreaChart>
         </ResponsiveContainer>
+        </div>
       </div>
       <table className="sr-only">
         <caption>Views per day</caption>
