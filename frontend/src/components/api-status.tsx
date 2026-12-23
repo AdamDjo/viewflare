@@ -2,34 +2,36 @@ import { useCallback } from 'react'
 
 import { api } from '@/lib/api'
 import { useRequest } from '@/lib/use-request'
-import { cn } from '@/lib/utils'
 
 const REFRESH_MS = 30_000
 
-/** Whether the local ViewFlare API answers, checked every 30 seconds. */
-export function ApiStatus() {
+function useHealth() {
   const load = useCallback((signal: AbortSignal) => api.health(signal), [])
-  const { state } = useRequest(load, REFRESH_MS)
+  return useRequest(load, REFRESH_MS).state
+}
 
-  const label =
-    state.status === 'success'
-      ? `API online · v${state.data.version}`
-      : state.status === 'error'
-        ? 'API offline'
-        : 'Checking API…'
-
+/** Says when the local ViewFlare API stops answering, and nothing while it does. */
+export function ApiStatus() {
+  const state = useHealth()
   return (
-    <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground tabular-nums">
-      <span
-        aria-hidden="true"
-        className={cn(
-          'size-2 rounded-full',
-          state.status === 'success' && 'bg-rising',
-          state.status === 'error' && 'bg-destructive',
-          state.status === 'loading' && 'animate-pulse bg-muted-foreground/50',
-        )}
-      />
-      {label}
+    <p role="status" className="flex items-center gap-2 text-sm font-semibold text-destructive">
+      {state.status === 'error' && (
+        <>
+          <span aria-hidden="true" className="size-2 rounded-full bg-destructive" />
+          API offline
+        </>
+      )}
+    </p>
+  )
+}
+
+/** The running version, for the sidebar's foot. */
+export function ApiVersion() {
+  const state = useHealth()
+  if (state.status !== 'success') return null
+  return (
+    <p className="px-2 text-xs text-muted-foreground tabular-nums group-data-[collapsible=icon]:hidden">
+      ViewFlare v{state.data.version}
     </p>
   )
 }

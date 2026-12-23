@@ -7,6 +7,7 @@ import { ChannelMenu, EmailDialog, RenameForm } from '@/components/channel-menu'
 import { Findings } from '@/components/findings'
 import { PageTabs } from '@/components/page-tabs'
 import { StatCard } from '@/components/stat-card'
+import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ViewsChart } from '@/components/views-chart'
@@ -134,7 +135,7 @@ function Header({ card, act }: { card: ChannelSummary; act: Act }) {
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 sm:flex-nowrap">
         <ChannelAvatar name={card.name} url={card.avatar_url} className="size-14 text-xl" />
         <div className="min-w-0 flex-1">
           {renaming && channel ? (
@@ -146,6 +147,11 @@ function Header({ card, act }: { card: ChannelSummary; act: Act }) {
             </>
           )}
         </div>
+        <Button asChild variant="outline" className="order-last w-full shrink-0 sm:order-none sm:w-auto">
+          <a href={appHref('#/videos')} aria-label={`All videos of ${card.name}`}>
+            All videos
+          </a>
+        </Button>
         {channel && (
           <ChannelMenu
             channel={channel}

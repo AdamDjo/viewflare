@@ -248,7 +248,7 @@ Three parts: the finding, the number against the channel's own usual, and one ne
 The filter band, its picture, name in the page-title face and "…" menu, then tabs: "Views" (three stat cards, the daily curve in a card, the video of the moment and best time beside it on a wide screen), "To do" and "Advice" ("To improve" and "What works"). Growth and Money will be further tabs. An unknown or archived channel is one quiet sentence with a link to Overview.
 
 ### Filter and Breadcrumb
-The filter sits at the top of the page content, never in the header: a tonal band with labelled "Channel" (Overview, channel pages, Videos, Comments) and "Period" (three buttons, one pressed) choices. A channel filter gets an ink border and a "Show all" button. On a channel or a video the header title is a breadcrumb: Overview or Videos, then the channel.
+The filter is part of the app frame, written once in `App.tsx`: one bar directly under the page title, left-aligned, in the same place on every filtered page, and sticky with the header. A tonal band with the channel (avatar and name, and "All channels" to clear it) then the period (left out on Comments). Network will sit between them. No bar on Settings, Inbox or a video. On a phone the two labels are hidden and periods read "7d". On a channel or a video the header title is a breadcrumb: Overview or Videos, then the channel.
 
 ### Plain Panels
 Messages and placeholder pages: 1px rule, 0.375rem corners, sheet ground, 1.5rem to 2rem padding, a Title and Body. Error panels swap to a vermilion rule at 40% over a 5% vermilion wash with a warning icon and a retry button.
@@ -257,7 +257,7 @@ Messages and placeholder pages: 1px rule, 0.375rem corners, sheet ground, 1.5rem
 The rail holds the brand mark and wordmark, then Overview, a "Channels" group (one item per channel, its picture and name), Videos, Comments, Inbox and Settings, with 16px line icons and Label type, and the theme menu at the foot. Active and hover items fill with marigold deep in light, or night marigold with marigold-lit text in dark; the active item is semibold and carries aria-current. Collapsed, items show tooltips.
 
 ### Status Line
-A 0.5rem dot plus words, in Label type with tabular figures: teal "API online · v…", vermilion "API offline", a pulsing faded dot for "Checking API…". Re-checked every 30 seconds.
+Silent while the API answers. When it does not, a vermilion dot and "API offline" at the right of the header, re-checked every 30 seconds. The version sits in small muted type at the foot of the sidebar.
 
 ### Loading
 Skeleton blocks in the shape of the content to come, pulsing on the muted fill.

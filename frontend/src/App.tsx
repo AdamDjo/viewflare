@@ -15,7 +15,6 @@ import { channelId, useRoute, videoId, type RouteId } from '@/lib/routes'
 import { announceChannelsChanged, onSetupSignal } from '@/lib/setup-events'
 import { useChannelActions } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
-import { cn } from '@/lib/utils'
 import { ChannelPage } from '@/pages/channel'
 import { CommentsPage } from '@/pages/comments'
 import { ComingSoonPage } from '@/pages/coming-soon'
@@ -24,12 +23,12 @@ import { SettingsPage } from '@/pages/settings'
 import { VideoPage } from '@/pages/video'
 import { VideosPage } from '@/pages/videos'
 
-// The choices at the top of each page, and the width of the content under them.
-const FILTERS: Partial<Record<RouteId, { channel: boolean; periods: boolean; width: string }>> = {
-  overview: { channel: true, periods: true, width: 'max-w-7xl' },
-  channel: { channel: true, periods: true, width: 'max-w-7xl' },
-  videos: { channel: true, periods: true, width: 'max-w-6xl' },
-  comments: { channel: true, periods: false, width: 'max-w-5xl' },
+// The filtered pages, and whether their figures follow the period.
+const FILTERS: Partial<Record<RouteId, { periods: boolean }>> = {
+  overview: { periods: true },
+  channel: { periods: true },
+  videos: { periods: true },
+  comments: { periods: false },
 }
 
 export default function App() {
@@ -106,13 +105,13 @@ export default function App() {
             <div className="ml-auto">
               <ApiStatus />
             </div>
-          </header>
-          <main id="main" tabIndex={-1} className="flex flex-1 flex-col p-4 outline-none sm:p-6 lg:p-10">
             {bar && channels && channels.length > 0 && (
-              <div className={cn('mx-auto mb-6 w-full', bar.width)}>
-                <FilterBar channels={bar.channel ? channels : undefined} filter={filter} periods={bar.periods} />
+              <div className="w-full">
+                <FilterBar channels={channels} filter={filter} periods={bar.periods} />
               </div>
             )}
+          </header>
+          <main id="main" tabIndex={-1} className="flex flex-1 flex-col p-4 outline-none sm:p-6 lg:p-10">
             {video !== undefined ? (
               <VideoPage key={video} id={video} />
             ) : route.id === 'settings' ? (

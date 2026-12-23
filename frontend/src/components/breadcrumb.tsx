@@ -8,13 +8,10 @@ import { useRequest } from '@/lib/use-request'
 
 type Crumb = { label: string; href: string }
 
-/**
- * Where the page sits, in the header. The last step is the page's title. On a phone it takes a
- * line of its own, so the steps are not cut short.
- */
+/** Where the page sits, in the header. The last step is the page's title. */
 function Trail({ crumbs, current, title }: { crumbs: Crumb[]; current: string; title: Ref<HTMLHeadingElement> }) {
   return (
-    <nav aria-label="Breadcrumb" className="order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1">
+    <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
       <ol className="flex min-w-0 items-center gap-1.5 text-sm">
         {crumbs.map((crumb) => (
           <li key={crumb.href} className="flex min-w-0 items-center gap-1.5">

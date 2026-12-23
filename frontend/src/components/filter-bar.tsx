@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, X } from 'lucide-react'
 
 import { ChannelAvatar } from '@/components/channel-avatar'
 import { Button } from '@/components/ui/button'
@@ -24,30 +24,29 @@ function NeedsLook() {
 }
 
 /**
- * The choice at the top of a page's content. `channels` is left out where the page is not
- * filtered by channel, `periods` where no figure follows the period.
+ * The filter under the page title, in the same place on every page. `periods` is off where no
+ * figure follows the period.
  */
 export function FilterBar({
   channels,
   filter,
   periods = true,
 }: {
-  channels?: FilterChannel[]
+  channels: FilterChannel[]
   filter: Filter
   periods?: boolean
 }) {
-  const current = channels?.find((channel) => channel.id === filter.channel)
+  const current = channels.find((channel) => channel.id === filter.channel)
   return (
-    <div role="group" aria-label="Filter" className="flex w-fit max-w-full min-w-0 flex-wrap items-center gap-x-6 gap-y-2 rounded-lg bg-muted px-3 py-2">
-      {channels && (
+    <div role="group" aria-label="Filter" className="flex w-fit max-w-full min-w-0 flex-wrap items-center gap-x-6 gap-y-1 rounded-lg bg-muted px-2 py-1 sm:px-3 sm:py-1.5">
         <div className="flex min-w-0 max-w-full items-center gap-2">
-          <span className="text-sm font-semibold">Channel</span>
+          <span className="text-sm font-semibold max-sm:sr-only">Channel</span>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm" className={cn('min-w-0 shrink bg-background', current && 'border-foreground')}>
                 {current && <ChannelAvatar name={current.name} url={current.avatar_url} />}
                 <span className="sr-only">Channel: </span>
-                <span className="max-w-48 truncate">{current?.name ?? 'All channels'}</span>
+                <span className="max-w-32 truncate sm:max-w-48">{current?.name ?? 'All channels'}</span>
                 <ChevronDown aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
@@ -68,15 +67,15 @@ export function FilterBar({
             </DropdownMenuContent>
           </DropdownMenu>
           {current && (
-            <Button variant="ghost" size="sm" className="shrink-0" onClick={() => setFilter({ channel: undefined })}>
-              Show all
+            <Button variant="ghost" size="sm" className="shrink-0" aria-label="Show all channels" onClick={() => setFilter({ channel: undefined })}>
+              <X aria-hidden="true" />
+              <span className="max-sm:hidden">All channels</span>
             </Button>
           )}
         </div>
-      )}
       {periods && (
         <div role="group" aria-label="Period" className="flex items-center gap-1">
-          <span className="mr-1 text-sm font-semibold">Period</span>
+          <span className="mr-1 text-sm font-semibold max-sm:sr-only">Period</span>
           {PERIODS.map((period) => (
             <Button
               key={period}
@@ -86,7 +85,9 @@ export function FilterBar({
               className="tabular-nums"
               onClick={() => setFilter({ period })}
             >
-              {period} days
+              {period}
+              <span className="max-sm:hidden"> days</span>
+              <span className="sm:hidden">d</span>
             </Button>
           ))}
         </div>

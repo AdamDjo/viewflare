@@ -1,3 +1,4 @@
+import { ApiVersion } from '@/components/api-status'
 import { BrandMark } from '@/components/brand-mark'
 import { ChannelAvatar } from '@/components/channel-avatar'
 import { ThemeMenu } from '@/components/theme-menu'
@@ -108,6 +109,7 @@ export function AppSidebar({
             <ThemeMenu />
           </SidebarMenuItem>
         </SidebarMenu>
+        <ApiVersion />
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>
