@@ -71,7 +71,7 @@ function ChannelSection({ channel }: { channel: CommentChannel }) {
             </p>
           )}
           {channel.comments.length > 0 && (
-            <ul className="overflow-hidden rounded-lg border bg-card">
+            <ul className="frame overflow-hidden">
               {channel.comments.map((comment) => (
                 <CommentRow key={comment.id} comment={comment} />
               ))}
@@ -93,7 +93,7 @@ export function CommentsPage({ channel: only }: { channel?: number }) {
   const channels = state.data.channels.filter((channel) => only === undefined || channel.id === only)
   if (channels.length === 0) {
     return (
-      <p className="flex w-full items-center gap-2 rounded-lg border bg-card p-5 text-muted-foreground">
+      <p className="frame flex w-full items-center gap-2 p-5 text-muted-foreground">
         <MessageSquareText className="size-5" aria-hidden="true" />
         {only === undefined
           ? 'Add a channel with a YouTube link to see its comments here.'

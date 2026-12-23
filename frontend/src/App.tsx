@@ -91,16 +91,16 @@ export default function App() {
       <SidebarProvider>
         <AppSidebar current={route} channels={channels ?? []} channel={page} />
         <SidebarInset>
-          <header className="sticky top-0 z-10 shrink-0 border-b bg-background px-4 sm:px-6 lg:px-10">
+          <header className="sticky top-0 z-10 shrink-0 border-b-2 border-foreground bg-background px-4 sm:px-6 lg:px-10">
             {/* The same column as the content below: their edges line up at every width. */}
-            <div className="mx-auto flex min-h-14 w-full max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 py-2">
+            <div className="mx-auto flex min-h-16 w-full max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 py-2">
               <div className="flex min-w-0 flex-1 items-center">
                 {video !== undefined ? (
                   <VideoBreadcrumb key={video} id={video} title={title} />
                 ) : route.id === 'channel' ? (
                   <ChannelBreadcrumb channel={open} title={title} />
                 ) : (
-                  <h1 ref={title} tabIndex={-1} className="font-heading outline-none text-3xl leading-none font-extrabold uppercase">
+                  <h1 ref={title} tabIndex={-1} className="font-heading outline-none text-3xl leading-none font-extrabold uppercase sm:text-4xl">
                     {route.label}
                   </h1>
                 )}

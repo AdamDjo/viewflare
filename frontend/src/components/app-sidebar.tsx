@@ -21,6 +21,12 @@ import type { FilterChannel } from '@/lib/api'
 import { appHref } from '@/lib/filter'
 import { ROUTES, type Route } from '@/lib/routes'
 
+// The current entry in the family style: ink frame and a small offset. In light the rail is the
+// accent, so the entry is paper; in dark it is the accent. The frame is always there, unseen,
+// so nothing moves when the current entry changes.
+const ENTRY =
+  'border-2 border-transparent group-data-[collapsible=icon]:p-1.5! data-active:border-foreground data-active:bg-card data-active:font-semibold data-active:text-card-foreground data-active:shadow-[3px_3px_0_var(--foreground)] data-active:hover:bg-card data-active:hover:text-card-foreground dark:data-active:bg-pop dark:data-active:text-primary-foreground dark:data-active:shadow-[3px_3px_0_color-mix(in_oklch,var(--pop)_40%,transparent)] dark:data-active:hover:bg-pop dark:data-active:hover:text-primary-foreground'
+
 export function AppSidebar({
   current,
   channels,
@@ -37,7 +43,7 @@ export function AppSidebar({
 
   const item = (route: Route) => (
     <SidebarMenuItem key={route.id}>
-      <SidebarMenuButton asChild isActive={route.id === current.id} tooltip={route.label} className="data-active:font-semibold">
+      <SidebarMenuButton asChild isActive={route.id === current.id} tooltip={route.label} className={ENTRY}>
         <a href={appHref(route.path)} aria-current={route.id === current.id ? 'page' : undefined} onClick={closeOnMobile}>
           <route.icon />
           <span>{route.label}</span>
@@ -47,7 +53,7 @@ export function AppSidebar({
   )
 
   return (
-    <Sidebar collapsible="icon">
+    <Sidebar collapsible="icon" className="border-foreground! border-r-2!">
       <SidebarHeader className="flex-row items-center group-data-[collapsible=icon]:flex-col">
         <SidebarMenu className="min-w-0 flex-1">
           <SidebarMenuItem>
@@ -70,24 +76,24 @@ export function AppSidebar({
             </SidebarGroupContent>
           </SidebarGroup>
           {channels.length > 0 && (
-            <SidebarGroup className="pb-0">
+            <SidebarGroup className="pt-4 pb-0">
               <SidebarGroupLabel>Channels</SidebarGroupLabel>
               <SidebarGroupContent>
-                <SidebarMenu aria-label="Channels">
+                <SidebarMenu aria-label="Channels" className="gap-1.5">
                   {channels.map((one) => (
                     <SidebarMenuItem key={one.id}>
                       <SidebarMenuButton
                         asChild
                         isActive={one.id === channel}
                         tooltip={one.name}
-                        className="group-data-[collapsible=icon]:p-1.5! data-active:font-semibold"
+                        className={`${ENTRY} group-data-[collapsible=icon]:p-1!`}
                       >
                         <a
                           href={appHref(`#/channels/${one.id}`)}
                           aria-current={one.id === channel ? 'page' : undefined}
                           onClick={closeOnMobile}
                         >
-                          <ChannelAvatar name={one.name} url={one.avatar_url} />
+                          <ChannelAvatar name={one.name} url={one.avatar_url} className="border-[1.5px] border-foreground" />
                           <span>{one.name}</span>
                         </a>
                       </SidebarMenuButton>
@@ -97,9 +103,9 @@ export function AppSidebar({
               </SidebarGroupContent>
             </SidebarGroup>
           )}
-          <SidebarGroup>
+          <SidebarGroup className="pt-4">
             <SidebarGroupContent>
-              <SidebarMenu>{others.map(item)}</SidebarMenu>
+              <SidebarMenu className="gap-1.5">{others.map(item)}</SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
         </nav>

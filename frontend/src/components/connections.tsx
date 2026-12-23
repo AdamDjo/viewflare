@@ -92,7 +92,7 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
   return (
     <section aria-labelledby="connections-heading" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="connections-heading" tabIndex={-1} className="scroll-mt-20 text-lg font-semibold">
+        <h2 id="connections-heading" tabIndex={-1} className="scroll-mt-20 font-heading text-2xl leading-none font-extrabold uppercase">
           Connections
         </h2>
         <Button variant="outline" size="sm" onClick={openSetupAssistant}>
@@ -111,7 +111,7 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
       )}
       {state.status === 'success' && (
         <>
-          <ul className="flex flex-col divide-y divide-border border-y border-border">
+          <ul className="frame flex flex-col divide-y divide-border px-4">
             <ConnectionRow
               name="YouTube key"
               detail="Public details and stats of your videos"

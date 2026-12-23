@@ -42,7 +42,7 @@ export function FilterBar({
       <div className="flex min-w-0 items-center gap-1">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" className={cn('h-9 min-w-0 shrink', current && 'border-foreground/60')}>
+            <Button variant="outline" className="h-10 min-w-0 shrink border-2 border-foreground font-semibold dark:border-foreground">
               {current && <ChannelAvatar name={current.name} url={current.avatar_url} />}
               <span className="sr-only">Channel: </span>
               <span className="max-w-28 truncate sm:max-w-48">{current?.name ?? 'All channels'}</span>
@@ -66,13 +66,13 @@ export function FilterBar({
           </DropdownMenuContent>
         </DropdownMenu>
         {current && (
-          <Button variant="ghost" size="icon" className="size-9 shrink-0" aria-label="Show all channels" title="All channels" onClick={() => setFilter({ channel: undefined })}>
+          <Button variant="ghost" size="icon" className="size-10 shrink-0" aria-label="Show all channels" title="All channels" onClick={() => setFilter({ channel: undefined })}>
             <X aria-hidden="true" />
           </Button>
         )}
       </div>
       {periods && (
-        <div role="group" aria-label="Period" className="flex h-9 shrink-0 items-center rounded-lg border p-0.5">
+        <div role="group" aria-label="Period" className="flex h-10 shrink-0 items-center rounded-lg border-2 border-foreground p-0.5">
           {PERIODS.map((period) => (
             <button
               key={period}
@@ -81,7 +81,7 @@ export function FilterBar({
               aria-label={`${period} days`}
               className={cn(
                 'h-full rounded-md px-2.5 text-sm tabular-nums outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:px-3',
-                period === filter.period ? 'bg-foreground/10 font-semibold' : 'text-muted-foreground hover:text-foreground',
+                period === filter.period ? 'bg-foreground font-semibold text-background' : 'text-muted-foreground hover:text-foreground',
               )}
               onClick={() => setFilter({ period })}
             >

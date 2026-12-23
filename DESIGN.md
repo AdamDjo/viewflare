@@ -218,7 +218,12 @@ Flat by design. No shadows mark rest, hover or focus on any custom surface; dept
 ### Named Rules
 **The Printed-Flat Rule.** Surfaces are ink on paper. Separate with a rule or a tonal step, never with a shadow, a glow or a frosted layer.
 
-**The one exception, the offset card** (`Card offset` in `ui/card.tsx`): a 2px ink frame with a hard `--pop` offset behind it, never a fixed colour. 6px on channel cards, with the picture in an ink ring and the name in the condensed face; 4px on the figure cards of Overview and a channel page. Gaps around them are at least 24px. A channel card moves 2px into its offset on hover and focus, not with reduced motion. Never on To do or Advice rows, tables, menus or the filter.
+**The one exception, the offset card** (`Card offset` in `ui/card.tsx`): a 2px ink frame with a hard `--pop` offset behind it, never a fixed colour. 6px on channel cards, with the picture in an ink ring and the name in the condensed face; 4px on the figure cards of Overview and a channel page. Gaps around them are at least 24px. A channel card moves 2px into its offset on hover and focus, not with reduced motion. Never on To do or Advice rows, tables, dropdown menus or the filter.
+
+**The family.** Header, menu and containers share the cards' ink: 2px `border-foreground`, the 0.375rem radius, the condensed uppercase face for titles.
+- Header: the page title (or the last breadcrumb step) in the display face, large, over a 2px ink rule. The channel button and period control have the ink frame and one height; the selected period is ink fill, never yellow. No offset behind the header.
+- Menu: a 2px ink rule on its edge; channel pictures in a thin ink ring. Only the current entry is framed, with a 3px offset: paper on the light rail, `--pop` in dark. Its frame is reserved on every entry so nothing moves. Hover stays light.
+- Tabs, primary buttons and the main containers of Comments, Inbox and Settings (`frame` in `index.css`) take the same border, never the offset. If yellow competes with the figures, take it off the frame first, never off the cards.
 
 ## Shapes
 
@@ -256,7 +261,7 @@ The header is one row in the content's own column: the title or breadcrumb on th
 Messages and placeholder pages: 1px rule, 0.375rem corners, sheet ground, 1.5rem to 2rem padding, a Title and Body. Error panels swap to a vermilion rule at 40% over a 5% vermilion wash with a warning icon and a retry button.
 
 ### Navigation
-The rail holds the brand mark and wordmark, then Overview, a "Channels" group (one item per channel, its picture and name), Videos, Comments, Inbox and Settings, with 16px line icons and Label type, and the theme menu at the foot. Active and hover items fill with marigold deep in light, or night marigold with marigold-lit text in dark; the active item is semibold and carries aria-current. Collapsed, items show tooltips.
+The rail holds the brand mark and wordmark, then Overview, a "Channels" group (one item per channel, its picture and name), Videos, Comments, Inbox and Settings, with 16px line icons and Label type, and the theme menu at the foot. Active and hover items fill with marigold deep in light, or night marigold with marigold-lit text in dark; the active item is semibold and carries aria-current. Collapsed, items show tooltips. The current entry's frame is described under Elevation.
 
 ### Status Line
 Silent while the API answers. When it does not, a vermilion dot and "API offline" at the right of the header, re-checked every 30 seconds. The version sits in small muted type at the foot of the sidebar.

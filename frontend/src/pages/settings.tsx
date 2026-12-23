@@ -81,7 +81,7 @@ export function SettingsPage() {
         {tabs.length > 1 ? (
           <TabBar label="Settings sections" tabs={tabs} current={current} onChange={setTab} />
         ) : (
-          <h2 className="text-lg font-semibold">Channels</h2>
+          <h2 className="font-heading text-2xl leading-none font-extrabold uppercase">Channels</h2>
         )}
         <AddChannelDialog
           googleSetUp={connectionState.status === 'success' && connectionState.data.google.state !== 'not_set_up'}
@@ -103,7 +103,7 @@ export function SettingsPage() {
             <p className="text-muted-foreground">No channel yet. Use "Add a channel" to add the first one.</p>
           )}
           {active.length > 0 && (
-            <ul className="flex flex-col">
+            <ul className="frame flex flex-col px-3 sm:px-4 [&>li:first-child]:border-t-0 [&>li:last-child]:border-b-0">
               {active.map((channel) => (
                 <ChannelRow
                   key={channel.id}
@@ -123,7 +123,7 @@ export function SettingsPage() {
           <p className="max-w-[60ch] text-pretty text-muted-foreground">
             Hidden from the dashboard. Accounts and history are kept.
           </p>
-          <ul className="flex flex-col">
+          <ul className="frame flex flex-col px-3 sm:px-4 [&>li:first-child]:border-t-0 [&>li:last-child]:border-b-0">
             {archived.map((channel) => (
               <ArchivedChannelRow key={channel.id} channel={channel} act={act} />
             ))}
