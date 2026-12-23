@@ -28,6 +28,9 @@ class Settings:
     # Development only: one database shared by several branches starts even when it holds
     # migrations from another branch (see CONTRIBUTING.md).
     dev_mode: bool = False
+    # Set by compose.yaml: the app listens on every interface of its container, but the port is
+    # published on this computer only, so the local-only protections must stay on.
+    local_only: bool = False
     # Google sign-in for Studio metrics. All secret except the client ID and redirect URI.
     google_client_id: str = ""
     google_client_secret: str = field(default="", repr=False)
@@ -54,8 +57,12 @@ class Settings:
 
     @property
     def is_local_only(self) -> bool:
-        """True when the app only listens on this computer."""
-        return self.host in LOOPBACK_HOSTS
+        """True when the app can only be reached from this computer.
+
+        VIEWFLARE_LOCAL_ONLY can only declare it for a non-loopback host, never switch the
+        protection off for a loopback one.
+        """
+        return self.local_only or self.host in LOOPBACK_HOSTS
 
 
 def _get(env: dict[str, str], name: str, default: str) -> str:
@@ -87,6 +94,10 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
     if auto_refresh not in ("on", "off"):
         raise ValueError(f"VIEWFLARE_AUTO_REFRESH must be on or off, got {auto_refresh!r}")
 
+    local_only = _get(env, "VIEWFLARE_LOCAL_ONLY", "off").lower()
+    if local_only not in ("on", "off"):
+        raise ValueError(f"VIEWFLARE_LOCAL_ONLY must be on or off, got {local_only!r}")
+
     secret_key = _get(env, "VIEWFLARE_SECRET_KEY", "")
     if secret_key:
         from viewflare.vault import Vault, VaultError
@@ -111,6 +122,7 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
         youtube_api_key=_get(env, "YOUTUBE_API_KEY", ""),
         auto_refresh=auto_refresh == "on",
         dev_mode=_get(env, "VIEWFLARE_DEV_MODE", "").lower() in ("1", "true", "on", "yes"),
+        local_only=local_only == "on",
         google_client_id=_get(env, "GOOGLE_CLIENT_ID", ""),
         google_client_secret=_get(env, "GOOGLE_CLIENT_SECRET", ""),
         google_redirect_uri=_get(

@@ -2,7 +2,7 @@
 
 **One dashboard for all your channels.** ViewFlare is a self-hosted, open source app for creators who run several channels across YouTube, TikTok and Instagram.
 
-> Status: early development. Nothing to install yet.
+> Status: early development.
 
 ## What it does (planned)
 
@@ -18,6 +18,49 @@ ViewFlare is **read-only**: it never posts, replies or changes anything on your 
 ## Self-hosted by design
 
 You run your own copy with your own API keys. Your data stays on your machine.
+
+## Install with Docker
+
+You need [Git](https://git-scm.com) and [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.24 or newer (Docker Engine 28 or newer on Linux).
+
+```sh
+git clone https://github.com/AdamDjo/viewflare
+cd viewflare
+docker compose up -d
+```
+
+The first start builds the app and takes a few minutes. Then open http://localhost:8000: the setup assistant guides you. No `.env` file is needed. To change a setting (port, time zone...), copy `.env.example` to `.env`, fill it in and run `docker compose up -d` again; wrap a value that contains `$` in single quotes. Inside Docker, `VIEWFLARE_HOST` and `VIEWFLARE_DB_PATH` are fixed by `compose.yaml`.
+
+- **Update**: back up first, then `git pull` and `docker compose up -d --build`. Your data is kept.
+- **Stop**: `docker compose stop` (start again with `docker compose start`). ViewFlare also restarts with Docker unless you stopped it.
+- **Remove the app, keep the data**: `docker compose down`. **Never add `-v`**: it deletes your data.
+
+### Back up and restore
+
+The database and the key that decrypts your tokens (`secret.key`) are in one Docker volume, `viewflare_data`. Back up into a folder outside the project, a new one each time, and keep it private: it gives access to your connected accounts.
+
+```sh
+docker compose stop
+docker compose cp viewflare:/data/. ../viewflare-backup
+docker compose start
+```
+
+To restore, which **replaces** the current data:
+
+```sh
+docker compose stop
+docker compose run --rm --no-deps --user root -v ../viewflare-backup:/backup:ro viewflare sh -c "test -f /backup/viewflare.db && find /data -mindepth 1 -delete && cp -a /backup/. /data/ && chown -R viewflare:viewflare /data && chmod -R go-rwx /data"
+docker compose up -d
+```
+
+On a new machine, run `docker compose create --build` before these commands. To move an install that ran without Docker, stop it, then restore from a copy of its `data/` folder the same way.
+
+### On a server (VPS)
+
+**ViewFlare has no login. Never open its port to the internet.** `compose.yaml` publishes it on `127.0.0.1` only: keep it that way, and reach it in one of two ways.
+
+- **SSH tunnel** (simplest, nothing to change): on your computer, run `ssh -L 8000:127.0.0.1:8000 you@your-server`, then open http://localhost:8000.
+- **Reverse proxy with a password** (HTTPS, on the same server): put `VIEWFLARE_LOCAL_ONLY=off` in `.env`, have the proxy require a password on every path, forward to `127.0.0.1:8000` and keep the original `Host` header. Secrets (API keys, mailbox, Google client) can then only be set in `.env`. For Google sign-in, set `GOOGLE_REDIRECT_URI=https://your-domain/api/google/callback`.
 
 ## Project layout
 
