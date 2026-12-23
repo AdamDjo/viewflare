@@ -60,22 +60,26 @@ class Video:
 class Verdict:
     word: str
     reason: str
+    # The video's figure against the channel's usual, when there is one to show.
+    number: str | None = None
+    # What to do next; None when nothing honest follows from the finding.
+    step: str | None = None
 
     @property
     def needs_look(self) -> bool:
         return self.word in LOOK
 
 
-def _share(
+def _against(
     video: Video, peers: list[Video], value: Callable[[Video], float | None]
-) -> float | None:
-    """The video's figure against the median of its peers', None without enough of them."""
+) -> tuple[float, float] | None:
+    """The video's figure and the median of its peers', None without enough of them."""
     own = value(video)
     others = [v for peer in peers if peer.id != video.id and (v := value(peer)) is not None]
     if own is None or len(others) < MIN_PEERS:
         return None
     usual = median(others)
-    return own / usual if usual > 0 else None
+    return (own, usual) if usual > 0 else None
 
 
 def _rate(video: Video) -> float | None:
@@ -101,29 +105,42 @@ def of(video: Video, peers: list[Video]) -> Verdict:
     kind = "Shorts" if video.short else "videos"
 
     # A Short is mostly met in the feed, where there is no thumbnail to click.
-    rate = None if video.short else _share(video, peers, _rate)
-    if rate is not None and rate < FEW_CLICKS_SHARE:
+    rate = None if video.short else _against(video, peers, _rate)
+    if rate is not None and rate[0] / rate[1] < FEW_CLICKS_SHARE:
         return Verdict(
-            FEW_CLICKS, "Its thumbnail is clicked much less than on this channel's other videos."
+            FEW_CLICKS,
+            "Its thumbnail is clicked much less than on this channel's other videos.",
+            f"{rate[0]:.1%} CTR, usually {rate[1]:.1%}",
+            "Try a new title or thumbnail.",
         )
-    watched = _share(video, peers, _watched)
-    if watched is not None and watched < LOW_WATCH_SHARE:
+    watched = _against(video, peers, _watched)
+    if watched is not None and watched[0] / watched[1] < LOW_WATCH_SHARE:
         return Verdict(
-            LOW_WATCH, f"Viewers watch much less of it than of this channel's other {kind}."
+            LOW_WATCH,
+            f"Viewers watch much less of it than of this channel's other {kind}.",
+            f"{watched[0]:.0f}% watched, usually {watched[1]:.0f}%",
+            "Find where viewers leave, and tighten that part next time.",
         )
 
     if video.score is not None:
         views, others = video.score, f"this channel's {kind} had at the same age"
     else:
-        views = _share(video, peers, _settled_views) if video.age >= SETTLED_AGE else None
+        settled = _against(video, peers, _settled_views) if video.age >= SETTLED_AGE else None
+        views = settled[0] / settled[1] if settled else None
         others = f"this channel's other {kind} older than a week"
     if views is None:
         return Verdict(TOO_EARLY, f"Not enough {kind} of this channel to compare with yet.")
+    number = f"{views:.1f}\u00d7 its usual views"
     if views <= SLOW_SHARE:
-        return Verdict(SLOW, f"Far fewer views than {others}.")
+        return Verdict(SLOW, f"Far fewer views than {others}.", number)
     if views >= STRONG_SHARE:
-        return Verdict(STRONG, f"Far more views than {others}.")
-    return Verdict(NORMAL, f"About as many views as {others}.")
+        return Verdict(
+            STRONG,
+            f"Far more views than {others}.",
+            number,
+            "Make another one along the same lines.",
+        )
+    return Verdict(NORMAL, f"About as many views as {others}.", number)
 
 
 def judge(

@@ -210,3 +210,32 @@ def test_comments_and_changes_of_one_video(client, tmp_path):
     changed = client.get(f"/api/changes?video_id={videos['slow']}").json()["channels"][0]
     assert [c["video_id"] for c in changed["changes"]] == [videos["slow"]]
     assert client.get("/api/changes?video_id=999999").json()["channels"] == []
+
+
+@pytest.mark.parametrize(
+    ("figures", "number", "step"),
+    [
+        ({"ctr": 0.025}, "2.5% CTR, usually 5.0%", "Try a new title or thumbnail."),
+        (
+            {"watched": 25.0},
+            "25% watched, usually 50%",
+            "Find where viewers leave, and tighten that part next time.",
+        ),
+        ({"score": 0.4}, "0.4\u00d7 its usual views", None),
+        ({"score": 2.0}, "2.0\u00d7 its usual views", "Make another one along the same lines."),
+        ({"rising": True}, None, None),
+        ({"age": HOUR}, None, None),
+    ],
+)
+def test_a_verdict_carries_its_number_and_an_honest_next_step(figures, number, step):
+    found = verdict.of(replace(LONG, **figures), peers())
+    assert (found.number, found.step) == (number, step)
+
+
+@pytest.mark.parametrize("order", ["desc", "asc"])
+def test_sorting_on_new_subscribers_puts_unknown_last(client, tmp_path, order):
+    conn = connect(tmp_path / "viewflare.db")
+    with conn:
+        conn.execute("UPDATE video_studio_stats SET subscribers_gained = 3")
+    conn.close()
+    assert listed(client, f"sort=subs&order={order}")["videos"][0]["title"] == "long1"

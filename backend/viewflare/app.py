@@ -259,6 +259,7 @@ VIDEO_SORTS = {
     "comments": "videos.comments",
     "ctr": "s.ctr",
     "watched": "s.avg_view_percentage",
+    "subs": "s.subscribers_gained",
 }
 VIDEO_PERIODS = {"7d": 7, "28d": 28, "90d": 90}
 
@@ -273,9 +274,9 @@ class VideoQuery(BaseModel):
     period: Literal["all", "7d", "28d", "90d"] = "all"
     # The chip pressed above the table.
     show: Literal["all", "look", "rising", "short", "long"] = "all"
-    sort: Literal["published", "views", "views_24h", "likes", "comments", "ctr", "watched"] = (
-        "published"
-    )
+    sort: Literal[
+        "published", "views", "views_24h", "likes", "comments", "ctr", "watched", "subs"
+    ] = "published"
     order: Literal["desc", "asc"] = "desc"
     page: int = Field(1, ge=1)
     per_page: int = Field(VIDEOS_PER_PAGE, ge=1, le=100)
@@ -391,7 +392,6 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         f"videos.published_at {direction}, videos.id {direction} LIMIT ? OFFSET ?",
         [*params, query.per_page, (query.page - 1) * query.per_page],
     ).fetchall()
-    trends = history.trends(conn, [row["id"] for row in rows], int(datetime.now(UTC).timestamp()))
     found = []
     for row in rows:
         video = dict(row)
@@ -399,7 +399,6 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         short = history.is_short(video.pop("format"), video["duration_seconds"])
         video["is_short"] = bool(short)
         video["rising"] = bool(video["rising"])
-        video["trend"] = trends[video["id"]]
         studio_figures = {
             key: video.pop(f"studio_{key}")
             for key in (
