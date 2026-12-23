@@ -39,7 +39,11 @@ class FakeGoogle:
             {"id": "r1", "createTime": "2026-12-03T00:00:00Z", "downloadUrl": REACH_URL}
         ]
         self.csv = CSV
-        self.analytics_rows = [["v1", 312.5, 14], ["v2", 80.0, 0]]
+        self.analytics_rows = [["v1", 312.5, 14, 61.5], ["v2", 80.0, 0, None]]
+        # day, format, views, engaged, minutes, percentage, gained, lost, shares
+        self.day_rows: list[list] = []
+        self.format_rows = [["v1", "shorts", 900], ["v2", "videoOnDemand", 40]]
+        self.report_queries: list[dict] = []
         self.traffic_rows = [["YT_SEARCH", 600], ["RELATED_VIDEO", 300], ["NOTIFICATION", 100]]
         self.traffic_queries: list[dict] = []
 
@@ -69,7 +73,15 @@ class FakeGoogle:
             if query.get("dimensions") == ["insightTrafficSourceType"]:
                 self.traffic_queries.append(query)
                 return json.dumps({"rows": self.traffic_rows}).encode()
-            assert query["metrics"] == ["averageViewDuration,subscribersGained"]
+            if query["dimensions"] == ["day,creatorContentType"]:
+                self.report_queries.append(query)
+                return json.dumps({"rows": self.day_rows}).encode()
+            if query["dimensions"] == ["video,creatorContentType"]:
+                self.report_queries.append(query)
+                return json.dumps({"rows": self.format_rows}).encode()
+            assert query["metrics"] == [
+                "averageViewDuration,subscribersGained,averageViewPercentage"
+            ]
             return json.dumps({"rows": self.analytics_rows}).encode()
         if url == f"{google.REPORTING_URL}/jobs":
             if method == "POST":

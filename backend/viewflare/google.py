@@ -212,22 +212,23 @@ def own_channel(token: str) -> dict | None:
     return items[0] if items and items[0].get("id") else None
 
 
-# --- YouTube Analytics API: average view duration and subscribers gained -----------------
+# --- YouTube Analytics API: average view duration and percentage, subscribers gained -----
 
 ANALYTICS_BATCH = 200  # the API's page limit for the video dimension
 
 
 def fetch_analytics(
     token: str, video_ids: list[str], start_date: str, end_date: str
-) -> dict[str, tuple[float | None, int | None]]:
-    """Lifetime average view duration (seconds) and subscribers gained, by video ID."""
-    found: dict[str, tuple[float | None, int | None]] = {}
+) -> dict[str, tuple[float | None, int | None, float | None]]:
+    """Lifetime average view duration (seconds), subscribers gained and average percentage
+    viewed, by video ID."""
+    found: dict[str, tuple[float | None, int | None, float | None]] = {}
     for start in range(0, len(video_ids), ANALYTICS_BATCH):
         params = {
             "ids": "channel==MINE",
             "startDate": start_date,
             "endDate": end_date,
-            "metrics": "averageViewDuration,subscribersGained",
+            "metrics": "averageViewDuration,subscribersGained,averageViewPercentage",
             "dimensions": "video",
             "filters": "video==" + ",".join(video_ids[start : start + ANALYTICS_BATCH]),
             "sort": "-subscribersGained",
@@ -236,10 +237,11 @@ def fetch_analytics(
         data = _json("GET", f"{ANALYTICS_URL}?{urlencode(params)}", token=token)
         for row in data.get("rows") or []:
             try:
-                video, duration, gained = row
+                video, duration, gained, percentage = row
                 found[str(video)] = (
                     None if duration is None else float(duration),
                     None if gained is None else int(gained),
+                    None if percentage is None else float(percentage),
                 )
             except (TypeError, ValueError):
                 continue  # one odd row must not hide the others

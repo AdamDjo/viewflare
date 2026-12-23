@@ -15,8 +15,11 @@ from statistics import median
 HOUR = 3600
 DAY = 24 * HOUR
 
-# Shorts can last up to 3 minutes. The API has no Shorts flag, so length decides.
+# Shorts can last up to 3 minutes. YouTube says what a video is (`videos.format`, through
+# Google); until it does, length decides.
 SHORT_MAX_SECONDS = 180
+# The same rule as `is_short`, for queries: NULL when neither is known.
+IS_SHORT_SQL = f"coalesce(videos.format = 'short', videos.duration_seconds <= {SHORT_MAX_SECONDS})"
 
 # Every snapshot is kept this long, and during a video's first week of life, so launches can
 # be compared hour by hour. Anything else is thinned to the last snapshot of each day (UTC).
@@ -47,6 +50,13 @@ TREND_POINTS = 28
 def epoch(iso: str) -> int:
     """Unix seconds of an ISO 8601 date such as 2026-12-05T10:00:00Z."""
     return int(datetime.fromisoformat(iso).timestamp())
+
+
+def is_short(video_format: str | None, duration: int | None) -> bool | None:
+    """Whether a video is a Short; None when neither YouTube nor its length says."""
+    if video_format is not None:
+        return video_format == "short"
+    return None if duration is None else duration <= SHORT_MAX_SECONDS
 
 
 def record_snapshots(conn: sqlite3.Connection, account_id: int, taken_at: int) -> None:
@@ -126,9 +136,9 @@ def update_metrics(conn: sqlite3.Connection, account_id: int, now: int) -> None:
     Everything is computed before writing, so the database is locked only briefly.
     """
     listed = {
-        row["id"]: (epoch(row["published_at"]), row["duration_seconds"])
+        row["id"]: (epoch(row["published_at"]), is_short(row["format"], row["duration_seconds"]))
         for row in conn.execute(
-            "SELECT id, published_at, duration_seconds FROM videos "
+            "SELECT id, published_at, format, duration_seconds FROM videos "
             "WHERE account_id = ? AND removed_at IS NULL",
             (account_id,),
         )
@@ -146,15 +156,15 @@ def update_metrics(conn: sqlite3.Connection, account_id: int, now: int) -> None:
 
     # Shorts and long videos grow very differently: each is compared with its own kind.
     kinds: dict[bool, list[tuple[int, list[int], list[int]]]] = defaultdict(list)
-    for video_id, (published, duration) in listed.items():
+    for video_id, (published, short) in listed.items():
         points = history.get(video_id)
-        if points and duration is not None:
-            kinds[duration <= SHORT_MAX_SECONDS].append(
+        if points and short is not None:
+            kinds[short].append(
                 (video_id, [t - published for t, _ in points], [v for _, v in points])
             )
 
     results = []
-    for video_id, (published, duration) in listed.items():
+    for video_id, (published, short) in listed.items():
         points = history.get(video_id, [])
         # A hidden count today leaves nothing to compare, whatever the past says.
         if not points or points[-1][0] != now:
@@ -164,10 +174,10 @@ def update_metrics(conn: sqlite3.Connection, account_id: int, now: int) -> None:
         age = now - published
         gained = views_gained(published, points)
         score = peers = None
-        if duration is not None:
+        if short is not None:
             others = [
                 found
-                for other_id, ages, counts in kinds[duration <= SHORT_MAX_SECONDS]
+                for other_id, ages, counts in kinds[short]
                 if other_id != video_id and (found := _views_at_age(ages, counts, age)) is not None
             ]
             peers = len(others)
