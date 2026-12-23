@@ -105,7 +105,8 @@ def fake_youtube(monkeypatch):
 
 def make_client(tmp_path, api_key: str = "test-key") -> TestClient:
     return TestClient(
-        create_app(Settings(db_path=tmp_path / "viewflare.db", youtube_api_key=api_key))
+        create_app(Settings(db_path=tmp_path / "viewflare.db", youtube_api_key=api_key)),
+        base_url="http://localhost",
     )
 
 

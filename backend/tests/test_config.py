@@ -40,6 +40,8 @@ def test_env_example_lists_every_setting():
         "VIEWFLARE_HOST=",
         "VIEWFLARE_PORT=",
         "VIEWFLARE_DB_PATH=",
+        "VIEWFLARE_LOCAL_ONLY=",
+        "TZ=",
         "YOUTUBE_API_KEY=",
         "VIEWFLARE_AUTO_REFRESH=",
         "VIEWFLARE_DEV_MODE=",
@@ -105,6 +107,23 @@ def test_environment_wins_over_dotenv(tmp_path, monkeypatch):
 )
 def test_is_local_only(host, local):
     assert load_settings({"VIEWFLARE_HOST": host}).is_local_only is local
+
+
+@pytest.mark.parametrize("value", ["", "off"])
+@pytest.mark.parametrize(("host", "local"), [("127.0.0.1", True), ("0.0.0.0", False)])
+def test_local_only_follows_the_host_unless_declared(value, host, local):
+    settings = load_settings({"VIEWFLARE_HOST": host, "VIEWFLARE_LOCAL_ONLY": value})
+    assert settings.is_local_only is local
+
+
+def test_local_only_can_be_declared_behind_a_published_port():
+    settings = load_settings({"VIEWFLARE_HOST": "0.0.0.0", "VIEWFLARE_LOCAL_ONLY": "ON"})
+    assert settings.is_local_only
+
+
+def test_invalid_local_only_is_rejected():
+    with pytest.raises(ValueError, match="VIEWFLARE_LOCAL_ONLY"):
+        load_settings({"VIEWFLARE_LOCAL_ONLY": "yes please"})
 
 
 def test_dev_mode_is_off_unless_turned_on():
