@@ -10,7 +10,7 @@
 - **Every video, every number**: release date, views, likes, comments, plus YouTube Studio metrics (click-through rate, watch time, subscribers gained).
 - **Comments to answer**: the comments of your recent videos that you have not replied to, questions first, each with a link to reply on YouTube. ViewFlare never replies itself.
 - **History**: hourly snapshots, so you can see what is growing and compare video launches.
-- **Inbox count**: unread emails per channel alias (IMAP).
+- **Inbox**: who is waiting for an answer, in one page: comments to answer, and the unread emails of each channel alias (IMAP, sender, subject and date only).
 - **Grow**: launch alerts, a daily summary on Discord, traffic sources, retention, best time to post, fans and collabs.
 
 ViewFlare is **read-only**: it never posts, replies or changes anything on your accounts.
@@ -126,7 +126,7 @@ ViewFlare has no login yet: keep `VIEWFLARE_HOST` on `127.0.0.1` unless a passwo
 
 ### Unread emails (IMAP)
 
-Open **Settings > Connections > Mailbox > Set up** and enter the email address and password of the mailbox that receives every channel alias. The IMAP server is guessed from the address (change it under "Advanced"). **Test connection** signs in and opens the inbox read-only; the mailbox is saved only if that works. ViewFlare counts the unread emails sent to each channel's email address and shows the number on the Overview. It opens the mailbox read-only: nothing is ever marked as read. Gmail and Outlook need an app password. The password is stored encrypted in the database.
+Open **Settings > Connections > Mailbox > Set up** and enter the email address and password of the mailbox that receives every channel alias. The IMAP server is guessed from the address (change it under "Advanced"). **Test connection** signs in and opens the inbox read-only; the mailbox is saved only if that works. ViewFlare counts the unread emails sent to each channel's email address and shows the number on the Overview and in the menu. The Inbox lists the newest ones (sender, subject and date), read when you open it and never stored; bodies are never fetched. The mailbox is opened read-only: nothing is ever marked as read. Gmail and Outlook need an app password. The password is stored encrypted in the database.
 
 For servers, set `IMAP_HOST`, `IMAP_USER` and `IMAP_PASSWORD` in `.env` (and `IMAP_PORT` if it is not 993). They win over what is saved in Settings.
 

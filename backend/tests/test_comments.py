@@ -220,7 +220,7 @@ def test_the_overview_says_how_many_comments_wait(tmp_path, fake):
         item = next(i for i in today if i["kind"] == "comments")
         assert item["title"] == "4 comments to answer"
         assert item["detail"] == "3 questions among them"
-        assert item["href"] == "#/comments"
+        assert item["href"] == "#/inbox"
         client.patch(f"/api/channels/{lore}/features", json={"features": {comments.FEATURE: False}})
         today = client.get("/api/overview").json()["today"]
     assert all(i["kind"] != "comments" for i in today)

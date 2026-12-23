@@ -3,6 +3,7 @@ import { ExternalLink } from 'lucide-react'
 
 import { ChangeLog } from '@/components/change-log'
 import { ChannelLink } from '@/components/channel-link'
+import { CommentRow } from '@/components/comment-row'
 import { PageTabs } from '@/components/page-tabs'
 import { Retention } from '@/components/retention-curve'
 import { SearchTerms } from '@/components/search-terms'
@@ -15,7 +16,6 @@ import { count, dates, duration, gains, percents, rate } from '@/lib/format'
 import { videoId } from '@/lib/routes'
 import { studioGap } from '@/lib/studio'
 import { useRequest } from '@/lib/use-request'
-import { CommentRow } from '@/pages/comments'
 import { ApiError } from '@/pages/overview'
 
 // A tab is the same page: its history entry keeps where the video was opened from, so the
@@ -156,16 +156,11 @@ function Details({ data }: { data: Loaded }) {
   )
 
   const commentsTab = comments?.total ? (
-    <>
-      <ul className="frame overflow-hidden">
-        {comments.comments.map((comment) => (
-          <CommentRow key={comment.id} comment={comment} onVideoPage />
-        ))}
-      </ul>
-      {comments.total > comments.comments.length && (
-        <p className="text-sm text-muted-foreground">And {comments.total - comments.comments.length} more.</p>
-      )}
-    </>
+    <ul className="frame overflow-hidden">
+      {comments.comments.map((comment) => (
+        <CommentRow key={comment.id} comment={comment} onVideoPage />
+      ))}
+    </ul>
   ) : (
     <Quiet>
       {data.comments === null

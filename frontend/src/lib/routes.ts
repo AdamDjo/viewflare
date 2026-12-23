@@ -1,14 +1,13 @@
 import { useSyncExternalStore } from 'react'
-import { Clapperboard, Inbox, LayoutDashboard, MessageSquareText, Settings, Tv, type LucideIcon } from 'lucide-react'
+import { Clapperboard, Inbox, LayoutDashboard, Settings, Tv, type LucideIcon } from 'lucide-react'
 
-export type RouteId = 'overview' | 'channel' | 'videos' | 'comments' | 'inbox' | 'settings'
+export type RouteId = 'overview' | 'channel' | 'videos' | 'inbox' | 'settings'
 
 export type Route = { id: RouteId; path: string; label: string; icon: LucideIcon }
 
 export const ROUTES: Route[] = [
   { id: 'overview', path: '#/', label: 'Overview', icon: LayoutDashboard },
   { id: 'videos', path: '#/videos', label: 'Videos', icon: Clapperboard },
-  { id: 'comments', path: '#/comments', label: 'Comments', icon: MessageSquareText },
   { id: 'inbox', path: '#/inbox', label: 'Inbox', icon: Inbox },
   { id: 'settings', path: '#/settings', label: 'Settings', icon: Settings },
 ]
@@ -47,12 +46,16 @@ function normalizeHash() {
   const insights = /^#\/insights\/?$/.test(path)
   const channel = Number(params.get('channel'))
   let target: string
-  if ((insights || path === '#/' || path === '') && Number.isInteger(channel) && channel > 0) {
+  // Comments moved into the Inbox, which keeps their channel.
+  const comments = /^#\/comments\/?$/.test(path)
+  if (comments) {
+    target = '#/inbox'
+  } else if ((insights || path === '#/' || path === '') && Number.isInteger(channel) && channel > 0) {
     target = `#/channels/${channel}`
   } else if (insights || (path && path !== '#/' && currentRoute().id === 'overview')) {
     target = '#/'
   } else return
-  params.delete('channel')
+  if (!comments) params.delete('channel')
   const rest = params.toString()
   history.replaceState(history.state, '', rest ? `${target}?${rest}` : target)
 }

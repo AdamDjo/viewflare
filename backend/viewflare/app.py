@@ -511,6 +511,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             raise _bad_request(None, "This request came from another web page.", status=403)
 
     api = APIRouter(prefix="/api")
+    mail = emails.Reader()
 
     @api.get("/health")
     def health() -> dict[str, str]:
@@ -1145,6 +1146,28 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         conn = connect(settings.db_path)
         try:
             return {"channels": comments.list_by_channel(conn, video_id)}
+        finally:
+            conn.close()
+
+    @api.get("/emails", dependencies=[Depends(same_site_only)])
+    def list_emails() -> dict:
+        """Sender, subject and date of the unread emails of every channel, read from the
+        mailbox (read-only) and never stored."""
+        conn = connect(settings.db_path)
+        try:
+            return emails.inbox(conn, current(conn), mail)
+        finally:
+            conn.close()
+
+    @api.get("/inbox-counts")
+    def inbox_counts() -> dict[str, int | None]:
+        """What waits for an answer, from the database only. None: not known."""
+        conn = connect(settings.db_path)
+        try:
+            return {
+                "comments": comments.waiting(conn),
+                "emails": emails.stored_unread(conn, current(conn)),
+            }
         finally:
             conn.close()
 
