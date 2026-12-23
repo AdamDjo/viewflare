@@ -11,16 +11,9 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 from statistics import median
 
-from viewflare import (
-    comments,
-    emails,
-    features,
-    history,
-    launch_history,
-    launches,
-    publishing_time,
-)
+from viewflare import comments, emails, features, history, launches, publishing_time
 from viewflare.history import DAY, HOUR
+from viewflare.launch_history import estimates as launch_estimates
 
 WEEK = 7 * DAY
 MONTH = 30 * DAY
@@ -583,7 +576,7 @@ def channel_menu(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> list
             videos,
             now,
             features.disabled_channels(conn, launches.FEATURE),
-            launch_history.estimates(conn),
+            launch_estimates(conn),
         ),
         limit=None,
     )
@@ -653,7 +646,7 @@ def build(
                 videos,
                 now,
                 features.disabled_channels(conn, launches.FEATURE),
-                launch_history.estimates(conn),
+                launch_estimates(conn),
             ),
         ),
         "channels": cards,
