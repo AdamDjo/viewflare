@@ -27,3 +27,9 @@ export function duration(seconds: number) {
   const s = String(seconds % 60).padStart(2, '0')
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
 }
+
+/**
+ * The network whose figures ViewFlare reads today. Each network counts a view differently, so
+ * a figure names it and figures of two networks are never added up.
+ */
+export const NETWORK = 'YouTube'

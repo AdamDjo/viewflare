@@ -26,8 +26,8 @@ import { VideosPage } from '@/pages/videos'
 
 // The choices at the top of each page, and the width of the content under them.
 const FILTERS: Partial<Record<RouteId, { channel: boolean; periods: boolean; width: string }>> = {
-  overview: { channel: true, periods: true, width: 'max-w-6xl' },
-  channel: { channel: true, periods: true, width: 'max-w-6xl' },
+  overview: { channel: true, periods: true, width: 'max-w-7xl' },
+  channel: { channel: true, periods: true, width: 'max-w-7xl' },
   videos: { channel: true, periods: true, width: 'max-w-6xl' },
   comments: { channel: true, periods: false, width: 'max-w-5xl' },
 }

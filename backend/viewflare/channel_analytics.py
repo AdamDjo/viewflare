@@ -130,6 +130,8 @@ def period_figures(conn: sqlite3.Connection, account_ids: list[int], days: int) 
         "views": total(current, "views"),
         "previous_views": total(previous, "views"),
         "covered": first <= before,
+        # The first day both periods can be filled, should the history not reach yet.
+        "comparable_from": first + timedelta(days=2 * days - 1),
         "net_subscribers": None if gained is None or lost is None else gained - lost,
         "daily_views": [[day, by_day.get(day, 0)] for day in curve],
     }

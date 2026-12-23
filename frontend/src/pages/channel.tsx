@@ -12,7 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { ViewsChart } from '@/components/views-chart'
 import { api, type ChannelSummary, type PublishingTime } from '@/lib/api'
 import { appHref, type Period } from '@/lib/filter'
-import { day, numbers } from '@/lib/format'
+import { day, NETWORK, numbers } from '@/lib/format'
 import { onSetupSignal } from '@/lib/setup-events'
 import type { Act } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
@@ -41,7 +41,7 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
   const card = data.channels.length > 0 && data.channels[0].id === id ? data.channels[0] : undefined
   if (!card) return <NoSuchChannel />
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
       <Header card={card} act={act} />
       <PageTabs
         label="Channel sections"
@@ -63,17 +63,18 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
 
 /** The figures, the curve, and beside it the video of the moment and the best time. */
 function Figures({ card, period }: { card: ChannelSummary; period: number }) {
+  // A Growth tab (#74) and a Money tab (#76) join the tabs above, not this one.
   return (
     <>
       {card.source !== null && (
         <dl className="grid grid-cols-3 gap-2 sm:gap-4">
-          <StatCard icon={Eye} label="Views">
+          <StatCard icon={Eye} label={`${NETWORK} views`} hint={`Last ${period} days`}>
             {card.views === null ? <Missing /> : numbers.format(card.views)}
           </StatCard>
-          <StatCard icon={TrendingUp} label="Trend">
+          <StatCard icon={TrendingUp} label="Views trend" hint={card.change === null ? card.verdict.reason : `Against the ${period} days before`}>
             <Change value={card.change} />
           </StatCard>
-          <StatCard icon={Users} label="Net subscribers">
+          <StatCard icon={Users} label="Net subscribers" hint={card.net_subscribers === null ? 'Needs Google connected.' : `Last ${period} days`}>
             <NetSubscribers value={card.net_subscribers} />
           </StatCard>
         </dl>
@@ -140,7 +141,7 @@ function Header({ card, act }: { card: ChannelSummary; act: Act }) {
             <RenameForm channel={channel} onDone={stopRenaming} act={act} />
           ) : (
             <>
-              <h2 ref={name} tabIndex={-1} className="truncate text-2xl leading-tight font-semibold outline-none">{card.name}</h2>
+              <h2 ref={name} tabIndex={-1} className="truncate font-heading text-3xl leading-none font-extrabold uppercase outline-none">{card.name}</h2>
               <p className="text-sm text-muted-foreground tabular-nums">{subtitle}</p>
             </>
           )}
@@ -184,7 +185,7 @@ function Views({ card, period }: { card: ChannelSummary; period: number }) {
       <div className="flex flex-wrap items-center justify-between gap-x-3">
         <h2 id="views-title" className="text-lg font-semibold">
           <a href={appHref('#/videos')} className="rounded-sm underline-offset-4 hover:underline">
-            Views, last {period} days
+            {NETWORK} views, last {period} days
           </a>
         </h2>
         <Verdict verdict={card.verdict} />

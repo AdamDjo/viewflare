@@ -445,7 +445,11 @@ def _public_figures(videos: list[Video], now: int, days: int) -> dict:
     window = days * DAY
     current = total_gain(videos, now - window, now)
     previous = total_gain(videos, now - 2 * window, now - window)
+    since = _tracked_since(videos)
+    ready = None if since is None else datetime.fromtimestamp(since + 2 * window, UTC).date()
+    today = datetime.fromtimestamp(now, UTC).date()
     return {
+        "comparable_from": ready if ready and ready > today else None,
         "through": None,
         "views": current[0] if videos else None,
         "views_complete": current[1],
@@ -485,6 +489,7 @@ def _card(
             previous=figures["previous_views"],
             covered=figures["covered"],
             days=days,
+            ready=None if figures["covered"] else figures["comparable_from"],
         )
         # A verdict that does not compare the two periods must not show a percentage either.
         compared = word in (verdict.GROWING, verdict.STEADY_WORD, verdict.SLOWING)

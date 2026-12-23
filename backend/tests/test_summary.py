@@ -232,3 +232,21 @@ def test_the_overview_carries_the_total(database):
     assert (found["total"]["views"], found["total"]["net_subscribers"]) == (200, 2)
     assert found["total"]["without_net_subscribers"] == ["Other"]
     assert all("compared" not in channel for channel in found["channels"])
+
+
+def test_a_verdict_that_waits_says_until_when():
+    word, reason = verdict.of(
+        videos=5, current=1, previous=1, covered=False, days=28, ready=date(2026, 7, 9)
+    )
+
+    assert word == "Too early"
+    assert reason == "Not enough history to compare 28 days yet. Possible from Jul 9."
+
+
+def test_google_history_gives_the_day_it_can_be_compared(database):
+    conn, lore, _ = database
+    connect_google(conn, lore, "2026-07-02T10:00:00Z", {day(10): (1, 0, 0), day(0): (1, 0, 0)})
+
+    found = channel_analytics.period_figures(conn, [lore], 7)
+
+    assert found["comparable_from"] == END + timedelta(days=3)

@@ -7,14 +7,9 @@ import { cn } from '@/lib/utils'
 
 const percents = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 0 })
 
-/** A figure that is not there; the page says why once. */
-export function Missing() {
-  return (
-    <span className="text-muted-foreground">
-      <span aria-hidden="true">–</span>
-      <span className="sr-only">not available</span>
-    </span>
-  )
+/** A figure that is not there, in words: a lone dash would not say why. */
+export function Missing({ reason = 'Not yet' }: { reason?: string }) {
+  return <span className="text-base font-normal text-muted-foreground">{reason}</span>
 }
 
 /** The change against the period before; falling is told by the arrow, not by a colour. */
@@ -29,8 +24,8 @@ export function Change({ value }: { value: number | null }) {
   )
 }
 
-export function NetSubscribers({ value }: { value: number | null }) {
-  return value === null ? <Missing /> : <>{gains.format(value)}</>
+export function NetSubscribers({ value, reason }: { value: number | null; reason?: string }) {
+  return value === null ? <Missing reason={reason} /> : <>{gains.format(value)}</>
 }
 
 /** The verdict in a word or two; its reason on hover, focus or tap. */

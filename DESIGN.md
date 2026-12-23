@@ -209,7 +209,7 @@ Both are self-hosted through @fontsource.
 
 A left rail plus a content inset. The rail is 16rem wide on desktop, collapses to a 3rem icon strip, and becomes an 18rem slide-over sheet on mobile. The header is sticky, 4rem tall, separated by a 1px bottom rule, and holds the rail toggle, the page title and the API status pushed to the right.
 
-Content padding steps with the viewport: 1rem, 1.5rem from 640px, 2.5rem from 1024px. Overview, channel pages and Videos are a centred column at a 72rem maximum; Settings and plain panels stay at 48rem. Breakpoints are Tailwind's defaults (640, 768, 1024px).
+Content padding steps with the viewport: 1rem, 1.5rem from 640px, 2.5rem from 1024px. Overview and channel pages are a centred column at an 80rem maximum, Videos at 72rem; Settings and plain panels stay at 48rem. Breakpoints are Tailwind's defaults (640, 768, 1024px).
 
 ## Elevation & Depth
 
@@ -235,11 +235,17 @@ All controls are shadcn/ui primitives used close to stock, re-coloured by the th
 ### Poster Frame (signature)
 The empty Overview: 2px ink border, 0.225rem corners, a display headline, the primary action and the read-only promise. Only there.
 
+### Channels and Networks
+Channel first, network second. A channel is the brand and groups its YouTube, TikTok and Instagram accounts: there is no page or menu per network. Network is a filter of the channel page, Videos and Comments, beside the period (`network=` in the address is reserved for it); it ships with the first second network. Views of different networks are never added into one figure, "usual" values stay per network, and advice compares a video with the same channel on the same network. A view figure names its network; advice and actions name it once a channel has two with data.
+
 ### Overview
-All channels, with the same filter band as Videos; choosing a channel there opens its page. Three stat cards (views, trend, net subscribers), with one muted line naming what a figure leaves out. Below, one section at a time in pill tabs, a count badge on the tab: "Channels" (open by default: one card per channel with its verdict, three figures, a sparkline of daily views and the reason; the whole card opens the channel), "To do" (at most three action cards, each with a button to its proof) and "Advice" (one finding per channel). A verdict is a word in an outlined pill; only "Growing" is teal. A missing figure is a quiet dash, never a zero. The open tab is in the address.
+It answers in order: how am I doing, what do I do next, why. The filter band (choosing a channel opens its page), three stat cards (YouTube views, views trend, net subscribers), each with what it is compared with or why it is missing, then pill tabs: "To do" (at most three action cards, one primary button, open first unless empty), "Advice" (one per channel, what to fix before what works) and "Channels" (one card per channel, the whole card opening it). A missing figure is said in words, never a lone dash or a zero.
+
+### Advice
+Three parts: the finding, the number against the channel's own usual, and one next step that follows from it (none when nothing honest follows), then the video that proves it. No invented benchmark and no promise. With too little data, say what is missing and, when known, from which day.
 
 ### Channel Page
-The filter band, then its picture, name and "…" menu, then tabs: "Views" (the three stat cards, the daily curve in a card, with the video of the moment and the best time beside it on a wide screen), "To do" and "Advice" (every finding folded on 1px rules). An unknown or archived channel is one quiet sentence with a link to Overview.
+The filter band, its picture, name in the page-title face and "…" menu, then tabs: "Views" (three stat cards, the daily curve in a card, the video of the moment and best time beside it on a wide screen), "To do" and "Advice" ("To improve" and "What works"). Growth and Money will be further tabs. An unknown or archived channel is one quiet sentence with a link to Overview.
 
 ### Filter and Breadcrumb
 The filter sits at the top of the page content, never in the header: a tonal band with labelled "Channel" (Overview, channel pages, Videos, Comments) and "Period" (three buttons, one pressed) choices. A channel filter gets an ink border and a "Show all" button. On a channel or a video the header title is a breadcrumb: Overview or Videos, then the channel.

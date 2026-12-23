@@ -6,7 +6,7 @@ import { Sparkline } from '@/components/sparkline'
 import { Card } from '@/components/ui/card'
 import type { ChannelSummary } from '@/lib/api'
 import { appHref } from '@/lib/filter'
-import { day, numbers } from '@/lib/format'
+import { day, NETWORK, numbers } from '@/lib/format'
 
 /** One card per channel, those needing attention first; a card opens its channel's page. */
 export function ChannelList({ channels, period }: { channels: ChannelSummary[]; period: number }) {
@@ -41,12 +41,12 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
                 <Verdict verdict={channel.verdict} className="self-start" />
               </div>
               <dl className="grid grid-cols-3 gap-2">
-                <Figure label="Views">{channel.views === null ? <Missing /> : numbers.format(channel.views)}</Figure>
+                <Figure label={`${NETWORK} views`}>{channel.views === null ? <Missing /> : numbers.format(channel.views)}</Figure>
                 <Figure label="Trend">
                   <Change value={channel.change} />
                 </Figure>
                 <Figure label="Net subs">
-                  <NetSubscribers value={channel.net_subscribers} />
+                  <NetSubscribers value={channel.net_subscribers} reason={channel.source === 'public' ? 'Needs Google' : undefined} />
                 </Figure>
               </dl>
               <Sparkline points={channel.daily_views} />
