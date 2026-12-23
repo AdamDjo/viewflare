@@ -5,6 +5,9 @@ and long videos launch very differently) at the same age, read from the stored h
 fewer than MIN_PEERS such launches there is no reliable average: the previous launch is the
 reference, and the alert says so. Only a launch clearly above or below gets an alert.
 
+An earlier video without hourly history can still count at 24 hours, through an estimate from
+daily figures (`launch_history`); the alert says so.
+
 Reads stored data only: it never calls a platform.
 """
 
@@ -58,6 +61,8 @@ class Launch:
     usual: int
     # How many earlier launches `usual` comes from; 1 means the previous video.
     peers: int
+    # Whether `usual` includes estimates from daily figures.
+    estimated: bool = False
 
     @property
     def from_previous(self) -> bool:
@@ -88,24 +93,31 @@ def _measure(video: Video, now: int) -> tuple[int, int] | None:
     return None if views is None else (MEASURE_AGE, views)
 
 
-def judge(video: Video, earlier: list[Video], now: int) -> Launch | None:
+def judge(
+    video: Video, earlier: list[Video], now: int, daily: dict[int, int] | None = None
+) -> Launch | None:
     """The alert for one launch, against the channel's `earlier` videos; None when the launch
-    is near usual or there is nothing to compare with (a first video)."""
+    is near usual or there is nothing to compare with (a first video).
+
+    `daily` holds estimates of a video's first 24 hours, by video ID, used where its hourly
+    history says nothing, and only for a launch measured at MEASURE_AGE."""
     measured = _measure(video, now)
     if measured is None:
         return None
     age, views = measured
-    found = [
-        value
-        for other in sorted(earlier, key=lambda v: -v.published)
-        if other.published < video.published
-        and other.is_short == video.is_short
-        and (value := views_at(other, age)) is not None
-    ]
+    estimates = daily if daily is not None and age == MEASURE_AGE else {}
+    found = []  # (views at that age, whether estimated), newest launch first
+    for other in sorted(earlier, key=lambda v: -v.published):
+        if other.published >= video.published or other.is_short != video.is_short:
+            continue
+        if (value := views_at(other, age)) is not None:
+            found.append((value, False))
+        elif other.id in estimates:
+            found.append((estimates[other.id], True))
     if not found:
         return None
     reference = found[:RECENT_PEERS] if len(found) >= MIN_PEERS else found[:1]
-    usual = round(median(reference))
+    usual = round(median(value for value, _ in reference))
     if abs(views - usual) < MIN_GAP:
         return None
     if views >= ABOVE * usual:
@@ -114,10 +126,16 @@ def judge(video: Video, earlier: list[Video], now: int) -> Launch | None:
         above = False
     else:
         return None
-    return Launch(video.id, above, age, views, usual, len(reference))
+    estimated = any(flag for _, flag in reference)
+    return Launch(video.id, above, age, views, usual, len(reference), estimated)
 
 
-def find(videos: list[Video], now: int, off: set[int] = frozenset()) -> dict[int, Launch]:
+def find(
+    videos: list[Video],
+    now: int,
+    off: set[int] = frozenset(),
+    daily: dict[int, int] | None = None,
+) -> dict[int, Launch]:
     """The launch alerts of the channels where the feature is on, by video ID."""
     by_channel: dict[int, list[Video]] = {}
     for video in videos:
@@ -127,7 +145,7 @@ def find(videos: list[Video], now: int, off: set[int] = frozenset()) -> dict[int
         if channel_id in off:
             continue
         for video in group:
-            if (launch := judge(video, group, now)) is not None:
+            if (launch := judge(video, group, now, daily)) is not None:
                 alerts[video.id] = launch
     return alerts
 
@@ -144,13 +162,14 @@ def _span(launch: Launch) -> str:
 def describe(launch: Launch, video: Video) -> dict:
     """The words of an alert, shared by the Today list and the Discord summary."""
     side = "above" if launch.above else "below"
+    source = " (estimated from YouTube's daily figures)" if launch.estimated else ""
     if launch.from_previous:
         reference = (
-            f"your previous video: {launch.usual:,} at that age · "
+            f"your previous video: {launch.usual:,} at that age{source} · "
             f"no average before {MIN_PEERS} videos"
         )
     else:
-        reference = f"usually {launch.usual:,} at that age"
+        reference = f"usually {launch.usual:,} at that age{source}"
     detail = f"{_count(launch.views, 'view')} in its {_span(launch)} · {reference}"
     if video.is_short:
         detail = f"Short · {detail}"
