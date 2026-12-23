@@ -87,7 +87,8 @@ def test_the_job_is_created_once_and_rows_are_summed(client, fake_google, tmp_pa
         ("20261202", "v1", "99", 10, 1.0),
     ]
     fake_google.calls.clear()
-    assert sync(tmp_path) == []
+    errors = sync(tmp_path)
+    assert errors == []
     assert ("POST", "jobs") not in fake_google.calls
 
 
@@ -188,6 +189,7 @@ def test_disconnecting_removes_the_figures_by_source(client, fake_google, tmp_pa
     channel, _ = seed(tmp_path)
     offer(fake_google, DAYS)
     sign_in(client, channel)
-    assert client.delete(f"/api/channels/{channel}/google").status_code == 200
+    response = client.delete(f"/api/channels/{channel}/google")
+    assert response.status_code == 200
     for table in ("reach_source_jobs", "video_reach_source_days"):
         assert rows(tmp_path, f"SELECT * FROM {table}") == []
