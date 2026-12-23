@@ -114,6 +114,14 @@ def test_an_empty_answer_keeps_the_stored_days(client, fake_google, tmp_path):
     assert len(_days(tmp_path)) == 1
 
 
+def test_the_backfill_is_asked_again_until_google_answers(client, fake_google, tmp_path):
+    _connected(client, tmp_path)
+    _sync(tmp_path)  # nothing yet
+    fake_google.report_queries.clear()
+    _sync(tmp_path, force=True)
+    assert _asked_days(fake_google) == [(_day(89), _day(0))]
+
+
 def test_a_missing_figure_is_stored_as_missing(client, fake_google, tmp_path):
     _connected(client, tmp_path)
     fake_google.day_rows = [

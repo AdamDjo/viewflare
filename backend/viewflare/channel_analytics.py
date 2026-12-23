@@ -2,9 +2,10 @@
 and the format YouTube gives each video, from the YouTube Analytics API.
 
 Read-only, through the Google connection made for Studio metrics, and switched with it. The
-first sync reads the last `BACKFILL_DAYS` days; later ones read again the last `REFRESH_DAYS`
-days before the previous sync, because Google's figures arrive one to two days late and can
-be revised. Each connection is synced at most every `studio.SYNC_EVERY`.
+first sync reads the last `BACKFILL_DAYS` days (and again until Google answers with some);
+later ones read again the last `REFRESH_DAYS` days before the previous sync, because
+Google's figures arrive one to two days late and can be revised. Each connection is synced
+at most every `studio.SYNC_EVERY`.
 
 The `creatorContentType` dimension goes with `day` and with `video` in one query each.
 """
@@ -166,7 +167,9 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
     """Fetch the days and video formats of one connected account. Raises google.GoogleError."""
     vault = studio._require_configured(settings)
     row = conn.execute(
-        "SELECT g.*, s.synced_at AS analytics_synced_at FROM google_connections g "
+        "SELECT g.*, s.synced_at AS analytics_synced_at, EXISTS ("
+        "SELECT 1 FROM channel_analytics_days d WHERE d.account_id = g.account_id"
+        ") AS has_days FROM google_connections g "
         "LEFT JOIN channel_analytics_syncs s ON s.account_id = g.account_id "
         "WHERE g.account_id = ?",
         (account_id,),
@@ -176,7 +179,8 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
     # Google's newest data is a day or two old: ask up to yesterday, never the future.
     yesterday = _now().date() - timedelta(days=1)
     start = yesterday - timedelta(days=BACKFILL_DAYS - 1)
-    if row["analytics_synced_at"]:
+    # Nothing stored yet: an empty first answer must not cost the channel its backfill.
+    if row["analytics_synced_at"] and row["has_days"]:
         last = date.fromisoformat(row["analytics_synced_at"][:10])
         start = max(start, min(last, yesterday) - timedelta(days=REFRESH_DAYS))
     token = studio._access_token(conn, settings, vault, row)
