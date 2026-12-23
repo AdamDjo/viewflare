@@ -432,7 +432,7 @@ function VideoRow({ video, google, showChannel }: { video: Video; google: Google
             >
               {video.title}
             </a>
-            <span className="max-w-full truncate text-xs text-muted-foreground">
+            <span className="max-w-full text-xs text-muted-foreground @min-[34rem]:truncate">
               {showChannel && (
                 <>
                   <ChannelLink id={video.channel_id} name={video.channel_name} />
