@@ -318,7 +318,8 @@ def test_no_call_without_the_alert_or_without_google(connected, fake_google, tmp
 
 def test_disconnecting_google_deletes_the_days(client, connected, tmp_path):
     _sync(tmp_path)
-    assert client.delete(f"/api/channels/{connected}/google").status_code < 300
+    response = client.delete(f"/api/channels/{connected}/google")
+    assert response.status_code < 300
     assert _stored(tmp_path) == {}
 
 

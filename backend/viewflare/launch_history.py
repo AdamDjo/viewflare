@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -95,6 +96,43 @@ def estimates(conn: sqlite3.Connection) -> dict[int, int]:
 # --- Fetching ----------------------------------------------------------------------------
 
 
+@dataclass
+class _Video:
+    id: int
+    platform_id: str
+    published: int
+    is_short: bool
+    # [(Unix seconds, views)] of its first days, oldest first.
+    points: list[tuple[int, int]] = field(default_factory=list)
+
+
+def _videos(conn: sqlite3.Connection, account_id: int) -> list[_Video]:
+    """The listed videos of an account, with the hourly history of their first days."""
+    found = {
+        row["id"]: _Video(
+            row["id"],
+            row["platform_id"],
+            history.epoch(row["published_at"]),
+            bool(history.is_short(row["format"], row["duration_seconds"])),
+        )
+        for row in conn.execute(
+            "SELECT id, platform_id, published_at, format, duration_seconds FROM videos "
+            "WHERE account_id = ? AND removed_at IS NULL",
+            (account_id,),
+        )
+    }
+    for row in conn.execute(
+        "SELECT s.video_id, s.taken_at, s.views FROM video_snapshots s "
+        "JOIN videos v ON v.id = s.video_id "
+        "WHERE v.account_id = ? AND v.removed_at IS NULL AND s.views IS NOT NULL "
+        "AND s.taken_at <= CAST(strftime('%s', v.published_at) AS INTEGER) + ? "
+        "ORDER BY s.video_id, s.taken_at",
+        (account_id, launches.MAX_AGE),
+    ):
+        found[row["video_id"]].points.append((row["taken_at"], row["views"]))
+    return list(found.values())
+
+
 def fetch_days(token: str, video_ids: list[str], start: date, end: date) -> dict:
     """Views by (video ID, day). A day without views has no entry."""
     found: dict[tuple[str, date], int] = {}
@@ -124,7 +162,7 @@ def fetch_days(token: str, video_ids: list[str], start: date, end: date) -> dict
         first += PAGE
 
 
-def _waiting(conn: sqlite3.Connection, account_id: int, videos: list, now: int) -> list:
+def _waiting(conn: sqlite3.Connection, account_id: int, now: int) -> list[_Video]:
     """The videos of an account whose launch days are still to be asked, oldest first."""
     stored = dict(
         conn.execute(
@@ -135,9 +173,7 @@ def _waiting(conn: sqlite3.Connection, account_id: int, videos: list, now: int) 
     latest = _day(now) - timedelta(days=SETTLE_DAYS)
     counts: dict[bool, int] = {}
     waiting = []
-    for video in sorted(videos, key=lambda v: -v.published):
-        if video.account_id != account_id:
-            continue
+    for video in sorted(_videos(conn, account_id), key=lambda v: -v.published):
         counts[video.is_short] = counts.get(video.is_short, 0) + 1
         if (
             counts[video.is_short] <= RECENT_VIDEOS
@@ -195,12 +231,10 @@ def _fetch_batch(conn: sqlite3.Connection, token: str, account_id: int, batch: l
         )
 
 
-def sync_account(
-    conn: sqlite3.Connection, settings: Settings, account_id: int, videos: list
-) -> None:
+def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) -> None:
     """Ask the launch days still missing for one account. Raises google.GoogleError."""
     vault = studio._require_configured(settings)
-    waiting = _waiting(conn, account_id, videos, int(_now().timestamp()))
+    waiting = _waiting(conn, account_id, int(_now().timestamp()))
     if not waiting:
         return
     row = conn.execute(
@@ -246,16 +280,10 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
         and not row["needs_reconnect"]
         and (force or not row["synced_at"] or row["synced_at"] <= due_before)
     ]
-    if not due:
-        return []
-    # Imported here: the overview reads this module's estimates.
-    from viewflare import overview
-
-    videos = overview._load_videos(conn, int(_now().timestamp()))
     errors: list[str] = []
     for account_id in due:
         try:
-            sync_account(conn, settings, account_id, videos)
+            sync_account(conn, settings, account_id)
         except (google.GoogleError, VaultError, studio.StudioError) as exc:
             message = str(exc)
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
