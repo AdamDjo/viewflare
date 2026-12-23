@@ -27,12 +27,10 @@ export default function App() {
   const hash = useHash()
   const video = videoId(hash)
   const requested = useFilter()
+  const loadChannels = useCallback((signal: AbortSignal) => api.filterChannels(signal), [])
+  const { state: channelList, refresh: reloadChannels } = useRequest(loadChannels, 60_000)
   // Loaded again on every page change, so a channel added or archived in Settings shows.
-  const loadChannels = useCallback(
-    (signal: AbortSignal) => api.filterChannels(signal),
-    [route.id],
-  )
-  const { state: channelList } = useRequest(loadChannels, 60_000)
+  useEffect(() => reloadChannels(), [route, reloadChannels])
   const channels = channelList.status === 'success' ? channelList.data : null
   // An unknown or archived channel means all channels, without an error.
   const filter: Filter = {
