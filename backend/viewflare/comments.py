@@ -43,9 +43,9 @@ def is_question(text: str) -> bool:
     return first is not None and first.group(0) in _QUESTION_WORDS
 
 
-def comment_url(video_platform_id: str, comment_id: str) -> str:
-    """Opens the video on YouTube scrolled to this comment, where the creator can reply."""
-    return f"https://www.youtube.com/watch?v={video_platform_id}&lc={comment_id}"
+def comment_url(video_platform_id: str) -> str:
+    """The comments of the video in YouTube Studio, where the creator can reply."""
+    return f"https://studio.youtube.com/video/{video_platform_id}/comments"
 
 
 def needs_answer(thread: youtube.CommentThread, owner_id: str) -> bool:
@@ -172,8 +172,9 @@ def sync_all(
     return errors
 
 
-def counts(conn: sqlite3.Connection) -> tuple[int, int]:
-    """(comments to answer, of which questions) over the channels that have the feature on."""
+def counts(conn: sqlite3.Connection, channel_id: int | None = None) -> tuple[int, int]:
+    """(comments to answer, of which questions) over the channels that have the feature on,
+    or over one of them."""
     off = features.disabled_channels(conn, FEATURE)
     marks = ",".join("?" * len(off))
     row = conn.execute(
@@ -181,8 +182,9 @@ def counts(conn: sqlite3.Connection) -> tuple[int, int]:
         "FROM comments_to_answer c JOIN accounts ON accounts.id = c.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
-        + (f"AND accounts.channel_id NOT IN ({marks})" if off else ""),
-        list(off),
+        + (f"AND accounts.channel_id NOT IN ({marks}) " if off else "")
+        + ("AND accounts.channel_id = ?" if channel_id is not None else ""),
+        [*off, *([channel_id] if channel_id is not None else [])],
     ).fetchone()
     return row["total"], row["questions"]
 
@@ -223,6 +225,8 @@ def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
         for found in conn.execute(
             "SELECT c.comment_id, c.video_platform_id, c.author, c.text, c.published_at, "
             "c.likes, c.is_question, "
+            "(SELECT id FROM videos v WHERE v.account_id = c.account_id "
+            "AND v.platform_id = c.video_platform_id) AS video_id, "
             "(SELECT title FROM videos v WHERE v.account_id = c.account_id "
             "AND v.platform_id = c.video_platform_id) AS video_title "
             "FROM comments_to_answer c WHERE c.account_id = ? "
@@ -240,8 +244,9 @@ def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
                         "published_at": found["published_at"],
                         "likes": found["likes"],
                         "is_question": bool(found["is_question"]),
+                        "video_id": found["video_id"],
                         "video_title": found["video_title"] or "",
-                        "url": comment_url(found["video_platform_id"], found["comment_id"]),
+                        "url": comment_url(found["video_platform_id"]),
                     }
                 )
     for channel in channels.values():  # accounts of one channel are merged: re-sort

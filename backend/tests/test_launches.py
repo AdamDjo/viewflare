@@ -43,7 +43,7 @@ def test_clearly_above_usual():
     assert words["kind"] == "launch_above"
     assert words["title"] == "“New one” is launching above your usual videos"
     assert words["detail"] == "300 views in its first 12 h · usually 100 at that age"
-    assert words["action"]["label"] == "Share it now"
+    assert words["action"] == {"label": "Open video", "href": "#/videos/99"}
 
 
 def test_clearly_below_usual_suggests_title_and_thumbnail():
@@ -53,10 +53,7 @@ def test_clearly_below_usual_suggests_title_and_thumbnail():
     assert found is not None and not found.above and found.usual == 100
     words = launches.describe(found, video)
     assert words["title"] == "“New one” is launching below your usual videos"
-    assert words["action"] == {
-        "label": "Check title & thumbnail",
-        "href": "https://studio.youtube.com/video/new/edit",
-    }
+    assert words["action"] == {"label": "Open video", "href": "#/videos/99"}
     assert "title and thumbnail" in words["advice"]
 
 

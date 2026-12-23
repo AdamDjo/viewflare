@@ -163,6 +163,7 @@ export type TodayItem = {
   title: string
   detail: string
   channel: string | null
+  channel_id: number | null
   thumbnail_url: string | null
   href: string
   action: { label: string; href: string }
@@ -175,18 +176,20 @@ export type LineupChannel = {
   avatar_url: string | null
   momentum: 'up' | 'down' | 'steady' | 'unknown' | 'new' | 'no_youtube'
   change: number | null
-  views_30d: number | null
+  /** Views gained over the filter's period. */
+  views: number | null
   /** False when the history starts inside the window. */
   views_complete: boolean
   video_count: number
-  videos_30d: number
+  /** Videos released in the filter's period. */
+  new_videos: number
   /** [Unix seconds, views gained that day]. */
   daily_views: [number, number][]
   star: {
     label: string
     title: string
     thumbnail_url: string | null
-    url: string
+    video_id: number
     views: number | null
     score: number | null
   } | null
@@ -212,6 +215,15 @@ export type PublishingTime =
       other_launches: number
     }
 
+/** A channel of the shared filter. */
+export type FilterChannel = {
+  id: number
+  name: string
+  avatar_url: string | null
+  /** The Today list has something to do for it. */
+  needs_look: boolean
+}
+
 export type Overview = {
   updated_at: string | null
   next_run_at: string | null
@@ -235,6 +247,7 @@ export type VideoDiagnosis = {
   action: boolean
   title: string
   url: string
+  video_id: number
   value: number
   typical: number
   peers: number
@@ -244,7 +257,7 @@ export type VideoDiagnosis = {
 export type InsightFinding = VideoDiagnosis | {
   kind: 'best'
   common: string | null
-  videos: { title: string; url: string; score: number }[]
+  videos: { title: string; url: string; video_id: number; score: number }[]
 }
 
 export type InsightChannel = {
@@ -265,8 +278,10 @@ export type CommentToAnswer = {
   likes: number
   /** Looks like a question: a question mark, or a question word first. */
   is_question: boolean
+  /** Null when the video is not stored (any more). */
+  video_id: number | null
   video_title: string
-  /** Opens the comment on YouTube, where the reply is written. ViewFlare never replies. */
+  /** The video's comments in YouTube Studio, where the reply is written. ViewFlare never replies. */
   url: string
 }
 
@@ -325,6 +340,7 @@ export type VideoChange = {
   old_value: string
   new_value: string
   detected_at: string
+  video_id: number
   video_title: string
   video_url: string
   ctr: ChangeCtr
@@ -371,8 +387,9 @@ export type VideoSort = 'published' | 'views' | 'views_24h' | 'likes' | 'comment
 /** Filters, sort and page of the Videos table. Omitted fields use the API's defaults. */
 export type VideoQuery = {
   channel_id?: number
+  video_id?: number
   q?: string
-  period?: 'all' | '7d' | '30d' | '1y'
+  period?: 'all' | '7d' | '28d' | '90d'
   format?: 'all' | 'short' | 'long'
   sort?: VideoSort
   order?: 'desc' | 'asc'
@@ -511,7 +528,9 @@ export const api = {
   /** Active channels and accounts; with `includeArchived`, archived ones too. */
   channels: (signal?: AbortSignal, includeArchived = false) =>
     getJson<Channel[]>(includeArchived ? '/channels?include_archived=true' : '/channels', signal),
-  overview: (signal?: AbortSignal) => getJson<Overview>('/overview', signal),
+  overview: (channelId: number | undefined, period: number, signal?: AbortSignal) =>
+    getJson<Overview>(`/overview?period=${period}${channelId ? `&channel_id=${channelId}` : ''}`, signal),
+  filterChannels: (signal?: AbortSignal) => getJson<FilterChannel[]>('/filter-channels', signal),
   insights: (signal?: AbortSignal) => getJson<{ channels: InsightChannel[] }>('/insights', signal),
   createChannel: (channel: NewChannel) => sendJson<Channel>('POST', '/channels', channel),
   updateChannel: (id: number, update: ChannelUpdate) => sendJson<Channel>('PATCH', `/channels/${id}`, update),

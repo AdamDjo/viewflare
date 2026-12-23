@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -12,20 +12,22 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 
+import { ChannelLink } from '@/components/channel-link'
 import { Button } from '@/components/ui/button'
+import { Score, Studio, Thumbnail, Trend, Unknown } from '@/components/video-figures'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   api,
   type AutoRefresh,
   type Video,
   type VideoAccount,
-  type VideoChannel,
   type VideoList,
   type VideoQuery,
   type VideoSort,
 } from '@/lib/api'
+import { appHref, type Filter } from '@/lib/filter'
+import { count, dates, duration, gains, numbers, scores } from '@/lib/format'
 import { SearchTerms } from '@/pages/search-terms'
 import { useRequest } from '@/lib/use-request'
 import { ApiError } from '@/pages/overview'
@@ -33,21 +35,8 @@ import { RetentionCurves } from '@/pages/retention'
 import { ChangeLog } from '@/pages/change-log'
 import { TrafficSources } from '@/pages/traffic-sources'
 
-const numbers = new Intl.NumberFormat('en')
-const gains = new Intl.NumberFormat('en', { signDisplay: 'exceptZero' })
-const scores = new Intl.NumberFormat('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 // The page reloads this often, so automatic refreshes show up without a click.
 const RELOAD_MS = 60_000
-// Same threshold as the API: a score compares with at least this many videos.
-const SCORE_MIN_PEERS = 3
-const dates = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' })
-
-const PERIODS: { value: NonNullable<VideoQuery['period']>; label: string }[] = [
-  { value: '7d', label: '7 days' },
-  { value: '30d', label: '30 days' },
-  { value: '1y', label: '1 year' },
-  { value: 'all', label: 'All time' },
-]
 
 const FORMATS: { value: NonNullable<VideoQuery['format']>; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -55,32 +44,39 @@ const FORMATS: { value: NonNullable<VideoQuery['format']>; label: string }[] = [
   { value: 'short', label: 'Shorts' },
 ]
 
-const DEFAULT_QUERY: Required<Omit<VideoQuery, 'channel_id'>> & { channel_id?: number } = {
-  q: '',
-  period: 'all',
-  format: 'all',
-  sort: 'published',
-  order: 'desc',
-  page: 1,
-}
+type LocalQuery = Pick<Required<VideoQuery>, 'q' | 'format' | 'sort' | 'order' | 'page'>
+type Query = LocalQuery & { channel_id?: number; period: NonNullable<VideoQuery['period']> }
 
-/** The channel a link such as `#/videos?channel=2` asks for. */
-function linkedChannel(): number | undefined {
-  const id = Number(new URLSearchParams(window.location.hash.split('?')[1]).get('channel'))
-  return id > 0 ? id : undefined
-}
+const DEFAULT_LOCAL: LocalQuery = { q: '', format: 'all', sort: 'published', order: 'desc', page: 1 }
+// Kept while the app is open, so Back from a video finds the same table.
+let remembered = { filter: '', local: DEFAULT_LOCAL }
 
-export function VideosPage() {
-  const [query, setQuery] = useState(() => ({ ...DEFAULT_QUERY, channel_id: linkedChannel() }))
+export function VideosPage({ filter }: { filter: Filter }) {
+  const { channel, period } = filter
+  const filterKey = `${channel ?? ''}-${period}`
+  const [stored, setStored] = useState(() => remembered)
+  // Another channel or period starts again at the first page.
+  const local = stored.filter === filterKey ? stored.local : { ...stored.local, page: 1 }
+  const { q, format, sort, order, page } = local
+  const query: Query = useMemo(
+    () => ({ q, format, sort, order, page, channel_id: channel, period: `${period}d` as Query['period'] }),
+    [q, format, sort, order, page, channel, period],
+  )
+  useEffect(() => {
+    remembered = { filter: filterKey, local: { q, format, sort, order, page } }
+  }, [filterKey, q, format, sort, order, page])
   const load = useCallback((signal: AbortSignal) => api.videos(query, signal), [query])
   const { state, reload, refresh } = useRequest(load, RELOAD_MS)
   const [refreshing, setRefreshing] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
 
   /** Change filters; any change but a page turn goes back to the first page. */
-  const update = useCallback((change: Partial<VideoQuery>) => {
-    setQuery((current) => ({ ...current, page: 1, ...change }))
-  }, [])
+  const update = useCallback(
+    (change: Partial<LocalQuery>) => {
+      setStored((current) => ({ filter: filterKey, local: { ...current.local, page: 1, ...change } }))
+    },
+    [filterKey],
+  )
 
   const refreshVideos = useCallback(async () => {
     setRefreshing(true)
@@ -111,14 +107,14 @@ export function VideosPage() {
           </Button>
         </div>
         {failure && <ErrorNote>{failure}</ErrorNote>}
-        <RefreshDetails list={list} />
+        <RefreshDetails list={list} channel={channel} />
       </div>
 
-      <Filters channels={list.channels} query={query} onChange={update} />
+      <Filters query={query} onChange={update} />
       <VideoTable list={list} query={query} onSort={(sort, order) => update({ sort, order })} />
-      <Pager list={list} onPage={(page) => setQuery((current) => ({ ...current, page }))} />
+      <Pager list={list} onPage={(next) => update({ page: next })} />
       <TrafficSources videos={list.videos} channelId={query.channel_id} />
-      <ChangeLog />
+      <ChangeLog channelId={query.channel_id} />
       <RetentionCurves videos={list.videos} />
       {list.total > 0 && (
         <Disclosure summary="How Last 24h, Trend, Rising and Score work">
@@ -131,10 +127,10 @@ export function VideosPage() {
 }
 
 /** Each account's last refresh and the quota, folded away; an account needing attention stays in view. */
-function RefreshDetails({ list }: { list: VideoList }) {
-  const accounts = list.channels.flatMap((channel) =>
-    channel.accounts.map((account) => ({ name: channel.name, account })),
-  )
+function RefreshDetails({ list, channel }: { list: VideoList; channel?: number }) {
+  const accounts = list.channels
+    .filter((item) => channel === undefined || item.id === channel)
+    .flatMap((item) => item.accounts.map((account) => ({ name: item.name, account })))
   const needsAttention = ({ account }: { account: VideoAccount }) =>
     account.videos_error !== null || account.videos_synced_at === null
   const lines = (shown: typeof accounts) =>
@@ -248,15 +244,7 @@ function HistoryNotes() {
   )
 }
 
-function Filters({
-  channels,
-  query,
-  onChange,
-}: {
-  channels: VideoChannel[]
-  query: typeof DEFAULT_QUERY
-  onChange: (change: Partial<VideoQuery>) => void
-}) {
+function Filters({ query, onChange }: { query: Query; onChange: (change: Partial<LocalQuery>) => void }) {
   // Search as you type, once typing pauses.
   const [text, setText] = useState(query.q)
   useEffect(() => {
@@ -267,17 +255,6 @@ function Filters({
 
   return (
     <div className="flex flex-col gap-3 border-y border-border py-3">
-      {channels.length > 1 && (
-        <Toggles
-          label="Channel"
-          options={[
-            { value: undefined, label: 'All channels' },
-            ...channels.map((channel) => ({ value: channel.id, label: channel.name })),
-          ]}
-          value={query.channel_id}
-          onChange={(channel_id) => onChange({ channel_id })}
-        />
-      )}
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -290,7 +267,6 @@ function Filters({
             className="pl-8"
           />
         </div>
-        <Toggles label="Released" options={PERIODS} value={query.period} onChange={(period) => onChange({ period })} />
         <Toggles label="Type" options={FORMATS} value={query.format} onChange={(format) => onChange({ format })} />
       </div>
     </div>
@@ -298,7 +274,7 @@ function Filters({
 }
 
 /** A row of buttons where one is pressed, like tabs for a filter. */
-function Toggles<T extends string | number | undefined>({
+function Toggles<T extends string>({
   label,
   options,
   value,
@@ -347,14 +323,14 @@ function VideoTable({
   onSort,
 }: {
   list: VideoList
-  query: typeof DEFAULT_QUERY
+  query: Query
   onSort: (sort: VideoSort, order: 'desc' | 'asc') => void
 }) {
   if (list.videos.length === 0) {
     return (
       <p className="py-10 text-center text-muted-foreground">
-        {list.total === 0 && !query.q && query.period === 'all' && query.format === 'all'
-          ? 'No videos yet. Refresh videos to load them.'
+        {list.total === 0 && !query.q && query.format === 'all'
+          ? `No video released in the last ${query.period.replace('d', '')} days.`
           : 'No video matches these filters.'}
       </p>
     )
@@ -416,38 +392,31 @@ function VideoTable({
 }
 
 function VideoRow({ video, showChannel, connected }: { video: Video; showChannel: boolean; connected: boolean }) {
+  const page = appHref(`#/videos/${video.id}`)
   return (
     <tr className="border-b border-border last:border-b-0">
       <td className="py-2 pr-4">
-        <a
-          href={video.url}
-          target="_blank"
-          rel="noreferrer"
-          className="group flex items-center gap-3 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-        >
-          <span className="relative w-28 shrink-0">
-            {video.thumbnail_url ? (
-              <img src={video.thumbnail_url} alt="" loading="lazy" className="aspect-video w-full rounded-sm bg-muted object-cover" />
-            ) : (
-              <span className="flex aspect-video w-full items-center justify-center rounded-sm bg-muted">
-                <Clapperboard className="size-4 text-muted-foreground" aria-hidden="true" />
-              </span>
-            )}
-            {video.duration_seconds !== null && (
-              <span className="absolute right-1 bottom-1 rounded-sm bg-black/80 px-1 text-xs leading-4 text-white">
-                {duration(video.duration_seconds)}
-              </span>
-            )}
-          </span>
-          <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="line-clamp-2 font-medium text-pretty group-hover:underline">{video.title}</span>
+        <div className="group flex items-center gap-3">
+          {/* The title is the link for keyboard and screen readers; this one is for the pointer. */}
+          <a href={page} tabIndex={-1} aria-hidden="true" className="w-28 shrink-0">
+            <Thumbnail video={video} />
+          </a>
+          <span className="flex min-w-0 flex-col items-start gap-0.5">
+            <a
+              href={page}
+              className="line-clamp-2 rounded-sm font-medium text-pretty group-hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              {video.title}
+            </a>
             {(showChannel || video.is_short) && (
               <span className="text-xs text-muted-foreground">
-                {[showChannel && video.channel_name, video.is_short && 'Short'].filter(Boolean).join(' · ')}
+                {showChannel && <ChannelLink id={video.channel_id} name={video.channel_name} />}
+                {showChannel && video.is_short && ' · '}
+                {video.is_short && 'Short'}
               </span>
             )}
           </span>
-        </a>
+        </div>
       </td>
       <td className="py-2 pr-4 whitespace-nowrap text-muted-foreground">
         <time dateTime={video.published_at}>{dates.format(new Date(video.published_at))}</time>
@@ -483,88 +452,6 @@ function VideoRow({ video, showChannel, connected }: { video: Video; showChannel
   )
 }
 
-/** A figure from Google, or the reason there is none. */
-function Studio({
-  value,
-  connected,
-  format,
-}: {
-  value: number | null | undefined
-  connected: boolean
-  format: (value: number) => string
-}) {
-  if (value !== null && value !== undefined) return <>{format(value)}</>
-  return (
-    <Unknown
-      reason={
-        connected
-          ? 'Google has no figure yet. It arrives 1 to 2 days after release; click rate counts from the day Google was connected.'
-          : 'Studio stats are missing for this channel: click-through rate, watch time and subscribers gained per video. Connect Google from Settings.'
-      }
-    />
-  )
-}
-
-/** A figure ViewFlare can't give yet, with the reason on hover and for screen readers. */
-function Unknown({ reason }: { reason: string }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        {/* Focusable, so keyboard users get the reason too; not a button: nothing happens on click. */}
-        <span tabIndex={0} className="cursor-help text-muted-foreground">
-          <span aria-hidden="true">—</span>
-          <span className="sr-only">{reason}</span>
-        </span>
-      </TooltipTrigger>
-      <TooltipContent>{reason}</TooltipContent>
-    </Tooltip>
-  )
-}
-
-function Score({ video }: { video: Video }) {
-  const peers = video.score_peers ?? 0
-  if (video.score === null) {
-    const reason =
-      peers < SCORE_MIN_PEERS
-        ? `Needs ${SCORE_MIN_PEERS} comparable videos tracked at the same age, ${peers} so far`
-        : 'Comparable videos had no views at this age'
-    return <Unknown reason={reason} />
-  }
-  const meaning = `${scores.format(video.score)} times the typical views of ${peers} similar videos at the same age`
-  return (
-    <span title={meaning}>
-      <span aria-hidden="true">×{scores.format(video.score)}</span>
-      <span className="sr-only">{meaning}</span>
-    </span>
-  )
-}
-
-/** A small line of the views over the last week, drawn to its own scale. */
-function Trend({ points }: { points: [number, number][] }) {
-  if (points.length < 2) return <Unknown reason="The trend needs 3 hours of history" />
-  const [start, first] = points[0]
-  const [end, last] = points[points.length - 1]
-  const values = points.map(([, views]) => views)
-  const low = Math.min(...values)
-  const range = Math.max(...values) - low
-  const line = points
-    .map(([time, views]) => {
-      const x = 1 + (70 * (time - start)) / (end - start)
-      const y = range ? 21 - (20 * (views - low)) / range : 21
-      return `${x.toFixed(1)},${y.toFixed(1)}`
-    })
-    .join(' ')
-  const hours = Math.round((end - start) / 3600)
-  const span = hours < 48 ? `${hours} hours` : `${Math.round(hours / 24)} days`
-  const meaning = `Views went from ${numbers.format(first)} to ${numbers.format(last)} over ${span}`
-  return (
-    <svg viewBox="0 0 72 22" className="h-[22px] w-[72px] overflow-visible text-muted-foreground" role="img" aria-label={meaning}>
-      <title>{meaning}</title>
-      <polyline points={line} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
 function Pager({ list, onPage }: { list: VideoList; onPage: (page: number) => void }) {
   const pages = Math.max(1, Math.ceil(list.total / list.per_page))
   if (list.total === 0) return null
@@ -594,22 +481,9 @@ function Pager({ list, onPage }: { list: VideoList; onPage: (page: number) => vo
   )
 }
 
-function sortLabel(query: typeof DEFAULT_QUERY) {
+function sortLabel(query: Query) {
   const column = COLUMNS.find((c) => c.sort === query.sort)?.label.toLowerCase()
   return `sorted by ${column}, ${query.order === 'desc' ? 'highest or newest first' : 'lowest or oldest first'}`
-}
-
-/** A count, or a muted word when the platform does not share it. */
-function count(value: number | null, missing: string) {
-  return value === null ? <span className="text-muted-foreground">{missing}</span> : numbers.format(value)
-}
-
-/** 754 → "12:34", 3723 → "1:02:03". */
-function duration(seconds: number) {
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  const s = String(seconds % 60).padStart(2, '0')
-  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
 }
 
 /** "5 minutes ago", from an ISO date. */
@@ -646,7 +520,7 @@ function NoYouTubeChannel() {
       </p>
       <div>
         <Button asChild variant="outline">
-          <a href="#/settings">Add a channel</a>
+          <a href={appHref('#/settings')}>Add a channel</a>
         </Button>
       </div>
     </section>

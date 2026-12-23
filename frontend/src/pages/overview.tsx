@@ -2,9 +2,11 @@ import { useCallback, useState, type ReactNode } from 'react'
 import { Flame, MessageSquareText, Plus, Rocket, RotateCw, ShieldCheck, Sparkles, TrendingDown, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { Area, AreaChart, ResponsiveContainer, YAxis } from 'recharts'
 
+import { ChannelLink } from '@/components/channel-link'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, type LineupChannel, type Overview, type PublishingTime, type TodayItem } from '@/lib/api'
+import { appHref, type Filter } from '@/lib/filter'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
 
@@ -16,8 +18,9 @@ const scores = new Intl.NumberFormat('en', { minimumFractionDigits: 1, maximumFr
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto', style: 'short' })
 const LINK = 'font-bold underline decoration-pop decoration-2 underline-offset-4'
 
-export function OverviewPage() {
-  const load = useCallback((signal: AbortSignal) => api.overview(signal), [])
+export function OverviewPage({ filter }: { filter: Filter }) {
+  const { channel, period } = filter
+  const load = useCallback((signal: AbortSignal) => api.overview(channel, period, signal), [channel, period])
   const { state, reload } = useRequest(load, RELOAD_MS)
 
   if (state.status === 'loading') return <BillSkeleton />
@@ -27,11 +30,22 @@ export function OverviewPage() {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col">
       <Freshness data={data} />
-      <Kpis kpis={data.kpis} />
-      <SectionHead title="The lineup" note="Your channels, billed by views gained this month" />
-      <div className="grid grid-cols-1 items-start gap-4 min-[761px]:grid-cols-2 min-[1151px]:grid-cols-[1.35fr_1fr_1fr]">
-        {data.channels.map((channel, index) => (
-          <ChannelCard key={channel.id} channel={channel} rank={index} />
+      <Kpis kpis={data.kpis} period={period} single={channel !== undefined} />
+      {channel === undefined ? (
+        <SectionHead title="The lineup" note={`Your channels, billed by views gained in ${period} days`} />
+      ) : (
+        <SectionHead title="The channel" note="" />
+      )}
+      <div
+        className={cn(
+          'grid grid-cols-1 items-start gap-4',
+          channel === undefined
+            ? 'min-[761px]:grid-cols-2 min-[1151px]:grid-cols-[1.35fr_1fr_1fr]'
+            : 'max-w-xl',
+        )}
+      >
+        {data.channels.map((card, index) => (
+          <ChannelCard key={card.id} channel={card} rank={index} period={period} single={channel !== undefined} />
         ))}
       </div>
       <SectionHead title="Today" note="What deserves your attention, most urgent first" />
@@ -60,7 +74,7 @@ function upcoming(iso: string | null) {
 function Freshness({ data }: { data: Overview }) {
   const next = upcoming(data.next_run_at)
   return (
-    <a href="#/videos" className="mb-4 flex items-center gap-2 self-end text-sm text-muted-foreground tabular-nums hover:text-foreground">
+    <a href={appHref('#/videos')} className="mb-4 flex items-center gap-2 self-end text-sm text-muted-foreground tabular-nums hover:text-foreground">
       <span aria-hidden="true" className={cn('size-2 rounded-full', data.updated_at ? 'bg-rising' : 'bg-muted-foreground/50')} />
       {updated(data)}
       {next && ` · next refresh ${ago(next)}`}
@@ -72,21 +86,21 @@ function SectionHead({ title, note }: { title: string; note: string }) {
   return (
     <div className="mt-8 mb-3 flex flex-wrap items-baseline gap-x-3">
       <h2 className="font-heading text-2xl font-extrabold uppercase">{title}</h2>
-      <p className="text-sm text-muted-foreground">{note}</p>
+      {note && <p className="text-sm text-muted-foreground">{note}</p>}
     </div>
   )
 }
 
-function Kpis({ kpis }: { kpis: Overview['kpis'] }) {
+function Kpis({ kpis, period, single }: { kpis: Overview['kpis']; period: number; single: boolean }) {
   const change = kpis.views_change
   let viewsInfo: string | null = null
   if (kpis.views === null) viewsInfo = 'No history yet.'
-  else if (change === null) viewsInfo = kpis.views_complete ? 'No earlier week to compare yet.' : 'Partial: history is still filling.'
+  else if (change === null) viewsInfo = kpis.views_complete ? `No earlier ${period} days to compare yet.` : 'Partial: history is still filling.'
   return (
-    <section aria-label="Last 7 days" className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border bg-border min-[561px]:grid-cols-3">
+    <section aria-label={`Last ${period} days`} className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border bg-border min-[561px]:grid-cols-3">
       <Kpi
-        href="#/videos"
-        label="Views · 7 days"
+        href={appHref('#/videos')}
+        label={`Views · ${period} days`}
         value={kpis.views === null ? '—' : numbers.format(kpis.views)}
         info={viewsInfo}
         note={
@@ -95,19 +109,19 @@ function Kpis({ kpis }: { kpis: Overview['kpis'] }) {
               <span className={cn('font-bold', change < 0 ? 'text-destructive' : 'text-rising')}>
                 {change < 0 ? '▼' : '▲'} {percents.format(Math.abs(change))}
               </span>{' '}
-              vs previous 7 days
+              vs previous {period} days
             </>
           )
         }
       />
       <Kpi
-        href="#/videos"
-        label="Videos published"
+        href={appHref('#/videos')}
+        label={`Published · ${period} days`}
         value={numbers.format(kpis.published)}
-        info={`${numbers.format(kpis.published_previous)} the week before · ${kpis.published_channels} of ${kpis.channels} channels published.`}
+        info={`${numbers.format(kpis.published_previous)} in the ${period} days before${single ? '' : ` · ${kpis.published_channels} of ${kpis.channels} channels published`}.`}
       />
       <Kpi
-        href="#/videos"
+        href={appHref('#/videos')}
         label="Rising now"
         value={numbers.format(kpis.rising)}
         info={kpis.rising === 1 ? 'One video is above its normal pace.' : 'Videos above their normal pace.'}
@@ -147,9 +161,6 @@ const KINDS: Record<TodayItem['kind'], { icon: LucideIcon; tone: string }> = {
   problem: { icon: TriangleAlert, tone: 'bg-warning/12 text-warning' },
 }
 
-/** Links inside the app stay in the tab; links to YouTube open a new one. */
-const external = (href: string) => (href.startsWith('#') ? {} : { target: '_blank', rel: 'noreferrer' })
-
 /** The Today list shows this many lines; the rest is one click away. */
 const TODAY_LIMIT = 3
 
@@ -182,21 +193,27 @@ function Today({ data }: { data: Overview }) {
               ) : (
                 <span className="hidden min-[761px]:block" />
               )}
-              <a href={item.href} {...external(item.href)} className="min-w-0">
-                <span className="block font-semibold">{item.title}</span>
-                <span className="mt-0.5 block text-sm text-muted-foreground">
-                  {item.channel && (
-                    <span className="mr-1.5 rounded-full bg-muted px-2 py-0.5 text-xs font-bold">{item.channel}</span>
+              <div className="min-w-0">
+                <a href={appHref(item.href)} className="block rounded-sm font-semibold">
+                  {item.title}
+                </a>
+                <p className="mt-0.5 text-sm text-muted-foreground">
+                  {item.channel !== null && item.channel_id !== null && (
+                    <ChannelLink
+                      id={item.channel_id}
+                      name={item.channel}
+                      className="mr-1.5 inline-block rounded-full bg-muted px-2 py-0.5 text-xs font-bold"
+                    />
                   )}
                   {item.detail}
-                </span>
-              </a>
+                </p>
+              </div>
               <Button
                 asChild
                 variant={item.kind === 'rising' || item.kind === 'launch_above' ? 'default' : 'outline'}
                 className="col-start-2 justify-self-start min-[761px]:col-start-auto"
               >
-                <a href={item.action.href} {...external(item.action.href)}>
+                <a href={appHref(item.action.href)}>
                   {item.action.label}
                 </a>
               </Button>
@@ -215,15 +232,15 @@ function Today({ data }: { data: Overview }) {
 
 const BILLING = ['★ Headliner', 'Main stage', 'Opening act']
 
-function momentum(channel: LineupChannel): { text: string; tone: string } {
+function momentum(channel: LineupChannel, period: number): { text: string; tone: string } {
   const change = channel.change === null ? '' : percents.format(Math.abs(channel.change))
   switch (channel.momentum) {
     case 'up':
-      return { text: `🔥 +${change} views this month`, tone: 'bg-rising/12 text-rising' }
+      return { text: `🔥 +${change} views in ${period} days`, tone: 'bg-rising/12 text-rising' }
     case 'down':
-      return { text: `↓ −${change} views this month`, tone: 'bg-destructive/10 text-destructive' }
+      return { text: `↓ −${change} views in ${period} days`, tone: 'bg-destructive/10 text-destructive' }
     case 'steady':
-      return { text: '→ steady this month', tone: 'bg-muted text-muted-foreground' }
+      return { text: `→ steady over ${period} days`, tone: 'bg-muted text-muted-foreground' }
     case 'new':
       return { text: '✨ new channel', tone: 'bg-pop/25 text-foreground' }
     case 'no_youtube':
@@ -233,10 +250,20 @@ function momentum(channel: LineupChannel): { text: string; tone: string } {
   }
 }
 
-function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }) {
+function ChannelCard({
+  channel,
+  rank,
+  period,
+  single,
+}: {
+  channel: LineupChannel
+  rank: number
+  period: number
+  single: boolean
+}) {
   const head = rank === 0
-  const badge = momentum(channel)
-  const videos = `#/videos?channel=${channel.id}`
+  const badge = momentum(channel, period)
+  const videos = appHref(`#/videos?channel=${channel.id}`)
   const subscribers = channel.subscribers
   const star = channel.star
   return (
@@ -246,17 +273,19 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
         head && 'border-2 border-foreground shadow-[6px_6px_0_var(--pop)] min-[761px]:col-span-2 min-[1151px]:col-span-1',
       )}
     >
-      <div
-        className={cn(
-          'px-4 py-1.5 font-heading text-sm font-extrabold tracking-widest uppercase',
-          head ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground',
-        )}
-      >
-        {BILLING[Math.min(rank, BILLING.length - 1)]}
-      </div>
-      <a href={videos} className="flex items-center gap-3 px-4 pt-4 pb-1.5 hover:underline">
+      {!single && (
+        <div
+          className={cn(
+            'px-4 py-1.5 font-heading text-sm font-extrabold tracking-widest uppercase',
+            head ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground',
+          )}
+        >
+          {BILLING[Math.min(rank, BILLING.length - 1)]}
+        </div>
+      )}
+      <a href={appHref(`#/?channel=${channel.id}`)} className="flex items-center gap-3 px-4 pt-4 pb-1.5 hover:underline">
         {channel.avatar_url ? (
-          <img src={channel.avatar_url} alt="" className="size-12 rounded-full border-2 border-foreground object-cover" />
+          <img src={channel.avatar_url} alt="" referrerPolicy="no-referrer" className="size-12 rounded-full border-2 border-foreground object-cover" />
         ) : (
           <span aria-hidden="true" className="grid size-12 place-items-center rounded-full border-2 border-foreground font-heading text-xl font-extrabold uppercase">
             {channel.name.slice(0, 1)}
@@ -282,13 +311,13 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
           </a>
           <a href={videos} className="flex items-baseline justify-between gap-3 px-4 pt-2 pb-3 tabular-nums">
             <span className={cn('font-heading leading-none font-extrabold', head ? 'text-4xl' : 'text-3xl')}>
-              {channel.views_30d === null ? '—' : numbers.format(channel.views_30d)}
+              {channel.views === null ? '—' : numbers.format(channel.views)}
               <small className="ml-1.5 font-sans text-xs font-semibold text-muted-foreground">
-                views · 30 days{!channel.views_complete && ' (partial)'}
+                views · {period} days{!channel.views_complete && ' (partial)'}
               </small>
             </span>
             <span className="text-xs text-muted-foreground">
-              {channel.videos_30d} {channel.videos_30d === 1 ? 'new video' : 'new videos'}
+              {channel.new_videos} {channel.new_videos === 1 ? 'new video' : 'new videos'}
             </span>
           </a>
         </>
@@ -296,9 +325,7 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
 
       {star && (
         <a
-          href={star.url}
-          target="_blank"
-          rel="noreferrer"
+          href={appHref(`#/videos/${star.video_id}`)}
           className={cn('mx-4 grid items-center gap-3 rounded-lg bg-muted p-2.5', head ? 'grid-cols-[12rem_1fr]' : 'grid-cols-[9rem_1fr]')}
         >
           {star.thumbnail_url ? <img src={star.thumbnail_url} alt="" className="aspect-video w-full rounded object-cover" /> : <span />}
@@ -317,7 +344,7 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
 
       {head && channel.advice && (
         <div className="mx-4 mt-3 rounded-r-lg border-l-4 border-pop bg-pop/20 px-3.5 py-3 text-sm">
-          <b className="mb-0.5 block text-[0.6875rem] tracking-wide uppercase">{channel.advice.title}</b>
+          <b className="mb-0.5 block text-[0.6875rem] tracking-wide uppercase">{channel.advice.title} · all videos</b>
           {channel.advice.text}
         </div>
       )}
@@ -337,10 +364,10 @@ function ChannelCard({ channel, rank }: { channel: LineupChannel; rank: number }
 
       {channel.momentum === 'no_youtube' ? (
         <p className="px-4 pt-2 pb-4 text-sm text-muted-foreground">
-          Figures need a YouTube account. <a href="#/settings" className={cn(LINK, 'text-foreground')}>Settings</a>
+          Figures need a YouTube account. <a href={appHref('#/settings')} className={cn(LINK, 'text-foreground')}>Settings</a>
         </p>
       ) : (
-        <a href="#/settings" className="grid gap-2 px-4 pt-3.5 pb-4 text-xs text-muted-foreground tabular-nums">
+        <a href={appHref('#/settings')} className="grid gap-2 px-4 pt-3.5 pb-4 text-xs text-muted-foreground tabular-nums">
           <span className="flex justify-between gap-3">
             <span>Subscribers</span>
             <b className="text-foreground">
@@ -366,7 +393,7 @@ function PublishingWindow({ timing }: { timing: PublishingTime }) {
         <>
           <p>Try {formatHour(timing.start_hour)}–{formatHour(timing.end_hour)} UTC</p>
           <p className="text-xs text-muted-foreground">
-            {timing.format === 'shorts' ? 'Shorts' : 'Long videos'} typically had{' '}
+            All history: {timing.format === 'shorts' ? 'Shorts' : 'Long videos'} typically had{' '}
             {numbers.format(timing.views)} views around 24 h in this window ({numbers.format(timing.launches)} launches),
             compared with {numbers.format(timing.other_views)} views at other times ({numbers.format(timing.other_launches)} launches).
           </p>
@@ -392,7 +419,7 @@ function Bar({ share, tone, className }: { share: number; tone: string; classNam
 
 function Sparkline({ channel, filled }: { channel: LineupChannel; filled: boolean }) {
   if (channel.daily_views.length < 2) {
-    return <p className="px-4 pt-2 text-xs text-muted-foreground">The daily curve appears after 2 full days of history.</p>
+    return <p className="px-4 pt-2 text-xs text-muted-foreground">The daily curve needs 2 full days of history in this period.</p>
   }
   const data = channel.daily_views.map(([time, views]) => ({ time, views }))
   const gradient = `spark-${channel.id}`
@@ -454,7 +481,7 @@ function EmptyBill() {
 
       <div className="mt-6 flex flex-col gap-4 border-t-2 border-foreground p-6 sm:flex-row sm:items-center sm:justify-between sm:px-10">
         <Button asChild size="lg">
-          <a href="#/settings">
+          <a href={appHref('#/settings')}>
             <Plus />
             Add a channel
           </a>

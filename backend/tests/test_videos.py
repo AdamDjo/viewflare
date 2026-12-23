@@ -402,7 +402,7 @@ def test_search_by_title_matches_literally(table):
 
 
 def test_filter_by_period(table):
-    body = table.get("/api/videos?period=30d").json()
+    body = table.get("/api/videos?period=28d").json()
     assert "old" not in ids(body)
     assert body["total"] == 3
 
@@ -437,3 +437,10 @@ def test_pages(table):
 )
 def test_unknown_filters_are_refused(table, params):
     assert table.get(f"/api/videos?{params}").status_code == 422
+
+
+def test_one_video_by_its_id_for_its_page(table):
+    listed = table.get("/api/videos").json()["videos"]
+    found = table.get(f"/api/videos?video_id={listed[1]['id']}").json()
+    assert ids(found) == [listed[1]["platform_id"]]
+    assert table.get("/api/videos?video_id=999999").json()["videos"] == []

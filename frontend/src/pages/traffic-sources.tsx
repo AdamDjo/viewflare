@@ -1,7 +1,9 @@
 import { useCallback } from 'react'
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 
+import { ChannelLink } from '@/components/channel-link'
 import { api, type TrafficChannel, type TrafficSource, type TrafficSourceKey, type Video } from '@/lib/api'
+import { appHref } from '@/lib/filter'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
 
@@ -89,7 +91,7 @@ function ChannelSplit({ channel, videos, showName }: { channel: TrafficChannel; 
   const reason = missing(channel)
   return (
     <section className="flex flex-col gap-3" aria-label={`Traffic sources of ${channel.name}`}>
-      {showName && <h3 className="font-semibold text-foreground">{channel.name}</h3>}
+      {showName && <h3 className="font-semibold text-foreground"><ChannelLink id={channel.id} name={channel.name} /></h3>}
       {channel.error && !channel.needs_reconnect && (
         <p role="alert" className="flex items-start gap-2 text-destructive">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -100,7 +102,7 @@ function ChannelSplit({ channel, videos, showName }: { channel: TrafficChannel; 
         <p>
           {reason}{' '}
           {reason.includes('Settings') && (
-            <a href="#/settings" className="font-medium text-foreground underline underline-offset-2">
+            <a href={appHref('#/settings')} className="font-medium text-foreground underline underline-offset-2">
               Open Settings
             </a>
           )}

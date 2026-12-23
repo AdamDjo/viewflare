@@ -138,6 +138,7 @@ def _diagnoses(
                             "action": action,
                             "title": video.title,
                             "url": video.url,
+                            "video_id": video.id,
                             "value": value,
                             "typical": typical,
                             "peers": count,
@@ -181,7 +182,10 @@ def _best(videos: list[overview.Video], now: int) -> dict | None:
     return {
         "kind": "best",
         "common": common if count >= 2 else None,
-        "videos": [{"title": video.title, "url": video.url, "score": video.score} for video in top],
+        "videos": [
+            {"title": video.title, "url": video.url, "video_id": video.id, "score": video.score}
+            for video in top
+        ],
     }
 
 

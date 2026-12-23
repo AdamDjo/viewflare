@@ -2,7 +2,9 @@ import { useCallback, useId, useState } from 'react'
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 import { Area, AreaChart, ReferenceDot, ReferenceLine, ResponsiveContainer, XAxis, YAxis } from 'recharts'
 
+import { ChannelLink } from '@/components/channel-link'
 import { api, type RetentionChannel, type RetentionCurve, type RetentionList, type Video } from '@/lib/api'
+import { appHref } from '@/lib/filter'
 import { useRequest } from '@/lib/use-request'
 
 // Same rhythm as the videos: the hourly update may have brought new curves.
@@ -116,7 +118,7 @@ function ChannelCurves({ channel, videos, showName }: { channel: RetentionChanne
   const reason = missing(channel)
   return (
     <section className="flex flex-col gap-3" aria-label={`Audience retention of ${channel.name}`}>
-      {showName && <h3 className="font-semibold text-foreground">{channel.name}</h3>}
+      {showName && <h3 className="font-semibold text-foreground"><ChannelLink id={channel.id} name={channel.name} /></h3>}
       {channel.error && !channel.needs_reconnect && (
         <p role="alert" className="flex items-start gap-2 text-destructive">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -126,7 +128,7 @@ function ChannelCurves({ channel, videos, showName }: { channel: RetentionChanne
       {reason ? (
         <p>
           {reason}{' '}
-          <a href="#/settings" className="font-medium text-foreground underline underline-offset-2">
+          <a href={appHref('#/settings')} className="font-medium text-foreground underline underline-offset-2">
             Open Settings
           </a>
         </p>

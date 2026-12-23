@@ -126,7 +126,7 @@ def test_unanswered_comments_are_listed_per_channel_questions_first(tmp_path, fa
     assert [c["id"] for c in by_name["Raid"]["comments"]] == ["r1"]
     assert by_name["Lore"]["id"] == lore
     first = lore_comments[0]
-    assert first["url"] == "https://www.youtube.com/watch?v=lore1&lc=q1"
+    assert first["url"] == "https://studio.youtube.com/video/lore1/comments"
     assert first["video_title"] == "Video lore1"
     assert first["author"] == "Fan"
 
