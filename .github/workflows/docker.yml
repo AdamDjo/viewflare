@@ -116,7 +116,7 @@ jobs:
           found=$(docker run --rm context-check find /context $forbidden)
           test -z "$found" || { echo "In the build context: $found"; exit 1; }
           docker compose build
-          found=$(docker run --rm viewflare-viewflare sh -c "
+          found=$(docker run --rm --user root viewflare-viewflare sh -c "
             find /app /data /opt/venv/lib/python3.12/site-packages/viewflare -mindepth 1 \( -name '.env*' -o -name .git -o -name data -o -name secret.key -o -name '*.db' \)
             find / -xdev \( -name .env -o -name .git -o -name secret.key \)")
           test -z "$found" || { echo "In the image: $found"; exit 1; }
