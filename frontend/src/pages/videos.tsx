@@ -167,7 +167,7 @@ function RefreshBar({
         </div>
       </div>
       {open && (
-        <div className="flex flex-col gap-1 rounded-lg border bg-card p-4 break-words text-muted-foreground tabular-nums">
+        <div className="flex flex-col gap-1 frame p-4 break-words text-muted-foreground tabular-nums">
           {failure && <p>{failure}</p>}
           <p>
             {!status.enabled
@@ -388,21 +388,24 @@ function VideoTable({
     )
   }
   return (
-    <div className="@container">
-      <table className="w-full text-sm tabular-nums">
-        <caption className="sr-only">Videos, {sortLabel(query)}</caption>
-        <thead>
-          <tr className="border-b border-border text-muted-foreground">
-            {header('published', 'Video', false, '')}
-            {COLUMNS.map((column) => header(column.sort, column.label, true, column.show))}
-          </tr>
-        </thead>
-        <tbody>
-          {list.videos.map((video) => (
-            <VideoRow key={video.id} video={video} google={google.get(video.account_id)} showChannel={showChannel} />
-          ))}
-        </tbody>
-      </table>
+    <div className="frame overflow-hidden px-3 sm:px-4">
+      {/* Measured inside the frame, so the columns fit what is left. */}
+      <div className="@container">
+        <table className="w-full text-sm tabular-nums">
+          <caption className="sr-only">Videos, {sortLabel(query)}</caption>
+          <thead>
+            <tr className="border-b border-border text-muted-foreground">
+              {header('published', 'Video', false, '')}
+              {COLUMNS.map((column) => header(column.sort, column.label, true, column.show))}
+            </tr>
+          </thead>
+          <tbody>
+            {list.videos.map((video) => (
+              <VideoRow key={video.id} video={video} google={google.get(video.account_id)} showChannel={showChannel} />
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }
@@ -505,10 +508,10 @@ function NoYouTubeChannel() {
   return (
     <section
       aria-labelledby="no-videos-title"
-      className="mx-auto flex w-full max-w-3xl flex-col gap-3 rounded-lg border border-border bg-card p-6 sm:p-8"
+      className="mx-auto flex w-full max-w-3xl flex-col gap-3 frame p-6 sm:p-8"
     >
       <Clapperboard className="size-6 text-muted-foreground" aria-hidden="true" />
-      <h2 id="no-videos-title" className="text-lg font-semibold">
+      <h2 id="no-videos-title" className="font-heading text-2xl leading-none font-extrabold uppercase">
         No YouTube channel yet
       </h2>
       <p className="max-w-[60ch] text-pretty text-muted-foreground">

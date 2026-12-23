@@ -55,7 +55,7 @@ export function VideoPage({ id }: { id: number }) {
   const { state, reload } = useRequest(load, 60_000)
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
       {state.status === 'loading' ? (
         <Skeleton className="h-96 w-full" />
       ) : state.status === 'error' ? (
@@ -72,7 +72,7 @@ const UNREAD = "Couldn't be read; it is tried again in a minute."
 function Details({ data }: { data: Loaded }) {
   const video: Video | undefined = data.list.videos[0]
   if (!video) {
-    return <p className="rounded-lg border bg-card p-5 text-muted-foreground">This video is not in ViewFlare.</p>
+    return <p className="frame p-5 text-muted-foreground">This video is not in ViewFlare.</p>
   }
   const channel = video.channel_id
   const google = data.list.channels.flatMap((item) => item.accounts).find((account) => account.id === video.account_id)?.google
@@ -157,7 +157,7 @@ function Details({ data }: { data: Loaded }) {
 
   const commentsTab = comments?.total ? (
     <>
-      <ul className="overflow-hidden rounded-lg border bg-card">
+      <ul className="frame overflow-hidden">
         {comments.comments.map((comment) => (
           <CommentRow key={comment.id} comment={comment} onVideoPage />
         ))}
@@ -210,7 +210,7 @@ function Details({ data }: { data: Loaded }) {
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 border-y py-4 tabular-nums sm:grid-cols-4 lg:grid-cols-7">
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 frame px-5 py-4 tabular-nums shadow-[4px_4px_0_var(--pop)] sm:grid-cols-4 lg:grid-cols-7">
         <Figure label="Views">{count(video.views, 'Hidden')}</Figure>
         <Figure label="Last 24h">
           {video.views_24h === null ? <Missing why="Needs a day of history and a recent refresh." /> : gains.format(video.views_24h)}
@@ -253,7 +253,7 @@ function Quiet({ children }: { children: ReactNode }) {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="flex min-w-0 flex-col gap-3">
-      <h3 className="text-lg font-semibold">{title}</h3>
+      <h3 className="font-heading text-2xl leading-none font-extrabold uppercase">{title}</h3>
       {children}
     </section>
   )
