@@ -157,7 +157,7 @@ def test_overview_reads_only_the_database(tmp_path, fake_youtube):
     assert [item["kind"] for item in body["today"]] == ["rising", "sinking", "problem"]
     cards = {card["name"]: card for card in body["channels"]}
     assert cards["Lore"]["video"]["reason"] == "Rising now: +120 views in 24 h"
-    assert cards["Raid"]["verdict"]["reason"] == "No new video since Nov 13."
+    assert cards["Raid"]["verdict"]["reason"] == "No new video since Nov 13"
     lore = cards["Lore"]  # no two periods of history yet: nothing to compare
     assert (lore["source"], lore["change"], lore["net_subscribers"]) == ("public", None, None)
     assert body["updated_at"] is not None

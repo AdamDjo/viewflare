@@ -607,23 +607,18 @@ def _actions(
 
 
 def _notes(views: Window | None, reach: Window | None, days: int) -> list[str]:
-    """What the figures cover, and what they cannot say yet."""
-    notes = []
-    for window, what, report in (
-        (reach, "Impressions and click rate", "impressions"),
-        (views, "Views, share watched and subscribers", "daily figures"),
-    ):
-        if window is None:
-            notes.append(f"Google has not sent the {report} yet.")
-            continue
-        note = f"{what}: up to {_day(window.end)}."
+    """What the figures cover, and what they cannot say yet, in one short line."""
+    parts = []
+    for window, what in ((reach, "Impressions"), (views, "Views")):
+        parts.append(f"{what} to {_day(window.end)}" if window else f"{what} not sent yet")
+    window = views or reach
+    if window:
         if window.partial:
-            note += f" The history starts {_day(window.first)}, inside these {days} days."
+            parts.append(f"history from {_day(window.first)}")
         ready = verdict.comparable_from(window.first, days)
         if ready > window.end:
-            note += f" Compared from {_day(ready)}, {ready.year}, at the earliest."
-        notes.append(note)
-    return notes
+            parts.append(f"compared from {_day(ready)}, {ready.year}")
+    return [" · ".join(parts)]
 
 
 def _sources(
@@ -685,7 +680,7 @@ def _channel(
     accounts: list[sqlite3.Row],
     enabled: dict[str, bool],
     days: int,
-) -> tuple[dict, list[Move], list[tuple[Move, dict]]]:
+) -> tuple[dict, list[Move], list[tuple[Move, dict]], dict]:
     """The card of one channel, with its moves and next steps for the Overview."""
     ids = [account["id"] for account in accounts]
     connected = bool(accounts) and all(account["connected"] for account in accounts)
@@ -700,19 +695,19 @@ def _channel(
         "sources": None,
     }
     if not accounts:
-        return card | {"state": "no_youtube"}, [], []
+        return card | {"state": "no_youtube"}, [], [], {}
     videos = _videos(conn, ids)
     studio_on = enabled[channel_analytics.FEATURE]
     if studio_on and not connected:
-        return card | {"state": "connect"}, [], []
+        return card | {"state": "connect"}, [], [], {}
     card["sources"] = _sources(conn, channel["id"], ids, videos, days, enabled)
     if not studio_on:
-        return card | {"state": "off"}, [], []
+        return card | {"state": "off"}, [], [], {}
     found = channel_analytics.window(conn, ids, days)
     views_window = Window(*found) if found else None
     reach_window = _reach_window(conn, "video_reach_days", ids, days)
     if not (views_window or reach_window):
-        return card | {"state": "waiting"}, [], []
+        return card | {"state": "waiting"}, [], [], {}
     steps, subscribers, by_video, clicks = _funnel(conn, ids, views_window, reach_window, days)
     moves = _conclusions(steps, subscribers, videos, by_video, clicks)
     weak = next((move for move in moves if move.weak), None)
@@ -731,7 +726,7 @@ def _channel(
     }
     actions = _actions(moves, days, videos, by_video, views_window, reach_window)
     card["actions"] = [action for _, action in actions]
-    return card, moves, actions
+    return card, moves, actions, by_video
 
 
 def _channels(conn: sqlite3.Connection, days: int, channel_id: int | None) -> list[tuple]:
@@ -763,15 +758,31 @@ def _channels(conn: sqlite3.Connection, days: int, channel_id: int | None) -> li
 
 def build(conn: sqlite3.Connection, days: int, channel_id: int | None = None) -> list[dict]:
     """The growth figures of one channel, or of every active one in the order they were made."""
-    return [card for card, _, _ in _channels(conn, days, channel_id)]
+    return [card for card, *_ in _channels(conn, days, channel_id)]
 
 
-def _highlight(card: dict, move: Move, action: dict | None, video: int | None, days: int) -> dict:
+def _figures(move: Move, by_video: dict, days: int) -> str:
+    """The figures of a conclusion, in as few words as can be read."""
+    if move.video:
+        shown, clicks = by_video[move.video.platform_id]
+        rest = f" · others {move.rest:.1%}" if move.rest is not None else ""
+        return f"{clicks / shown:.1%} on {shown:,} impressions{rest}"
+    value = _figure(move.step, move.cell["value"])
+    previous = _figure(move.step, move.cell["previous"])
+    before = "usually" if move.cell["usual"] else f"{days} days before:"
+    return f"{value} · {before} {previous}"
+
+
+def _highlight(
+    card: dict, move: Move, action: dict | None, video: int | None, figures: str
+) -> dict:
     """One conclusion for the top of Overview. `video` is the one it may name."""
     way = "up" if move.change > 0 else "down"
     name = _name(move.step, move.format)
     title = f"{name[0].upper()}{name[1:]} {way}"
-    if move.cell["change"] is not None:
+    if move.video:
+        title = f"One video pulls down the {name}"
+    elif move.cell["change"] is not None:
         title += f" {abs(move.cell['change']):.0%}"
     named = action if action and action["videoId"] == video else None
     return {
@@ -779,11 +790,7 @@ def _highlight(card: dict, move: Move, action: dict | None, video: int | None, d
         "channel": card["name"],
         "format": move.format,
         "title": title,
-        "previous": _figure(move.step, move.cell["previous"]),
-        "value": _figure(move.step, move.cell["value"]),
-        "against": (
-            f"its usual {verdict.unit(days)}" if move.cell["usual"] else f"the {days} days before"
-        ),
+        "figures": figures,
         "step": named["step"] if named else None,
         "video_id": named["videoId"] if named else None,
         "video_title": named["videoTitle"] if named else None,
@@ -791,44 +798,71 @@ def _highlight(card: dict, move: Move, action: dict | None, video: int | None, d
 
 
 def highlights(
-    conn: sqlite3.Connection, days: int, *, moment: int | None, slowing: set[int]
+    conn: sqlite3.Connection,
+    days: int,
+    *,
+    moment: int | None,
+    fading: dict[int, str],
+    silent: set[int],
 ) -> dict:
     """The clearest rise and the clearest problem among all channels, each against its own
-    past. `moment` is the video already shown beside them, never named a second time;
-    `slowing` are the channels whose last days dropped, whose rise in views or impressions says
-    nothing."""
+    past. A problem with a video to act on comes first, and a channel without a new video is
+    not told so twice. `moment` is the video already shown beside them, never named again;
+    `fading` says what a channel's rise of views or impressions comes with."""
     channels = _channels(conn, days, None)
+
+    def act_on(move: Move, actions: list) -> tuple[dict | None, int | None]:
+        """The advice of a fall, and the video it may name: none for a matter of volume."""
+        action = next((a for m, a in actions if m is move), None)
+        if not action or move.step in ("shown", "views"):
+            return action, None
+        # The video of the moment is not named twice, unless it is itself the problem.
+        if action["videoId"] == moment and not move.video:
+            return action, None
+        return action, action["videoId"]
+
     falls = [
-        (move, card, actions)
-        for card, moves, actions in channels
+        (move, card, by_video, *act_on(move, actions))
+        for card, moves, actions, by_video in channels
         for move in moves
-        if move.weak or move.video
+        if (move.weak or move.video)
+        # Fewer views without a new video: the channel's own card says why.
+        and (card["id"] not in silent or act_on(move, actions)[1])
     ]
     fix = None
     if falls:
-        move, card, actions = min(falls, key=lambda found: found[0].change)
-        action = next((a for m, a in actions if m is move), None)
-        # Only a video that explains the fall is named; else a step that needs none.
-        fix = _highlight(card, move, action, move.video.id if move.video else None, days)
-        if action and not move.video and move.step in ("shown", "views"):
+        move, card, by_video, action, video = min(
+            falls, key=lambda found: (found[4] is None, found[0].change)
+        )
+        fix = _highlight(card, move, action, video, _figures(move, by_video, days))
+        if action and not video and move.step in ("shown", "views"):
             fix["step"] = "Publish as often as before."
+
+    def comes_with(move: Move, card: dict) -> str | None:
+        return fading.get(card["id"]) if move.step in ("shown", "views") else None
+
     rises = [
-        (move, card, actions)
-        for card, moves, actions in channels
+        (move, card, actions, by_video)
+        for card, moves, actions, by_video in channels
         for move in moves
         if move.change >= MOVE
-        and not (move.step in ("shown", "views") and card["id"] in slowing)
         # Never the opposite of the problem beside it.
         and not (fix and (fix["channel_id"], fix["format"]) == (card["id"], move.format))
     ]
     works = None
     if rises:
-        move, card, actions = max(rises, key=lambda found: found[0].change)
+        # A rise that lasts before one that is ending or is one video's; then the biggest.
+        move, card, actions, by_video = max(
+            rises, key=lambda f: (comes_with(f[0], f[1]) is None, f[0].change)
+        )
         action = next((a for m, a in actions if m is move), None)
         video = action["videoId"] if action and action["videoId"] != moment else None
-        works = _highlight(card, move, action, video, days)
+        figures = _figures(move, by_video, days)
+        if said := comes_with(move, card):
+            figures += f" · {said}"
+        works = _highlight(card, move, action, video, figures)
     return {
-        "compared": any(moves for _, moves, _ in channels),
+        "compared": any(moves for _, moves, _, _ in channels),
         "works": works,
         "fix": fix,
     }

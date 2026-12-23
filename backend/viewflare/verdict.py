@@ -109,24 +109,19 @@ def of(
     days: int,
     ready: date | None = None,
 ) -> tuple[str, str]:
-    """The word and its reason, from the views of the last `days` against what `days` days
-    usually bring. `ready` is the day there will be a usual, when that is still to come."""
+    """The word and its reason, a few words read beside the figure, from the views of the last
+    `days` against what `days` days usually bring. `ready` is the day there will be a usual,
+    when that is still to come."""
     if videos < MIN_VIDEOS:
-        return TOO_EARLY, f"{videos} of the {MIN_VIDEOS} videos needed to compare."
+        return TOO_EARLY, f"{videos} of {MIN_VIDEOS} videos needed"
     if current is None or usual is None:
-        when = f" Compared from {ready:%b} {ready.day}." if ready else ""
-        return TOO_EARLY, f"Not enough history to know a usual {unit(days)}.{when}"
+        when = f"compared from {ready:%b} {ready.day}" if ready else "not enough history yet"
+        return TOO_EARLY, when
     word = word_for(current, usual)
     if word == QUIET:
-        return word, f"Under {MIN_VIEWS} views, as usual."
-    if word == STEADY_WORD:
-        return word, f"Close to its usual {unit(days)}."
-    change = percent(usual, current)
-    if change is not None:
-        way = "Up" if change > 0 else "Down"
-        return word, f"{way} {abs(change):.0%} on its usual {unit(days)}."
-    per = "a week" if days == 7 else f"in {days} days"
-    return word, f"{current:,} views, usually {usual:,.0f} {per}."
+        return word, f"under {MIN_VIEWS} views, as usual"
+    # The figure itself is beside it, and the percentage, where one is honest, on its chip.
+    return word, f"usually {usual:,.0f}"
 
 
 def slowing_since(daily: list) -> date | None:

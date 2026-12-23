@@ -224,8 +224,8 @@ def test_without_a_previous_period_nothing_is_compared_and_the_day_is_said(clien
     assert funnel["weakest"] is None and card["actions"] == []
     assert funnel["summary"].startswith("Not enough to compare yet")
     # History from Dec 15: four weeks and a period of it are there on Jan 18.
-    assert any("Compared from Jan 18, 2027" in note for note in funnel["notes"])
-    assert any("history starts Dec 15" in note for note in funnel["notes"])
+    assert any("compared from Jan 18, 2027" in note for note in funnel["notes"])
+    assert any("history from Dec 15" in note for note in funnel["notes"])
 
 
 def test_too_little_traffic_is_not_a_weak_step(client, db):
@@ -523,7 +523,11 @@ def test_a_fall_that_one_video_explains_names_it_and_spares_the_channel(client, 
     assert action["videoTitle"] == "Video bad"
     assert "the others: 5.0%" in action["number"]
     fix = overview(client)["highlights"]["fix"]
-    assert (fix["video_title"], fix["title"]) == ("Video bad", "Click rate of long videos down")
+    assert (fix["video_title"], fix["title"]) == (
+        "Video bad",
+        "One video pulls down the click rate of long videos",
+    )
+    assert fix["figures"] == "1.0% on 6,000 impressions · others 5.0%"
 
 
 def test_a_rate_that_fell_while_more_was_shown_and_clicks_held_is_not_weak(client, db):
@@ -553,8 +557,7 @@ def test_overview_gives_the_clearest_rise_and_problem_of_all_channels(client, db
         "Up",
         "Views of long videos up",
     )
-    assert (found["works"]["previous"], found["works"]["value"]) == ("100", "300")
-    assert found["works"]["against"] == "its usual week"
+    assert found["works"]["figures"] == "300 · usually 100"
     assert (found["fix"]["channel"], found["fix"]["title"]) == (
         "Down",
         "Views of long videos down 60%",
@@ -570,18 +573,20 @@ def test_overview_stays_quiet_without_enough_to_compare(client, db):
     assert overview(client)["highlights"] == {"compared": False, "works": None, "fix": None}
 
 
-def test_a_rise_that_is_ending_is_not_what_works(client, db):
+def test_a_rise_that_is_ending_is_still_shown_and_said_to_be_ending(client, db):
     _, account = db.channel()
     for number in range(3):
         db.video(account, f"v{number}", 40)
-    db.days(account, 14)
-    db.days(account, 10, views=100)
+    db.days(account, 34)
+    for back in (31, 24, 17, 10):
+        db.days(account, back, views=100)
     for back in range(7):
         db.days(account, back, views=400 if back > 2 else 20)
 
-    found = overview(client)["highlights"]
+    works = overview(client)["highlights"]["works"]
 
-    assert found["works"] is None
+    assert works["title"] == "Views of long videos up"
+    assert works["figures"] == "1,660 · usually 100 · slowing since Dec 18"
 
 
 def test_one_empty_earlier_week_does_not_move_the_usual(client, db):
@@ -606,3 +611,28 @@ def test_under_four_earlier_weeks_no_step_is_compared(client, db):
 
     assert funnel["steps"]["views"]["long"]["move"] is None
     assert funnel["weakest"] is None
+
+
+def test_a_fall_with_a_video_to_act_on_comes_before_a_channel_that_stopped(client, db):
+    _, stopped = db.channel("Stopped")
+    db.video(stopped, "last", 30)
+    two_weeks(db, stopped, previous={"views": 1000}, current={"views": 0})
+    _, busy = db.channel("Busy")
+    db.video(busy, "good", 20)
+    db.video(busy, "bad", 3)
+    reach_history(db, busy)
+    shown(db, busy, "good", (2000, 0.05), (2000, 0.05))
+    db.reach(busy, "bad", 0, 6000, 0.01)
+
+    fix = overview(client)["highlights"]["fix"]
+
+    assert (fix["channel"], fix["video_title"]) == ("Busy", "Video bad")
+    assert fix["step"] == "Give this one a new thumbnail or title first."
+
+
+def test_a_channel_without_a_new_video_is_not_told_twice(client, db):
+    _, stopped = db.channel("Stopped")
+    db.video(stopped, "last", 30)
+    two_weeks(db, stopped, previous={"views": 1000}, current={"views": 0})
+
+    assert overview(client)["highlights"]["fix"] is None

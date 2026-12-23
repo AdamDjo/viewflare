@@ -40,19 +40,23 @@ def test_verdict_rules(videos, current, usual, word):
     assert reason
 
 
+@pytest.mark.parametrize(("usual", "current"), [(1000, 1400), (162, 313), (1000, 7500)])
+def test_the_reason_is_the_usual_and_nothing_else(usual, current):
+    assert verdict.of(videos=5, current=current, usual=usual, days=7)[1] == f"usually {usual:,}"
+
+
 @pytest.mark.parametrize(
-    ("usual", "current", "reason"),
+    ("usual", "current", "change"),
     [
-        # A percentage on a big enough base, up to a doubling.
-        (1000, 1400, "Up 40% on its usual week."),
-        (1000, 600, "Down 40% on its usual week."),
-        # Beyond either limit, the two figures.
-        (162, 313, "313 views, usually 162 a week."),
-        (1000, 7500, "7,500 views, usually 1,000 a week."),
+        # A percentage on a big enough base, up to a doubling; beyond either, none.
+        (1000, 1400, 0.4),
+        (1000, 600, -0.4),
+        (162, 313, None),
+        (1000, 7500, None),
     ],
 )
-def test_a_percentage_is_never_inflated(usual, current, reason):
-    assert verdict.of(videos=5, current=current, usual=usual, days=7)[1] == reason
+def test_a_percentage_is_never_inflated(usual, current, change):
+    assert verdict.percent(usual, current) == change
 
 
 def weekly(*views: int) -> dict:
@@ -266,7 +270,7 @@ def test_growing_even_without_its_best_video_stays_growing(database):
     found = one_hit(conn, lore, 4000, 2100)
 
     assert found["verdict"]["word"] == "Growing"
-    assert "Mostly one video: " in found["verdict"]["reason"]
+    assert "mostly one video: " in found["verdict"]["reason"]
 
 
 def test_a_steadily_growing_channel_reads_as_growing(database):
@@ -308,7 +312,7 @@ def test_a_channel_without_a_new_video_says_since_when(database):
 
     since = date.fromtimestamp(NOW - 14 * DAY)
     assert found["verdict"]["word"] == "No new video"
-    assert found["verdict"]["reason"] == f"No new video since {since:%b} {since.day}."
+    assert found["verdict"]["reason"] == f"No new video since {since:%b} {since.day}"
     assert lately["verdict"]["word"] == "Too early"
 
 
@@ -343,7 +347,7 @@ def test_a_rise_that_ends_in_a_fall_says_both(database):
     found = card(conn, lore, videos)
 
     assert found["verdict"]["word"] == "Slowing lately"
-    assert found["verdict"]["reason"] == "Up 66% on its usual week. Slowing since Jun 28."
+    assert found["verdict"]["reason"] == "usually 1,000 · slowing since Jun 28"
 
 
 def test_google_history_gives_the_day_it_can_be_compared(database):

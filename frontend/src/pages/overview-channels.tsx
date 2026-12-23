@@ -49,9 +49,11 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
               <p className="text-sm text-muted-foreground">
                 {/* "No new video since Dec 7" and "Mostly one video: …" say their word themselves. */}
                 {channel.verdict.word !== 'No new video' && channel.verdict.word !== 'Mostly one video' && (
-                  <span className={cn('font-semibold', verdictTone(channel.verdict.word) ?? 'text-foreground')}>{channel.verdict.word}. </span>
+                  <span className={cn('font-semibold', verdictTone(channel.verdict.word) ?? 'text-foreground')}>{channel.verdict.word}</span>
                 )}
-                {channel.verdict.reason}
+                {channel.verdict.word !== 'No new video' && channel.verdict.word !== 'Mostly one video' && ' · '}
+                {/* The word already says it is slowing. */}
+                {channel.verdict.reason.replace(' · slowing since', ' · since')}
               </p>
               <dl className="mt-auto grid grid-cols-2 gap-3">
                 <Figure label={`${NETWORK} views`}>{channel.views === null ? <Missing /> : numbers.format(channel.views)}</Figure>

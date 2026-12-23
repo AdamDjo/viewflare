@@ -499,7 +499,7 @@ def _news(
     silent = latest is not None and now - latest >= verdict.SILENT_DAYS * DAY
     if silent and word in (verdict.TOO_EARLY, verdict.QUIET):
         since = datetime.fromtimestamp(latest, UTC).date()
-        return verdict.NO_NEW_VIDEO, f"No new video since {_date(since)}."
+        return verdict.NO_NEW_VIDEO, f"No new video since {_date(since)}"
     if word not in (verdict.GROWING, verdict.STEADY_WORD, verdict.SLOWING):
         return word, reason
     begin = history.epoch(f"{figures['start']}T00:00:00Z")
@@ -508,21 +508,38 @@ def _news(
     hit = _one_hit(videos, figures["views"], begin, end)
     if hit:
         video, gained = hit
-        said = f"Mostly one video: {video.title}"
+        said = f"mostly one video: {video.title}"
         # Growing only thanks to that video is not the channel growing.
         rest = verdict.word_for(figures["views"] - gained, figures["usual"])
         if word == verdict.GROWING and rest != verdict.GROWING:
-            return verdict.ONE_VIDEO, said
-        reason = f"{reason} {said}"
+            return verdict.ONE_VIDEO, f"Mostly one video: {video.title}"
+        reason = f"{reason} · {said}"
     if word != verdict.SLOWING:
         dropped = verdict.slowing_since(figures["daily_views"])
         if dropped:
-            return verdict.SLOWING_LATELY, f"{reason.rstrip('.')}. Slowing since {_date(dropped)}."
+            return verdict.SLOWING_LATELY, f"{reason} · slowing since {_date(dropped)}"
     return word, reason
 
 
 def _date(day: date) -> str:
     return f"{day:%b} {day.day}"
+
+
+def _about_rises(cards: list[dict], videos: list[Video], now: int) -> dict:
+    """What the top of Overview must know beside the steps: what a rise of views or
+    impressions comes with, and the channels without a new video."""
+    fading = {}
+    for card in cards:
+        reason = card["verdict"]["reason"]
+        if card["verdict"]["word"] == verdict.SLOWING_LATELY:
+            fading[card["id"]] = reason.split(" · ")[-1]
+        elif "ostly one video" in reason:
+            fading[card["id"]] = "mostly one video"
+    latest: dict[int, int] = {}
+    for video in videos:
+        latest[video.channel_id] = max(latest.get(video.channel_id, 0), video.published)
+    silent = {found for found, at in latest.items() if now - at >= verdict.SILENT_DAYS * DAY}
+    return {"fading": fading, "silent": silent}
 
 
 def _card(
@@ -546,7 +563,7 @@ def _card(
     figures = google | {"views_complete": True} if google else _public_figures(videos, now, days)
     change = None
     if not accounts:
-        word, reason = verdict.NO_YOUTUBE, "This channel has no YouTube account."
+        word, reason = verdict.NO_YOUTUBE, "no YouTube account"
     else:
         word, reason = verdict.of(
             videos=len(videos),
@@ -679,10 +696,9 @@ def build(
     moment = _moment(videos, now, days)
     found = None
     if channel_id is None:
-        # A rise of views these channels cannot claim: it is ending, or one video's.
-        unclaimed = (verdict.SLOWING_LATELY, verdict.ONE_VIDEO)
-        slowing = {c["id"] for c in cards if c["verdict"]["word"] in unclaimed}
-        found = growth.highlights(conn, days, moment=moment and moment["video_id"], slowing=slowing)
+        found = growth.highlights(
+            conn, days, moment=moment and moment["video_id"], **_about_rises(cards, videos, now)
+        )
     synced = [a["videos_synced_at"] for a in accounts if a["videos_synced_at"]]
     return {
         # The oldest refresh among the accounts: no figure on the page is older than this.

@@ -45,7 +45,7 @@ export function ChannelGrowth({ id, period }: { id: number; period: Period }) {
         <Card offset="sm" className="min-w-0 self-start p-4 sm:p-5">
           <section aria-labelledby="funnel-title" className="flex flex-col gap-3">
             <h2 id="funnel-title" className="text-sm text-muted-foreground">
-              From thumbnail to subscriber, last {period} days against the {period} before
+              Last {period} days against your usual; rates against the {period} days before
             </h2>
             <FunnelBody channel={channel} />
             {channel.funnel && <HowToRead funnel={channel.funnel} />}
@@ -70,7 +70,7 @@ export function OverviewGrowth({ period, channels }: { period: Period; channels:
   return (
     <div className="flex flex-col gap-6">
       <p className="text-sm text-muted-foreground">
-        Each channel against its own usual, rates against the {period} days before; never against another channel.
+        Each channel against its own usual; rates against the {period} days before.
       </p>
       {shown.length > 0 && (
         <ul className="grid items-start gap-6 lg:grid-cols-2 [&>li:only-child]:col-span-full">
@@ -227,9 +227,8 @@ function Figure({ cell, show, weakest, none = 'Not yet', children }: { none?: st
 function HowToRead({ funnel }: { funnel: Pick<Funnel, 'formats'> }) {
   return (
     <p className="max-w-[75ch] text-sm text-muted-foreground">
-      YouTube figures. "Usually" is the median of the earlier weeks, scaled to the period. The steps don't subtract from each other: impressions come from another Google report, with its own
-      days, and a view from the Shorts feed needs no click.
-      {funnel.formats.includes('shorts') && " A Short's click rate only counts thumbnails seen outside that feed."}
+      YouTube figures. "Usually" is the median week. Steps don't subtract from each other.
+      {funnel.formats.includes('shorts') && ' Shorts click rate: outside the feed only.'}
     </p>
   )
 }

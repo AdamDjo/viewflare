@@ -267,10 +267,8 @@ export type Highlight = {
   format: 'long' | 'shorts' | null
   /** What moved and by how much. */
   title: string
-  previous: string
-  value: string
-  /** What it is compared with: "usual week", "the 28 days before". */
-  against: string
+  /** The figures behind it, ready to read. */
+  figures: string
   step: string | null
   video_id: number | null
   video_title: string | null
