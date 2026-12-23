@@ -13,6 +13,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { api, type ChannelSummary, type PublishingTime } from '@/lib/api'
 import { appHref, type Period } from '@/lib/filter'
 import { day, numbers } from '@/lib/format'
+import { adviceList } from '@/lib/findings'
 import { onSetupSignal } from '@/lib/setup-events'
 import type { Act } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
@@ -40,6 +41,7 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
   // The API answers with every channel when the one asked for is unknown or archived.
   const card = data.channels.length > 0 && data.channels[0].id === id ? data.channels[0] : undefined
   if (!card) return <NoSuchChannel />
+  const shown = card.video ? [card.video.video_id] : []
   return (
     <div className="flex w-full flex-col gap-6">
       <Header card={card} act={act} />
@@ -52,8 +54,8 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
           {
             id: 'advice',
             label: 'Advice',
-            count: insight?.findings.length,
-            content: insight && <Findings channel={insight} />,
+            count: insight && adviceList(insight, shown).length,
+            content: insight && <Findings channel={insight} shown={shown} />,
           },
         ]}
       />
@@ -90,7 +92,14 @@ function Figures({ card, period }: { card: ChannelSummary; period: number }) {
           period={period}
           points={card.daily_views}
           aside={<Verdict verdict={card.verdict} />}
-          trend={<Trend value={card.change} period={period} reason={card.verdict.reason} />}
+          trend={
+            // A rise that is ending is said in full, as on Overview, never as a green figure.
+            <Trend
+              value={card.verdict.word === 'Slowing lately' ? null : card.change}
+              period={period}
+              reason={card.verdict.reason}
+            />
+          }
         >
           {note}.{card.daily_views.length < 2 && ' The daily curve needs 2 days of history.'}
         </ViewsCard>

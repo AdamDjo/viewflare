@@ -154,16 +154,16 @@ def test_overview_reads_only_the_database(tmp_path, fake_youtube):
         body = client.get("/api/overview").json()
 
     assert len(fake_youtube.calls) == calls
-    assert [item["kind"] for item in body["today"]] == ["rising", "sinking", "launch"]
+    assert [item["kind"] for item in body["today"]] == ["rising", "sinking", "problem"]
     cards = {card["name"]: card for card in body["channels"]}
     assert cards["Lore"]["video"]["reason"] == "Rising now: +120 views in 24 h"
-    assert cards["Raid"]["verdict"]["reason"] == "1 of the 3 videos needed to compare."
+    assert cards["Raid"]["verdict"]["reason"] == "No new video since Nov 13."
     lore = cards["Lore"]  # no two periods of history yet: nothing to compare
     assert (lore["source"], lore["change"], lore["net_subscribers"]) == ("public", None, None)
     assert body["updated_at"] is not None
 
 
-def test_today_puts_a_refused_key_first_and_keeps_three_lines(tmp_path, fake_youtube):
+def test_today_puts_a_refused_key_first_and_leaves_new_videos_out(tmp_path, fake_youtube):
     fake_youtube.uploads[LORE] += [
         video_item(f"n{i}", iso(NOW - HOUR), viewCount="1") for i in range(8)
     ]
@@ -179,9 +179,10 @@ def test_today_puts_a_refused_key_first_and_keeps_three_lines(tmp_path, fake_you
         connection.close()
         today = client.get("/api/overview").json()["today"]
 
-    assert len(today) == overview.TODAY_LIMIT
+    assert len(today) <= overview.TODAY_LIMIT
     assert today[0]["title"] == "YouTube refused your API key"
-    assert today[1]["kind"] == "launch"
+    # A video that just came out asks for nothing: it is not on the list.
+    assert "launch" not in [item["kind"] for item in today]
 
 
 @pytest.mark.parametrize(
@@ -275,6 +276,10 @@ def test_filter_channels_flags_the_ones_with_something_to_do(tmp_path, fake_yout
         quiet = add_channel(tmp_path, "Quiet", None)
         add_channel(tmp_path, "Old", None, archived=True)
         client.post("/api/videos/refresh")
+        connection = connect(tmp_path / "viewflare.db")
+        with connection:
+            connection.execute("UPDATE videos SET rising = 1 WHERE platform_id = 'hot'")
+        connection.close()
         menu = client.get("/api/filter-channels").json()
 
     assert [(row["id"], row["needs_look"]) for row in menu] == [(lore, True), (quiet, False)]

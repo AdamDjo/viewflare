@@ -9,13 +9,14 @@ from __future__ import annotations
 import sqlite3
 from bisect import bisect_left
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from viewflare import (
     channel_analytics,
     comments,
     emails,
     features,
+    growth,
     history,
     launches,
     publishing_time,
@@ -33,7 +34,6 @@ BOUNDARY_GAP = 2 * DAY
 END_GAP = DAY
 
 TODAY_LIMIT = 3
-LAUNCH_AGE = 2 * DAY
 SINKING_MAX_AGE = 7 * DAY
 # Younger than this, a handful of views swings the score too much to call a video slow.
 SINKING_MIN_AGE = 6 * HOUR
@@ -231,18 +231,13 @@ def _video_item(kind: str, video: Video, names: dict[int, str], now: int) -> dic
         if video.is_short:
             detail = f"Short · {detail}"
         action = _open_video(video)
-    elif kind == "sinking":
+    else:
         title = f"“{video.title}” is slower than your usual videos"
         detail = (
             f"{_age_text(age)} · {_count(video.views or 0, 'view')}, "
             f"×{video.score:.1f} your normal at this age"
         )
         action = _open_video(video)
-    else:
-        title = f"“{video.title}” is in its first 48 hours"
-        views = "views hidden" if video.views is None else _count(video.views, "view")
-        detail = f"{_age_text(age)} · {views} · watch the hourly curve"
-        action = {"label": "Follow the launch", "href": _video_href(video)}
     return {
         "kind": kind,
         "title": title,
@@ -345,18 +340,12 @@ def _today(
         ),
         key=lambda v: v.score,
     )
-    listed = {v.id for v in rising + sinking + alerted}
-    new = sorted(
-        (v for v in videos if v.id not in listed and 0 <= now - v.published < LAUNCH_AGE),
-        key=lambda v: -v.published,
-    )
     urgent, mild = _problems(accounts, auto_refresh)
     items = list(urgent)
     items += [_launch_item(v, alerts[v.id], names) for v in alerted if not alerts[v.id].above]
     items += [_video_item("rising", video, names, now) for video in rising]
     items += [_launch_item(v, alerts[v.id], names) for v in alerted if alerts[v.id].above]
-    for kind, found in (("sinking", sinking), ("launch", new)):
-        items += [_video_item(kind, video, names, now) for video in found]
+    items += [_video_item("sinking", video, names, now) for video in sinking]
     if to_answer[0]:
         items.append(_comments_item(*to_answer))
     return (items + mild)[:limit]
@@ -462,6 +451,35 @@ def _public_figures(videos: list[Video], now: int, days: int) -> dict:
     }
 
 
+def _news(
+    word: str,
+    reason: str,
+    change: float | None,
+    daily: list,
+    videos: list[Video],
+    now: int,
+    days: int,
+) -> tuple[str, str]:
+    """The verdict, unless something more recent matters more than the two periods."""
+    latest = max((video.published for video in videos), default=None)
+    silent = latest is not None and now - latest >= verdict.SILENT_DAYS * DAY
+    if silent and word in (verdict.TOO_EARLY, verdict.QUIET):
+        since = datetime.fromtimestamp(latest, UTC).date()
+        return verdict.NO_NEW_VIDEO, f"No new video since {_date(since)}."
+    if word in (verdict.GROWING, verdict.STEADY_WORD):
+        since = verdict.slowing_since(daily)
+        if since:
+            before = f"the {days} days before, but slowing since {_date(since)}."
+            if word == verdict.STEADY_WORD or change is None:
+                return verdict.SLOWING_LATELY, f"Level with {before}"
+            return verdict.SLOWING_LATELY, f"Up {change:.0%} on {before}"
+    return word, reason
+
+
+def _date(day: date) -> str:
+    return f"{day:%b} {day.day}"
+
+
 def _card(
     conn: sqlite3.Connection,
     channel: sqlite3.Row,
@@ -497,6 +515,7 @@ def _card(
         compared = word in (verdict.GROWING, verdict.STEADY_WORD, verdict.SLOWING)
         if compared and figures["previous_views"]:
             change = round(figures["views"] / figures["previous_views"] - 1, 3)
+        word, reason = _news(word, reason, change, figures["daily_views"], videos, now, days)
     counts = [account["subscribers"] for account in accounts]
     return {
         "id": channel["id"],
@@ -518,50 +537,6 @@ def _card(
         "subscribers": sum(counts) if counts and None not in counts else None,
         # None until the mailbox was read, and while the feature is off for the channel.
         "unread_emails": channel["emails_unread"] if show_emails else None,
-        # The two periods, when they can be compared; only the total uses them.
-        "compared": (
-            (figures["views"], figures["previous_views"])
-            if accounts and figures["covered"]
-            else None
-        ),
-    }
-
-
-def _total_daily(cards: list[dict]) -> list[list]:
-    """The curves of the channels counted in the views, added up on the days they all have:
-    a day one of them lacks would be a false sum."""
-    curves = [dict(card["daily_views"]) for card in cards]
-    if not curves:
-        return []
-    days = sorted(set.intersection(*(set(curve) for curve in curves)))
-    return [[day, sum(curve[day] for curve in curves)] for day in days]
-
-
-def _total(cards: list[dict]) -> dict:
-    """The channels added up. A figure a channel lacks is never counted as zero: the channel is
-    named instead. Takes `compared` off the cards."""
-    pairs = [(card, card.pop("compared")) for card in cards]
-    viewed = [card for card in cards if card["views"] is not None]
-    subscribed = [card for card in cards if card["net_subscribers"] is not None]
-    compared = [pair for _, pair in pairs if pair is not None]
-    previous = sum(pair[1] for pair in compared)
-    return {
-        "views": sum(card["views"] for card in viewed) if viewed else None,
-        "without_views": [card["name"] for card in cards if card["views"] is None],
-        "daily_views": _total_daily(viewed),
-        # Counted, but the history starts inside the period.
-        "partial_views": [card["name"] for card in viewed if not card["views_complete"]],
-        # Over the same channels on both sides.
-        "change": (
-            round(sum(pair[0] for pair in compared) / previous - 1, 3) if previous else None
-        ),
-        "without_change": [card["name"] for card, pair in pairs if pair is None],
-        "net_subscribers": (
-            sum(card["net_subscribers"] for card in subscribed) if subscribed else None
-        ),
-        "without_net_subscribers": [
-            card["name"] for card in cards if card["net_subscribers"] is None
-        ],
     }
 
 
@@ -657,7 +632,11 @@ def build(
     ]
     # What needs attention first, not the biggest channel: see `verdict.ORDER`.
     cards.sort(key=lambda c: verdict.rank(c["verdict"]["word"], c["change"]))
-    total = _total(cards)
+    moment = _moment(videos, now, days)
+    found = None
+    if channel_id is None:
+        slowing = {c["id"] for c in cards if c["verdict"]["word"] == verdict.SLOWING_LATELY}
+        found = growth.highlights(conn, days, moment=moment and moment["video_id"], slowing=slowing)
     synced = [a["videos_synced_at"] for a in accounts if a["videos_synced_at"]]
     return {
         # The oldest refresh among the accounts: no figure on the page is older than this.
@@ -678,6 +657,8 @@ def build(
                 launch_estimates(conn),
             ),
         ),
-        "total": total | {"video": _moment(videos, now, days)},
+        "moment": moment,
+        # The clearest rise and problem among all channels; None on a single channel.
+        "highlights": found,
         "channels": cards,
     }

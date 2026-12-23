@@ -186,62 +186,57 @@ def test_a_channel_with_too_few_videos_shows_no_percentage(database):
     conn, lore, _ = database
     connect_google(conn, lore, "2026-07-02T10:00:00Z", {day(13): (400, 0, 0), day(0): (0, 0, 0)})
 
-    found = card(conn, lore, [make_video(30 * DAY)])
+    found = card(conn, lore, [make_video(3 * DAY)])
 
     assert (found["verdict"]["word"], found["change"]) == ("Too early", None)
 
 
-def test_the_total_names_the_channels_a_figure_leaves_out():
-    def channel(name, views, net, compared, complete=True):
-        return {
-            "name": name,
-            "views": views,
-            "net_subscribers": net,
-            "compared": compared,
-            "views_complete": complete,
-            "daily_views": [],
-        }
-
-    cards = [
-        channel("Google", 300, 4, (300, 200)),
-        channel("Public", 100, None, None, complete=False),
-        channel("Empty", None, None, None),
-    ]
-
-    total = overview._total(cards)
-
-    assert (total["views"], total["change"], total["net_subscribers"]) == (400, 0.5, 4)
-    assert total["without_views"] == ["Empty"]
-    assert total["partial_views"] == ["Public"]
-    assert total["without_change"] == total["without_net_subscribers"] == ["Public", "Empty"]
-    assert all("compared" not in card for card in cards)
-
-
-def test_a_total_without_any_figure_stays_missing():
-    total = overview._total([])
-
-    assert (total["views"], total["change"], total["net_subscribers"]) == (None, None, None)
-
-
-def test_the_overview_carries_the_total(database):
+def test_a_channel_without_a_new_video_says_since_when(database):
     conn, lore, _ = database
-    connect_google(conn, lore, "2026-07-02T10:00:00Z", {day(13): (400, 0, 0), day(0): (200, 3, 1)})
-    auto = {"enabled": True, "off_reason": None, "last_run": None, "next_run_at": None}
 
-    found = overview.build(conn, auto, NOW, days=7)
+    found = card(conn, lore, [make_video(30 * DAY), make_video(14 * DAY, id=2)])
+    lately = card(conn, lore, [make_video(13 * DAY)])
 
-    assert (found["total"]["views"], found["total"]["net_subscribers"]) == (200, 2)
-    assert found["total"]["without_net_subscribers"] == ["Other"]
-    assert all("compared" not in channel for channel in found["channels"])
+    since = date.fromtimestamp(NOW - 14 * DAY)
+    assert found["verdict"]["word"] == "No new video"
+    assert found["verdict"]["reason"] == f"No new video since {since:%b} {since.day}."
+    assert lately["verdict"]["word"] == "Too early"
 
 
-def test_a_verdict_that_waits_says_until_when():
-    word, reason = verdict.of(
-        videos=5, current=1, previous=1, covered=False, days=28, ready=date(2026, 7, 9)
+def series(*views: int) -> list:
+    return [[day(back), found] for back, found in zip(range(len(views))[::-1], views, strict=True)]
+
+
+@pytest.mark.parametrize(
+    ("daily", "since"),
+    [
+        # The last three days are all under half of a usual day.
+        (series(100, 100, 120, 110, 40, 30, 20), END - timedelta(days=2)),
+        # One day back up: ordinary noise, not a fall.
+        (series(100, 100, 120, 110, 40, 60, 20), None),
+        (series(100, 100, 120, 110, 100, 90, 20), None),
+        # Too few views for a usual day, or too few days.
+        (series(12, 10, 14, 11, 1, 0, 0), None),
+        (series(100, 100, 100, 1, 1, 1), None),
+    ],
+)
+def test_a_fall_at_the_end_of_a_period(daily, since):
+    assert verdict.slowing_since(daily) == since
+
+
+def test_a_rise_that_ends_in_a_fall_says_both(database):
+    conn, lore, _ = database
+    rows = {day(13): (100, 0, 0)}
+    rows |= {day(back): (400 if back > 2 else 20, 0, 0) for back in range(7)}
+    connect_google(conn, lore, "2026-07-02T10:00:00Z", rows)
+    videos = [make_video(30 * DAY, id=number) for number in range(3)]
+
+    found = card(conn, lore, videos)
+
+    assert found["verdict"]["word"] == "Slowing lately"
+    assert found["verdict"]["reason"] == (
+        "Up 1560% on the 7 days before, but slowing since Jun 28."
     )
-
-    assert word == "Too early"
-    assert reason == "Not enough history to compare 28 days yet. Possible from Jul 9."
 
 
 def test_google_history_gives_the_day_it_can_be_compared(database):
@@ -253,12 +248,13 @@ def test_google_history_gives_the_day_it_can_be_compared(database):
     assert found["comparable_from"] == END + timedelta(days=3)
 
 
-def test_total_curve_only_adds_days_every_counted_channel_has() -> None:
-    cards = [
-        {"daily_views": [["2026-01-01", 5], ["2026-01-02", 7]]},
-        {"daily_views": [["2026-01-02", 3], ["2026-01-03", 9]]},
-    ]
+def test_overview_carries_highlights_only_across_all_channels(database):
+    conn, lore, _ = database
+    auto = {"enabled": True, "off_reason": None, "last_run": None, "next_run_at": None}
 
-    assert overview._total_daily(cards) == [["2026-01-02", 10]]
-    assert overview._total_daily([*cards, {"daily_views": []}]) == []
-    assert overview._total_daily([]) == []
+    everything = overview.build(conn, auto, NOW, days=7)
+    one = overview.build(conn, auto, NOW, days=7, channel_id=1)
+
+    assert everything["highlights"] == {"compared": False, "works": None, "fix": None}
+    assert "moment" in everything and "total" not in everything
+    assert one["highlights"] is None

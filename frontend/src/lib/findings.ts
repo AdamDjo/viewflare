@@ -34,15 +34,23 @@ const DIAGNOSES = {
   },
 } as const
 
+/** What to repeat, only when the strong videos share something there is a choice about. */
+function repeat(finding: Extract<InsightFinding, { kind: 'best' }>) {
+  if (finding.common === 'Shorts') return finding.mixed ? 'Make another Short.' : null
+  return finding.common ? 'Keep your next video at that length.' : null
+}
+
 /** A finding in three parts: what, the number against the usual, and the next step. */
-export function adviceOf(finding: InsightFinding): Advice {
+export function adviceOf(finding: InsightFinding, shown: number[] = []): Advice | null {
   if (finding.kind === 'best') {
-    const [video] = finding.videos
+    // A video already the message of a card above is not said a second time.
+    const video = finding.videos.find((item) => !shown.includes(item.video_id))
+    if (!video) return null
     const common = finding.common === 'Shorts' ? 'Shorts' : finding.common?.toLowerCase()
     return {
       finding: common ? `Your strongest recent uploads are ${common}.` : 'A recent video is ahead of your usual views.',
       number: `The best one has ${usualViews(video.score)}.`,
-      step: 'Make another one along the same lines.',
+      step: repeat(finding),
       videoId: video.video_id,
       videoTitle: video.title,
       works: true,
@@ -62,6 +70,14 @@ export function adviceOf(finding: InsightFinding): Advice {
   }
 }
 
+/** A channel's findings, without the videos in `shown`. */
+export function adviceList(channel: InsightChannel, shown: number[]): Advice[] {
+  return channel.findings.map((finding) => adviceOf(finding, shown)).filter((item) => item !== null)
+}
+
+/** For a channel whose only findings are already said by a card above. */
+export const NOTHING_ELSE = 'No other advice for now.'
+
 /** Why a channel has few findings or none; null when nothing needs saying. */
 export function findingsNote(channel: InsightChannel): string | null {
   if (channel.studio_state === 'no_youtube') return 'Link a YouTube account in Settings to get advice.'
@@ -71,5 +87,5 @@ export function findingsNote(channel: InsightChannel): string | null {
   if (channel.studio_state === 'partial') return 'Some videos are missing click and watch figures.'
   return channel.findings.length
     ? null
-    : 'No advice yet. It comes once 4 videos of the same type (Short or long) and similar age can be compared.'
+    : 'No advice yet. It comes once 6 videos of the same type (Short or long) and similar age can be compared.'
 }

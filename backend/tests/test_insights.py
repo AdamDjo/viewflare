@@ -26,6 +26,7 @@ def _seed(conn, channel_id):
         ("Best", 50, 0.10, 300, 2.4),
         ("Runner up", 50, 0.10, 300, 1.8),
         ("Typical", 50, 0.10, 300, 1.0),
+        ("Usual", 50, 0.10, 300, 1.0),
     ):
         video = conn.execute(
             "INSERT INTO videos (account_id, platform_id, title, published_at, views, "
@@ -112,11 +113,20 @@ def test_gaps_and_reconnect_stay_unknown(tmp_path):
 
 
 def test_diagnosis_keeps_only_first_weaker_step_and_compares_its_own_peers():
-    videos = [make_video(5 * DAY, id=i) for i in range(1, 5)]
-    videos += [make_video(5 * DAY, id=5, duration=60), make_video(5 * DAY, id=6, account_id=2)]
+    videos = [make_video(5 * DAY, id=i) for i in range(1, 7)]
+    videos += [make_video(5 * DAY, id=7, duration=60), make_video(5 * DAY, id=8, account_id=2)]
     metrics = {video.id: insights.Metrics(300, 0.09, 0.4) for video in videos}
     metrics[1] = insights.Metrics(10, None, 0.02)
     enabled = dict.fromkeys(insights.DIAGNOSTICS, True)
     [(_, finding)] = insights._diagnoses(videos, metrics, enabled, NOW)
-    assert (finding["kind"], finding["peers"]) == ("reach", 3)
-    assert insights._diagnoses(videos[:3], metrics, enabled, NOW) == []
+    assert (finding["kind"], finding["peers"]) == ("reach", 5)
+    assert insights._diagnoses(videos[:5], metrics, enabled, NOW) == []
+
+
+def test_a_short_gets_no_finding_about_its_click_rate():
+    videos = [make_video(5 * DAY, id=i, duration=60) for i in range(1, 7)]
+    metrics = {video.id: insights.Metrics(300, 0.09, 0.4) for video in videos}
+    metrics[1] = insights.Metrics(300, 0.01, 0.4)
+    enabled = dict.fromkeys(insights.DIAGNOSTICS, True)
+
+    assert insights._diagnoses(videos, metrics, enabled, NOW) == []

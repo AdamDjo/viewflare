@@ -47,7 +47,10 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
                 </div>
               </div>
               <p className="text-sm text-muted-foreground">
-                <span className={cn('font-semibold', verdictTone(channel.verdict.word) ?? 'text-foreground')}>{channel.verdict.word}.</span>{' '}
+                {/* "No new video since Dec 7" says its word itself. */}
+                {channel.verdict.word !== 'No new video' && (
+                  <span className={cn('font-semibold', verdictTone(channel.verdict.word) ?? 'text-foreground')}>{channel.verdict.word}. </span>
+                )}
                 {channel.verdict.reason}
               </p>
               <dl className="mt-auto grid grid-cols-2 gap-3">
@@ -58,7 +61,10 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
               </dl>
               {/* The verdict's reason already says why there is no change. */}
               <div className="flex min-h-6 items-center">
-                {channel.change !== null && <Trend value={channel.change} period={period} reason="" />}
+                {/* A rise that is ending gets no green chip. */}
+                {channel.change !== null && channel.verdict.word !== 'Slowing lately' && (
+                  <Trend value={channel.change} period={period} reason="" />
+                )}
               </div>
               <Sparkline points={channel.daily_views} />
             </Card>

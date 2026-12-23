@@ -24,8 +24,9 @@ TOO_EARLY = "Too early"
 # The words that ask for a look at the video.
 LOOK = (FEW_CLICKS, LOW_WATCH, SLOW)
 
-# A video needs this many others of its format before there is a "usual" to compare with.
-MIN_PEERS = 3
+# A video needs this many others of its format before there is a "usual" to compare with:
+# the same as its score, so the words Strong and Slow never rest on three videos.
+MIN_PEERS = history.SCORE_MIN_PEERS
 # Younger than this, a handful of views decides everything.
 MIN_AGE = 6 * history.HOUR
 # Past this age a video has had most of its views: its total compares with other settled ones.
@@ -134,12 +135,8 @@ def of(video: Video, peers: list[Video]) -> Verdict:
     if views <= SLOW_SHARE:
         return Verdict(SLOW, f"Far fewer views than {others}.", number)
     if views >= STRONG_SHARE:
-        return Verdict(
-            STRONG,
-            f"Far more views than {others}.",
-            number,
-            "Make another one along the same lines.",
-        )
+        # No next step: one strong video does not say what to repeat.
+        return Verdict(STRONG, f"Far more views than {others}.", number)
     return Verdict(NORMAL, f"About as many views as {others}.", number)
 
 

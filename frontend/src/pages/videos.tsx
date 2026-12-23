@@ -88,7 +88,7 @@ export function VideosPage({ filter }: { filter: Filter }) {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
       <RefreshBar list={list} channel={channel} failure={failure} refreshing={refreshing} onRefresh={refreshVideos} />
-      <Filters query={query} chips={list.chips} onChange={update} />
+      <Filters query={query} chips={list.chips} has24h={list.has_24h} onChange={update} />
       <VideoTable list={list} query={query} onSort={(sort, order) => update({ sort, order })} />
       <Pager list={list} onPage={(next) => update({ page: next })} />
     </div>
@@ -208,10 +208,12 @@ function nextRun(iso: string | null) {
 function Filters({
   query,
   chips,
+  has24h,
   onChange,
 }: {
   query: Query
   chips: VideoList['chips']
+  has24h: boolean
   onChange: (change: Partial<LocalQuery>) => void
 }) {
   // Search as you type, once typing pauses.
@@ -237,7 +239,8 @@ function Filters({
       </div>
       {/* Pressing the pressed chip again shows every video. */}
       <div role="group" aria-label="Show only" className="flex flex-wrap items-center gap-1">
-        {CHIPS.map((chip) => {
+        {/* Rising needs a 24-hour figure; a pressed chip stays, to be released. */}
+        {CHIPS.filter((chip) => has24h || chip.value !== 'rising' || query.show === 'rising').map((chip) => {
           const pressed = query.show === chip.value
           return (
             <Button
@@ -355,6 +358,8 @@ function VideoTable({
       </p>
     )
   }
+  // A column no listed video can fill is left out until one can.
+  const columns = COLUMNS.filter((column) => list.has_24h || column.sort !== 'views_24h')
   const showChannel = query.channel_id === undefined && list.channels.length > 1
   const google = new Map(list.channels.flatMap((channel) => channel.accounts.map((account) => [account.id, account.google])))
   const header = (sort: VideoSort | undefined, label: string, numeric: boolean, show: string) => {
@@ -396,12 +401,12 @@ function VideoTable({
           <thead>
             <tr className="border-b border-border text-muted-foreground">
               {header('published', 'Video', false, '')}
-              {COLUMNS.map((column) => header(column.sort, column.label, true, column.show))}
+              {columns.map((column) => header(column.sort, column.label, true, column.show))}
             </tr>
           </thead>
           <tbody>
             {list.videos.map((video) => (
-              <VideoRow key={video.id} video={video} google={google.get(video.account_id)} showChannel={showChannel} />
+              <VideoRow key={video.id} columns={columns} video={video} google={google.get(video.account_id)} showChannel={showChannel} />
             ))}
           </tbody>
         </table>
@@ -410,7 +415,17 @@ function VideoTable({
   )
 }
 
-function VideoRow({ video, google, showChannel }: { video: Video; google: GoogleState | undefined; showChannel: boolean }) {
+function VideoRow({
+  columns,
+  video,
+  google,
+  showChannel,
+}: {
+  columns: Column[]
+  video: Video
+  google: GoogleState | undefined
+  showChannel: boolean
+}) {
   const page = appHref(`#/videos/${video.id}`)
   return (
     <tr
@@ -452,7 +467,7 @@ function VideoRow({ video, google, showChannel }: { video: Video; google: Google
           </span>
         </div>
       </td>
-      {COLUMNS.map((column) => (
+      {columns.map((column) => (
         <td key={column.label} className={cn('py-2 pl-3 text-right whitespace-nowrap', column.show)}>
           {column.cell(video, google)}
         </td>

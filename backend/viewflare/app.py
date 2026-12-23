@@ -359,7 +359,8 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
     # What each chip keeps of the videos matching the channel, the period and the search,
     # so its count is what a click on it shows.
     matching = conn.execute(
-        f"SELECT id, {history.IS_SHORT_SQL} AS short, ({_FRESH}) AND videos.rising AS rising "
+        f"SELECT id, {history.IS_SHORT_SQL} AS short, ({_FRESH}) AND videos.rising AS rising, "
+        f"{VIEWS_24H} IS NOT NULL AS has_day "
         f"FROM videos WHERE {' AND '.join(where)}",
         params,
     ).fetchall()
@@ -422,6 +423,8 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         "channels": channels,
         "videos": found,
         "total": total,
+        # Whether any video of this channel, period and search has a 24-hour figure.
+        "has_24h": any(row["has_day"] for row in matching),
         "chips": {name: len(ids) for name, ids in chips.items()},
         "page": query.page,
         "per_page": query.per_page,

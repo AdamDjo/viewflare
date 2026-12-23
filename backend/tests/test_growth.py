@@ -440,3 +440,126 @@ def test_an_unknown_channel_gives_nothing_and_the_period_is_checked(client, db):
     db.channel()
     assert growth(client, 999) == []
     assert client.get("/api/growth", params={"period": "14"}).status_code == 422
+
+
+def shown(db, account, key, previous: tuple[int, float], current: tuple[int, float]) -> None:
+    """One video's impressions and click rate, on the last day of each period."""
+    db.reach(account, key, 7, *previous)
+    db.reach(account, key, 0, *current)
+
+
+def reach_history(db, account) -> None:
+    db.reach(account, "seen", 14, 1, 0)
+
+
+def overview(client, period="7") -> dict:
+    response = client.get("/api/overview", params={"period": period})
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_a_short_shows_its_click_rate_and_is_never_judged_on_it(client, db):
+    channel, account = db.channel()
+    db.video(account, "s", 3, format="short")
+    reach_history(db, account)
+    shown(db, account, "s", (2000, 0.08), (2000, 0.02))
+    two_weeks(db, account, previous={"views": 100}, current={"views": 100}, format="short")
+
+    card = only(client, channel)
+    cell = card["funnel"]["steps"]["clicked"]["shorts"]
+
+    assert (cell["value"], cell["previous"], cell["change"]) == (0.02, 0.08, None)
+    assert card["funnel"]["weakest"] is None
+    assert card["actions"] == []
+
+
+@pytest.mark.parametrize(("rate", "change"), [(0.022, None), (0.023, -0.4894)])
+def test_a_click_rate_is_compared_only_on_enough_clicks(client, db, rate, change):
+    # 2000 impressions in both periods; the later one holds 44 clicks, then 46.
+    channel, account = db.channel()
+    db.video(account, "a", 12)
+    reach_history(db, account)
+    shown(db, account, "a", (2000, 0.045), (2000, rate))
+
+    cell = only(client, channel)["funnel"]["steps"]["clicked"]["long"]
+
+    assert cell["change"] == (None if change is None else pytest.approx(change, abs=1e-3))
+
+
+def test_a_fall_that_one_video_explains_names_it_and_spares_the_channel(client, db):
+    channel, account = db.channel()
+    db.video(account, "good", 20)
+    db.video(account, "bad", 3)
+    reach_history(db, account)
+    shown(db, account, "good", (2000, 0.05), (2000, 0.05))
+    db.reach(account, "bad", 0, 6000, 0.01)
+
+    card = only(client, channel)
+
+    assert card["funnel"]["weakest"] is None
+    assert card["funnel"]["summary"] == (
+        "The lower click rate of long videos comes from one video, “Video bad”, "
+        "not from the channel."
+    )
+    (action,) = [a for a in card["actions"] if not a["works"]]
+    assert action["videoTitle"] == "Video bad"
+    assert "the others: 5.0%" in action["number"]
+    fix = overview(client)["highlights"]["fix"]
+    assert (fix["video_title"], fix["title"]) == ("Video bad", "Click rate of long videos down 60%")
+
+
+def test_a_rate_that_fell_while_more_was_shown_and_clicks_held_is_not_weak(client, db):
+    channel, account = db.channel()
+    db.video(account, "a", 20)
+    db.video(account, "b", 20)
+    reach_history(db, account)
+    for key in ("a", "b"):
+        shown(db, account, key, (2000, 0.05), (4000, 0.03))
+
+    funnel = only(client, channel)["funnel"]
+
+    assert funnel["weakest"] is None
+    assert funnel["summary"].startswith("No step is called weak: the click rate fell")
+
+
+def test_overview_gives_the_clearest_rise_and_problem_of_all_channels(client, db):
+    _, up = db.channel("Up")
+    _, down = db.channel("Down")
+    two_weeks(db, up, previous={"views": 100}, current={"views": 300})
+    two_weeks(db, down, previous={"views": 1000}, current={"views": 400})
+
+    found = overview(client)["highlights"]
+
+    assert found["compared"] is True
+    assert (found["works"]["channel"], found["works"]["title"]) == (
+        "Up",
+        "Views of long videos up 200%",
+    )
+    assert (found["works"]["previous"], found["works"]["value"]) == ("100", "300")
+    assert (found["fix"]["channel"], found["fix"]["title"]) == (
+        "Down",
+        "Views of long videos down 60%",
+    )
+    # Nothing says what to do about views that fell with as many uploads.
+    assert found["fix"]["step"] is None
+
+
+def test_overview_stays_quiet_without_enough_to_compare(client, db):
+    _, account = db.channel()
+    two_weeks(db, account, previous={"views": 10}, current={"views": 30})
+
+    assert overview(client)["highlights"] == {"compared": False, "works": None, "fix": None}
+
+
+def test_a_rise_that_is_ending_is_not_what_works(client, db):
+    _, account = db.channel()
+    for number in range(3):
+        db.video(account, f"v{number}", 40)
+    db.days(account, 14)
+    db.days(account, 10, views=100)
+    for back in range(7):
+        db.days(account, back, views=400 if back > 2 else 20)
+
+    found = overview(client)["highlights"]
+
+    assert found["works"] is None

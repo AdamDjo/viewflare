@@ -2,12 +2,12 @@ import { AdviceBody } from '@/components/advice'
 import { Card } from '@/components/ui/card'
 import type { InsightChannel } from '@/lib/api'
 import { appHref } from '@/lib/filter'
-import { adviceOf, findingsNote, type Advice } from '@/lib/findings'
+import { adviceList, findingsNote, NOTHING_ELSE, type Advice } from '@/lib/findings'
 
 /** Everything the figures say about one channel's recent videos: what to fix, what works. */
-export function Findings({ channel }: { channel: InsightChannel }) {
-  const note = findingsNote(channel)
-  const advice = channel.findings.map(adviceOf)
+export function Findings({ channel, shown }: { channel: InsightChannel; /** Videos the page already speaks of. */ shown: number[] }) {
+  const advice = adviceList(channel, shown)
+  const note = findingsNote(channel) ?? (advice.length ? null : NOTHING_ELSE)
   return (
     <>
       <p className="text-sm text-muted-foreground">YouTube videos of the last 30 days.</p>

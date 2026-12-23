@@ -6,7 +6,7 @@ import { Card } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { ChannelSummary, InsightChannel } from '@/lib/api'
 import { appHref } from '@/lib/filter'
-import { adviceOf, findingsNote } from '@/lib/findings'
+import { adviceList, findingsNote, NOTHING_ELSE } from '@/lib/findings'
 
 /**
  * The one thing that matters most for each channel: what to fix before what works. A channel
@@ -17,7 +17,10 @@ export function AdviceList({
   insights,
   status,
   onRetry,
+  shown,
 }: {
+  /** Videos the cards above already speak of. */
+  shown: number[]
   channels: ChannelSummary[]
   insights: InsightChannel[]
   status: string
@@ -37,13 +40,15 @@ export function AdviceList({
   const rows = channels.flatMap((channel) => {
     const insight = insights.find((item) => item.id === channel.id)
     if (!insight) return []
-    const advice = insight.findings.map(adviceOf)
+    const advice = adviceList(insight, shown)
     const main = advice.find((item) => !item.works) ?? advice[0]
     // Beside something to fix, also what works, so it can be repeated.
     const working = main && !main.works ? advice.find((item) => item.works) : undefined
-    return [{ channel, main, working, note: findingsNote(insight) }]
+    return [{ channel, main, working, note: findingsNote(insight) ?? NOTHING_ELSE }]
   })
-  const advised = rows.filter((row) => row.main).sort((a, b) => Number(a.main.works) - Number(b.main.works))
+  const advised = rows
+    .flatMap(({ main, ...row }) => (main ? [{ ...row, main }] : []))
+    .sort((a, b) => Number(a.main.works) - Number(b.main.works))
   const waiting = rows.filter((row) => !row.main)
   return (
     <>

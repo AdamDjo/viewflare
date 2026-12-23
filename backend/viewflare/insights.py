@@ -120,7 +120,14 @@ def _diagnoses(
             peers = [metrics[other.id] for other in group if other.id != video.id]
             comparisons = (
                 ("reach", REACH, own.shown, [peer.shown for peer in peers], 15),
-                ("clicks", CLICKS, own.clicked, [peer.clicked for peer in peers], 0.01),
+                # A Short is met in the feed: its click rate gives no finding.
+                (
+                    "clicks",
+                    CLICKS,
+                    None if video.is_short else own.clicked,
+                    [peer.clicked for peer in peers],
+                    0.01,
+                ),
                 ("watch", WATCH, own.watched, [peer.watched for peer in peers], 0.08),
             )
             candidates = []
@@ -182,6 +189,8 @@ def _best(videos: list[overview.Video], now: int) -> dict | None:
     return {
         "kind": "best",
         "common": common if count >= 2 else None,
+        # Whether there is another format to choose from: else "make a Short" says nothing.
+        "mixed": len({video.is_short for video in videos}) > 1,
         "videos": [
             {"title": video.title, "url": video.url, "video_id": video.id, "score": video.score}
             for video in top

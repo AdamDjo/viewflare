@@ -26,6 +26,9 @@ MOVE = verdict.STEADY
 MIN_IMPRESSIONS = 200
 MIN_VIEWS = verdict.MIN_VIEWS
 MIN_SUBSCRIBERS = 10
+# Clicks both periods need before a change of click rate is more than chance: a count of n
+# swings by about 1/sqrt(n) on its own, which is MOVE (15 %) at 45.
+MIN_CLICKS = 45
 # Below this many impressions there is no click rate to speak of; a video also needs this much
 # before it can be given as the example.
 MIN_VIDEO_IMPRESSIONS = 100
@@ -204,13 +207,18 @@ def _reach(conn: sqlite3.Connection, accounts: list[int], window: Window) -> tup
     return totals, by_video
 
 
+def _rated_clicks(reach: dict | None, kind: str) -> list[float]:
+    return [part[1] for part in reach[kind]] if reach else [0, 0]
+
+
 def _funnel(
     conn: sqlite3.Connection,
     accounts: list[int],
     views_window: Window | None,
     reach_window: Window | None,
-) -> tuple[dict, dict, dict]:
-    """The steps per format, the net subscribers, and the reach per video."""
+) -> tuple[dict, dict, dict, list[float]]:
+    """The steps per format, the net subscribers, the reach per video, and the clicks of long
+    videos in both periods."""
     days = _analytics(conn, accounts, views_window) if views_window else None
     reach, by_video = _reach(conn, accounts, reach_window) if reach_window else (None, {})
     steps: dict[str, dict] = {"shown": {}, "clicked": {}, "views": {}, "watched": {}}
@@ -227,12 +235,19 @@ def _funnel(
             ]
             clicks = reach[kind][1][1]
         steps["shown"][kind] = _cell(shown, reach_window, (shown[0] or 0) >= MIN_IMPRESSIONS)
-        steps["clicked"][kind] = _cell(
+        clicked = _cell(
             rate,
             reach_window,
-            min(value or 0 for value in shown) >= MIN_IMPRESSIONS,
+            min(value or 0 for value in shown) >= MIN_IMPRESSIONS
+            and min(_rated_clicks(reach, kind)) >= MIN_CLICKS,
             clicks=clicks,
         )
+        if kind == "shorts":
+            # A Short is met in the feed, where nothing is clicked: its rate is shown, never
+            # judged. Its "was" stays, without a change.
+            earlier = rate[0] if reach_window and reach_window.covered else None
+            clicked |= {"previous": earlier, "change": None}
+        steps["clicked"][kind] = clicked
         rows = [
             [r for r in part if r["format"] == ANALYTICS_FORMATS[kind]] for part in days or ([], [])
         ]
@@ -251,7 +266,7 @@ def _funnel(
             lost = _sum([r["subscribers_lost"] for r in part])
             net[index] = None if gained is None or lost is None else gained - lost
     subscribers = _cell(net, views_window, (net[0] or 0) >= MIN_SUBSCRIBERS)
-    return steps, subscribers, by_video
+    return steps, subscribers, by_video, _rated_clicks(reach, "long")
 
 
 STEP_NAMES = {
@@ -283,13 +298,87 @@ def _name(step: str, kind: str | None) -> str:
     return STEP_NAMES[step] + (f" of {NOUNS[kind]}" if kind else "")
 
 
-def _summary(moves: list, days: int) -> str:
+@dataclass
+class Move:
+    """A step that rose or fell, and what may be concluded from it."""
+
+    change: float
+    step: str
+    format: str | None
+    cell: dict
+    # The one video a fall of the click rate comes from, with the rate of all the others.
+    video: Video | None = None
+    rest: float | None = None
+    # The click rate fell only because many more thumbnails were shown, and clicks held.
+    spread: bool = False
+
+    @property
+    def weak(self) -> bool:
+        """Whether this fall is the channel's, and may be called its weak step."""
+        return self.change <= -MOVE and self.video is None and not self.spread
+
+
+def _one_video(
+    cell: dict, videos: list[Video], by_video: dict
+) -> tuple[Video, float | None] | tuple[None, None]:
+    """The video a fall of the click rate comes from: without it, the rate of the others has
+    not fallen by MOVE, or there are too few impressions left to speak of one."""
+    long = [v for v in videos if v.format == "long" and v.platform_id in by_video]
+    if not long:
+        return None, None
+    shown = sum(by_video[v.platform_id][0] for v in long)
+    clicks = sum(by_video[v.platform_id][1] for v in long)
+
+    def without(video: Video) -> tuple[int, float]:
+        rest = shown - by_video[video.platform_id][0]
+        return rest, (clicks - by_video[video.platform_id][1]) / rest if rest else 0.0
+
+    best = max(long, key=lambda v: without(v)[1])
+    rest, rate = without(best)
+    if by_video[best.platform_id][1] / by_video[best.platform_id][0] >= clicks / shown:
+        return None, None
+    if rest < MIN_VIDEO_IMPRESSIONS:
+        few = by_video[best.platform_id][0] > rest
+        return (best, None) if few else (None, None)
+    return (best, rate) if rate > cell["previous"] * (1 - MOVE) else (None, None)
+
+
+def _conclusions(
+    steps: dict, subscribers: dict, videos: list[Video], by_video: dict, clicks: list[float]
+) -> list[Move]:
+    """Every step that can be compared, the worst first."""
+    found = []
+    for change, step, kind, cell in _moves(steps, subscribers):
+        move = Move(change, step, kind, cell)
+        if step == "clicked" and change <= -MOVE:
+            move.video, move.rest = _one_video(cell, videos, by_video)
+            reach = steps["shown"][kind]["change"]
+            move.spread = reach is not None and reach >= MOVE and clicks[1] >= clicks[0]
+        found.append(move)
+    return found
+
+
+def _summary(moves: list[Move], days: int) -> str:
     if not moves:
         return "Not enough to compare yet, so no step is called weak."
-    change, step, kind, _ = moves[0]
-    if change > -MOVE:
-        return f"No step that can be compared fell by {MOVE:.0%} or more."
-    return f"Weakest step: {_name(step, kind)}, down {-change:.0%} on the {days} days before."
+    weak = next((move for move in moves if move.weak), None)
+    if weak:
+        return (
+            f"Weakest step: {_name(weak.step, weak.format)}, down {-weak.change:.0%} "
+            f"on the {days} days before."
+        )
+    one = next((move for move in moves if move.video), None)
+    if one:
+        return (
+            f"The lower {_name(one.step, one.format)} comes from one video, "
+            f"“{one.video.title}”, not from the channel."
+        )
+    if any(move.spread for move in moves):
+        return (
+            "No step is called weak: the click rate fell while more thumbnails were shown "
+            "and clicks held."
+        )
+    return f"No step that can be compared fell by {MOVE:.0%} or more."
 
 
 def _figure(step: str, value: float) -> str:
@@ -382,7 +471,7 @@ def _action(
             f"{against}. This one: {video.watched:.0f}%.",
             "Find where viewers leave it, and tighten that part in the next one."
             if fell
-            else "See what keeps viewers watching it, and do it again.",
+            else "Open its retention curve to see where viewers stay.",
             not fell,
         )
     known = [v for v in recent if v.subscribers]
@@ -393,29 +482,52 @@ def _action(
         video,
         f"{'Fewer' if fell else 'More'} net subscribers than before.",
         f"{against}. This one brought the most of your new videos: {video.subscribers:,}.",
-        "Make another one on the same subject.",
+        "Make another one on the same subject." if fell else None,
         not fell,
     )
 
 
+def _explained(move: Move, by_video: dict, days: int) -> dict:
+    """The advice about the one video a fall of the click rate comes from."""
+    shown, clicks = by_video[move.video.platform_id]
+    number = (
+        f"{_figure('clicked', move.cell['value'])} against "
+        f"{_figure('clicked', move.cell['previous'])} in the {days} days before. "
+        f"This one: {clicks / shown:.1%} on {shown:,} impressions"
+    )
+    number += f"; the others: {move.rest:.1%}." if move.rest is not None else "."
+    return _advice(
+        move.video,
+        f"One video pulls down the click rate of your {NOUNS[move.format]}.",
+        number,
+        "Give this one a new thumbnail or title first.",
+        False,
+    )
+
+
 def _actions(
-    moves: list,
+    moves: list[Move],
     days: int,
     videos: list[Video],
     by_video: dict,
     views_window: Window | None,
     reach_window: Window | None,
-) -> list[dict]:
+) -> list[tuple[Move, dict]]:
     """At most ACTIONS next steps: the falls first, the worst first, then what rose."""
-    falls = [move for move in moves if move[0] <= -MOVE]
-    rises = [move for move in reversed(moves) if move[0] >= MOVE]
-    found: list[dict] = []
-    for change, step, kind, cell in falls + rises:
-        window = reach_window if step in ("shown", "clicked") else views_window
-        action = _action(change, step, kind, cell, days, videos, by_video, window)
+    falls = [move for move in moves if move.weak or move.video]
+    rises = [move for move in reversed(moves) if move.change >= MOVE]
+    found: list[tuple[Move, dict]] = []
+    for move in falls + rises:
+        if move.video:
+            action = _explained(move, by_video, days)
+        else:
+            window = reach_window if move.step in ("shown", "clicked") else views_window
+            action = _action(
+                move.change, move.step, move.format, move.cell, days, videos, by_video, window
+            )
         # One next step per video: two about the same one would read as the same advice.
-        if action and all(action["videoId"] != other["videoId"] for other in found):
-            found.append(action)
+        if action and all(action["videoId"] != other["videoId"] for _, other in found):
+            found.append((move, action))
     return found[:ACTIONS]
 
 
@@ -498,7 +610,8 @@ def _channel(
     accounts: list[sqlite3.Row],
     enabled: dict[str, bool],
     days: int,
-) -> dict:
+) -> tuple[dict, list[Move], list[tuple[Move, dict]]]:
+    """The card of one channel, with its moves and next steps for the Overview."""
     ids = [account["id"] for account in accounts]
     connected = bool(accounts) and all(account["connected"] for account in accounts)
     card = {
@@ -512,24 +625,22 @@ def _channel(
         "sources": None,
     }
     if not accounts:
-        return card | {"state": "no_youtube"}
+        return card | {"state": "no_youtube"}, [], []
     videos = _videos(conn, ids)
     studio_on = enabled[channel_analytics.FEATURE]
     if studio_on and not connected:
-        return card | {"state": "connect"}
+        return card | {"state": "connect"}, [], []
     card["sources"] = _sources(conn, channel["id"], ids, videos, days, enabled)
     if not studio_on:
-        return card | {"state": "off"}
+        return card | {"state": "off"}, [], []
     found = channel_analytics.window(conn, ids, days)
     views_window = Window(*found) if found else None
     reach_window = _reach_window(conn, "video_reach_days", ids, days)
     if not (views_window or reach_window):
-        return card | {"state": "waiting"}
-    steps, subscribers, by_video = _funnel(conn, ids, views_window, reach_window)
-    moves = _moves(steps, subscribers)
-    weakest = None
-    if moves and moves[0][0] <= -MOVE:
-        weakest = {"step": moves[0][1], "format": moves[0][2]}
+        return card | {"state": "waiting"}, [], []
+    steps, subscribers, by_video, clicks = _funnel(conn, ids, views_window, reach_window)
+    moves = _conclusions(steps, subscribers, videos, by_video, clicks)
+    weak = next((move for move in moves if move.weak), None)
     card["funnel"] = {
         # A format without a single view or impression in these days has no column.
         "formats": [
@@ -539,16 +650,16 @@ def _channel(
         ],
         "steps": steps,
         "subscribers": subscribers,
-        "weakest": weakest,
+        "weakest": {"step": weak.step, "format": weak.format} if weak else None,
         "summary": _summary(moves, days),
         "notes": _notes(views_window, reach_window, days),
     }
-    card["actions"] = _actions(moves, days, videos, by_video, views_window, reach_window)
-    return card
+    actions = _actions(moves, days, videos, by_video, views_window, reach_window)
+    card["actions"] = [action for _, action in actions]
+    return card, moves, actions
 
 
-def build(conn: sqlite3.Connection, days: int, channel_id: int | None = None) -> list[dict]:
-    """The growth figures of one channel, or of every active one in the order they were made."""
+def _channels(conn: sqlite3.Connection, days: int, channel_id: int | None) -> list[tuple]:
     where = "AND id = ? " if channel_id is not None else ""
     channels = conn.execute(
         f"SELECT id, name, avatar_url FROM channels WHERE archived_at IS NULL {where}"
@@ -573,3 +684,70 @@ def build(conn: sqlite3.Connection, days: int, channel_id: int | None = None) ->
         )
         for channel in channels
     ]
+
+
+def build(conn: sqlite3.Connection, days: int, channel_id: int | None = None) -> list[dict]:
+    """The growth figures of one channel, or of every active one in the order they were made."""
+    return [card for card, _, _ in _channels(conn, days, channel_id)]
+
+
+def _highlight(card: dict, move: Move, action: dict | None, video: int | None) -> dict:
+    """One conclusion for the top of Overview. `video` is the one it may name."""
+    word = "up" if move.change > 0 else "down"
+    name = _name(move.step, move.format)
+    named = action if action and action["videoId"] == video else None
+    return {
+        "channel_id": card["id"],
+        "channel": card["name"],
+        "format": move.format,
+        "title": f"{name[0].upper()}{name[1:]} {word} {abs(move.change):.0%}",
+        "previous": _figure(move.step, move.cell["previous"]),
+        "value": _figure(move.step, move.cell["value"]),
+        "step": named["step"] if named else None,
+        "video_id": named["videoId"] if named else None,
+        "video_title": named["videoTitle"] if named else None,
+    }
+
+
+def highlights(
+    conn: sqlite3.Connection, days: int, *, moment: int | None, slowing: set[int]
+) -> dict:
+    """The clearest rise and the clearest problem among all channels, each against its own
+    past. `moment` is the video already shown beside them, never named a second time;
+    `slowing` are the channels whose last days dropped, whose rise in views or impressions says
+    nothing."""
+    channels = _channels(conn, days, None)
+    falls = [
+        (move, card, actions)
+        for card, moves, actions in channels
+        for move in moves
+        if move.weak or move.video
+    ]
+    fix = None
+    if falls:
+        move, card, actions = min(falls, key=lambda found: found[0].change)
+        action = next((a for m, a in actions if m is move), None)
+        # Only a video that explains the fall is named; else a step that needs none.
+        fix = _highlight(card, move, action, move.video.id if move.video else None)
+        if action and not move.video and move.step in ("shown", "views"):
+            fix["step"] = "Publish as often as before."
+    rises = [
+        (move, card, actions)
+        for card, moves, actions in channels
+        for move in moves
+        if move.change >= MOVE
+        and not (move.step in ("shown", "views") and card["id"] in slowing)
+        # Never the opposite of the problem beside it.
+        and not (fix and (fix["channel_id"], fix["format"]) == (card["id"], move.format))
+    ]
+    works = None
+    if rises:
+        move, card, actions = max(rises, key=lambda found: found[0].change)
+        action = next((a for m, a in actions if m is move), None)
+        video = action["videoId"] if action and action["videoId"] != moment else None
+        works = _highlight(card, move, action, video)
+    return {
+        "compared": any(moves for _, moves, _ in channels),
+        "works": works,
+        "fix": fix,
+    }

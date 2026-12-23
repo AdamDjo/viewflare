@@ -177,7 +177,15 @@ export type TodayItem = {
   action: { label: string; href: string }
 }
 
-export type VerdictWord = 'Growing' | 'Steady' | 'Slowing' | 'Quiet' | 'Too early' | 'No YouTube'
+export type VerdictWord =
+  | 'Growing'
+  | 'Steady'
+  | 'Slowing'
+  | 'Slowing lately'
+  | 'No new video'
+  | 'Quiet'
+  | 'Too early'
+  | 'No YouTube'
 
 /** A channel on the Summary tab. A figure the history cannot support yet is null. */
 export type ChannelSummary = {
@@ -243,25 +251,33 @@ export type Overview = {
   next_run_at: string | null
   youtube_accounts: number
   today: TodayItem[]
-  total: OverviewTotal
+  /** The video of the moment among the channels shown. */
+  moment: MomentVideo | null
+  /** The clearest rise and problem among all channels; null for a single channel. */
+  highlights: Highlights | null
   /** Those needing attention first. */
   channels: ChannelSummary[]
 }
 
-/** The channels added up over the period. A figure names the channels it leaves out. */
-export type OverviewTotal = {
-  views: number | null
-  without_views: string[]
-  /** [YYYY-MM-DD, views gained that day], on the days every counted channel has. */
-  daily_views: [string, number][]
-  /** The video of the moment among all the channels. */
-  video: MomentVideo | null
-  /** Counted, but their history starts inside the period. */
-  partial_views: string[]
-  change: number | null
-  without_change: string[]
-  net_subscribers: number | null
-  without_net_subscribers: string[]
+/** One conclusion about one step of one channel, against its own days before. */
+export type Highlight = {
+  channel_id: number
+  channel: string
+  format: 'long' | 'shorts' | null
+  /** What moved and by how much. */
+  title: string
+  previous: string
+  value: string
+  step: string | null
+  video_id: number | null
+  video_title: string | null
+}
+
+export type Highlights = {
+  /** Whether any step of any channel could be compared. */
+  compared: boolean
+  works: Highlight | null
+  fix: Highlight | null
 }
 
 export type VideoDiagnosis = {
@@ -279,6 +295,8 @@ export type VideoDiagnosis = {
 export type InsightFinding = VideoDiagnosis | {
   kind: 'best'
   common: string | null
+  /** The channel publishes both Shorts and long videos. */
+  mixed: boolean
   videos: { title: string; url: string; video_id: number; score: number }[]
 }
 
@@ -438,6 +456,8 @@ export type VideoList = {
   total: number
   /** How many videos each chip keeps, with the same channel, period and search. */
   chips: Record<Exclude<VideoShow, 'all'>, number>
+  /** Whether any video of this channel, period and search has a 24-hour figure. */
+  has_24h: boolean
   page: number
   per_page: number
 }

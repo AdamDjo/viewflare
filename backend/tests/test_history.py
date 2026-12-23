@@ -263,8 +263,8 @@ def test_rising(age, views, gained, rising):
 def test_score_compares_with_similar_videos_at_the_same_age(conn):
     age = 10 * HOUR
     new = add_video(conn, "new", age, {0: 230})
-    # Three older videos had these views when they were 10 hours old.
-    for index, views in enumerate((80, 100, 400)):
+    # Five older videos had these views when they were 10 hours old.
+    for index, views in enumerate((80, 90, 100, 200, 400)):
         older = (index + 5) * DAY
         add_video(conn, f"older{index}", older, {older - age: views, 0: 9000})
     add_video(conn, "short", 5 * DAY, {5 * DAY - age: 1}, duration=30)  # another kind
@@ -272,17 +272,17 @@ def test_score_compares_with_similar_videos_at_the_same_age(conn):
 
     row = metrics(conn, new)
 
-    assert (row["score"], row["score_peers"]) == (2.3, 3)
+    assert (row["score"], row["score_peers"]) == (2.3, 5)
 
 
-def test_score_needs_three_comparable_videos(conn):
+def test_score_needs_five_comparable_videos(conn):
     new = add_video(conn, "new", 10 * HOUR, {0: 230})
-    for index in range(2):
+    for index in range(4):
         add_video(conn, f"older{index}", 5 * DAY, {5 * DAY - 10 * HOUR: 100})
 
     row = metrics(conn, new)
 
-    assert (row["score"], row["score_peers"]) == (None, 2)
+    assert (row["score"], row["score_peers"]) == (None, 4)
 
 
 def test_a_hidden_count_has_no_figures(conn):

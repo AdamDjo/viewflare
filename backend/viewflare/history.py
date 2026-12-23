@@ -39,7 +39,7 @@ RISING_MIN_AGE = 2 * DAY
 
 # Score: a video's views against the median of similar videos of the same account when they
 # were the same age, give or take 10% (at least an hour).
-SCORE_MIN_PEERS = 3
+SCORE_MIN_PEERS = 5
 AGE_TOLERANCE = 0.10
 
 

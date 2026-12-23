@@ -6,7 +6,8 @@ have nothing to say to each other.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
+from statistics import median
 
 # A change within this share of the period before reads as steady.
 STEADY = 0.15
@@ -15,7 +16,18 @@ MIN_VIEWS = 50
 # A channel needs this many videos before it has a "normal" to compare with.
 MIN_VIDEOS = 3
 
+# A period that grew can end in a fall. Its last RECENT_DAYS all under DROP of a usual day
+# of the days before them is a fall, not the ups and downs of one day; a usual day under
+# MIN_DAILY_VIEWS is too small to say anything.
+RECENT_DAYS = 3
+DROP = 0.5
+MIN_DAILY_VIEWS = 20
+# Without a new video for this long, that is the news: a weekly channel has missed two.
+SILENT_DAYS = 14
+
 NO_YOUTUBE = "No YouTube"
+SLOWING_LATELY = "Slowing lately"
+NO_NEW_VIDEO = "No new video"
 TOO_EARLY = "Too early"
 QUIET = "Quiet"
 SLOWING = "Slowing"
@@ -23,7 +35,16 @@ STEADY_WORD = "Steady"
 GROWING = "Growing"
 
 # The order of the channel list: what needs attention first.
-ORDER = (SLOWING, QUIET, STEADY_WORD, GROWING, TOO_EARLY, NO_YOUTUBE)
+ORDER = (
+    SLOWING,
+    SLOWING_LATELY,
+    NO_NEW_VIDEO,
+    QUIET,
+    STEADY_WORD,
+    GROWING,
+    TOO_EARLY,
+    NO_YOUTUBE,
+)
 
 
 def of(
@@ -53,6 +74,19 @@ def of(
     if change <= -STEADY:
         return SLOWING, f"Views down {-change:.0%} on the {days} days before."
     return STEADY_WORD, f"Views within {STEADY:.0%} of the {days} days before."
+
+
+def slowing_since(daily: list) -> date | None:
+    """Since when the views dropped, when the last days of `daily` ([ISO day, views], oldest
+    first) are clearly below the days before them; else None."""
+    earlier, recent = daily[:-RECENT_DAYS], daily[-RECENT_DAYS:]
+    if len(earlier) <= RECENT_DAYS:
+        return None
+    usual = median(views for _, views in earlier)
+    if usual < MIN_DAILY_VIEWS or any(views >= usual * DROP for _, views in recent):
+        return None
+    last = max(index for index, (_, views) in enumerate(daily) if views >= usual)
+    return date.fromisoformat(daily[last][0]) + timedelta(days=1)
 
 
 def rank(word: str, change: float | None) -> tuple[int, bool, float]:
