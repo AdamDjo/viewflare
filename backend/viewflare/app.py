@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import re
 import sqlite3
 import time
 from collections.abc import AsyncIterator
@@ -47,6 +48,11 @@ from viewflare.vault import VaultError, load_or_create_key
 
 KEY_TEST_COOLDOWN_SECONDS = 3
 PLATFORM_LABELS = {"youtube": "YouTube", "tiktok": "TikTok", "instagram": "Instagram"}
+
+
+def _is_loopback_host_header(host: str) -> bool:
+    """Whether a Host header names this computer, with or without a port."""
+    return re.sub(r":\d+$", "", host).strip("[]") in LOOPBACK_HOSTS
 
 
 def _is_email(text: str) -> bool:
@@ -432,6 +438,25 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     )
     app.state.settings = settings
 
+    @app.middleware("http")
+    async def this_computer_only(request: Request, call_next):
+        """On a local-only app, refuse an API call made under a foreign host name.
+
+        ViewFlare has no login: without this, a web site whose name is rebound to 127.0.0.1
+        could read the data. /api/health holds no data and stays open to healthchecks.
+        """
+        # The routed path: `request.url` is rebuilt from the Host header being checked.
+        path = request.scope["path"]
+        if (
+            settings.is_local_only
+            and (path == "/api" or path.startswith("/api/"))
+            and path != "/api/health"
+            and not _is_loopback_host_header(request.headers.get("host", ""))
+        ):
+            error = {"field": None, "message": "ViewFlare only answers on this computer."}
+            return JSONResponse({"detail": error}, status_code=403)
+        return await call_next(request)
+
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError):
         """Same answer as FastAPI's, minus the submitted values: a form may hold a password."""
@@ -447,18 +472,15 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         return connections.effective(conn, settings)
 
     def same_site_only(request: Request) -> None:
-        """Refuse changes that come from another web page, or through a rebound host name.
+        """Refuse changes that come from another web page.
 
-        ViewFlare has no login: on a local-only app, the Host must be this computer and a
-        browser's Origin must be the app itself.
+        A browser's Origin must be the app itself; the Host of a local-only app is already
+        checked for every API route.
         """
-        host = request.headers.get("host", "")
-        if settings.is_local_only and host.rsplit(":", 1)[0].strip("[]") not in LOOPBACK_HOSTS:
-            raise _bad_request(None, "ViewFlare only answers on this computer.", status=403)
         if request.headers.get("sec-fetch-site") == "cross-site":
             raise _bad_request(None, "This request came from another web page.", status=403)
         origin = request.headers.get("origin")
-        if origin is not None and urlparse(origin).netloc != host:
+        if origin is not None and urlparse(origin).netloc != request.headers.get("host", ""):
             raise _bad_request(None, "This request came from another web page.", status=403)
 
     api = APIRouter(prefix="/api")

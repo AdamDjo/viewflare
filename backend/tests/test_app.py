@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -26,7 +28,8 @@ YOUTUBE_REPLY = {
 
 def make_client(tmp_path, api_key: str = "") -> TestClient:
     return TestClient(
-        create_app(Settings(db_path=tmp_path / "viewflare.db", youtube_api_key=api_key))
+        create_app(Settings(db_path=tmp_path / "viewflare.db", youtube_api_key=api_key)),
+        base_url="http://localhost",
     )
 
 
@@ -279,14 +282,14 @@ def test_built_interface_is_served_at_root(tmp_path):
     web_dir.mkdir()
     (web_dir / "index.html").write_text("<title>ViewFlare</title>")
     app = create_app(Settings(db_path=tmp_path / "viewflare.db"), web_dir=web_dir)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://localhost") as client:
         assert "<title>ViewFlare</title>" in client.get("/").text
         assert client.get("/api/health").json()["status"] == "ok"
 
 
 def test_root_is_404_without_built_interface(tmp_path):
     app = create_app(Settings(db_path=tmp_path / "viewflare.db"), web_dir=tmp_path / "missing")
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://localhost") as client:
         assert client.get("/").status_code == 404
 
 
@@ -295,7 +298,7 @@ def test_unknown_api_path_is_json_404_even_with_interface(tmp_path):
     web_dir.mkdir()
     (web_dir / "index.html").write_text("<title>ViewFlare</title>")
     app = create_app(Settings(db_path=tmp_path / "viewflare.db"), web_dir=web_dir)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://localhost") as client:
         response = client.get("/api/nope")
     assert response.status_code == 404
     assert response.json()["detail"] == "No API endpoint at /api/nope"
@@ -340,3 +343,60 @@ def test_create_channel_accepts_a_plain_email(tmp_path):
             },
         )
     assert response.status_code == 201
+
+
+FOREIGN_HOSTS = ["evil.example", "evil.example:8000", "localhost.evil.example", ""]
+
+
+@pytest.mark.parametrize("host", FOREIGN_HOSTS)
+def test_a_local_only_app_refuses_a_foreign_host_on_every_api_route(tmp_path, host):
+    app = create_app(Settings(db_path=tmp_path / "viewflare.db"))
+    # Read from the schema, so a route added later is covered without editing this test.
+    routes = [
+        (method.upper(), re.sub(r"\{\w+\}", "1", path))
+        for path, operations in app.openapi()["paths"].items()
+        for method in operations
+        if path.startswith("/api/") and path != "/api/health" and "{path}" not in path
+    ]
+    routes += [
+        ("GET", "/api"),
+        ("GET", "/api/nope"),
+        ("GET", "/api/docs"),
+        ("GET", "/api/openapi.json"),
+        ("GET", "/api/google/callback"),
+    ]
+    assert ("GET", "/api/channels") in routes
+    assert ("POST", "/api/videos/refresh") in routes
+
+    with TestClient(app, base_url="http://localhost") as client:
+        for method, path in routes:
+            response = client.request(method, path, headers={"host": host})
+            assert response.status_code == 403, f"{method} {path}"
+
+
+@pytest.mark.parametrize("host", ["localhost", "localhost:5173", "127.0.0.1:8000", "[::1]:8000"])
+def test_a_local_only_app_answers_to_this_computer(tmp_path, host):
+    with make_client(tmp_path) as client:
+        assert client.get("/api/channels", headers={"host": host}).status_code == 200
+
+
+def test_health_answers_under_any_host(tmp_path):
+    with make_client(tmp_path) as client:
+        response = client.get("/api/health", headers={"host": "viewflare:8000"})
+    assert response.status_code == 200
+
+
+def test_google_callback_from_another_site_still_works(tmp_path):
+    with make_client(tmp_path) as client:
+        response = client.get(
+            "/api/google/callback?error=access_denied",
+            headers={"sec-fetch-site": "cross-site"},
+            follow_redirects=False,
+        )
+    assert response.status_code == 303
+
+
+def test_an_app_behind_a_proxy_accepts_its_public_host(tmp_path):
+    app = create_app(Settings(db_path=tmp_path / "viewflare.db", host="0.0.0.0"))
+    with TestClient(app, base_url="https://viewflare.example.com") as client:
+        assert client.get("/api/channels").status_code == 200
