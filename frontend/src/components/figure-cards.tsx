@@ -15,9 +15,9 @@ import { cn } from '@/lib/utils'
  */
 export function FigureGrid({ views, curve, children }: { views: ReactNode; curve: boolean; children: ReactNode }) {
   return (
-    <div className={cn('grid gap-4', curve ? 'lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : 'md:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(15rem,1fr))]')}>
+    <div className={cn('grid gap-6', curve ? 'lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : 'md:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(15rem,1fr))]')}>
       {views}
-      <div className={curve ? 'flex min-w-0 flex-col gap-4' : 'contents'}>{children}</div>
+      <div className={curve ? 'flex min-w-0 flex-col gap-6' : 'contents'}>{children}</div>
     </div>
   )
 }
@@ -42,7 +42,7 @@ export function ViewsCard({
   children?: ReactNode
 }) {
   return (
-    <Card className="flex min-w-0 flex-col p-4 sm:p-5">
+    <Card offset="sm" className="flex min-w-0 flex-col p-4 sm:p-5">
       <section aria-labelledby="views-title" className="flex flex-1 flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-x-3">
           <h2 id="views-title" className="text-sm text-muted-foreground">
@@ -65,7 +65,7 @@ export function ViewsCard({
 
 export function NetCard({ value, period, note }: { value: number | null; period: number; note?: ReactNode }) {
   return (
-    <Card className="flex min-w-0 flex-1 flex-col gap-1 p-4 sm:p-5">
+    <Card offset="sm" className="flex min-w-0 flex-1 flex-col gap-1 p-4 sm:p-5">
       <h2 className="flex items-center gap-2 text-sm text-muted-foreground">
         <Users className="size-4 shrink-0" aria-hidden="true" />
         Net subscribers, last {period} days
@@ -80,7 +80,7 @@ export function NetCard({ value, period, note }: { value: number | null; period:
 
 export function MomentCard({ video, channel }: { video: MomentVideo; channel?: string }) {
   return (
-    <Card className="min-w-0 p-4 focus-within:border-foreground/50 hover:border-foreground/40 sm:p-5">
+    <Card offset="sm" className="min-w-0 p-4 sm:p-5">
       <section aria-labelledby="moment-title" className="flex flex-col gap-2">
         <h2 id="moment-title" className="text-sm text-muted-foreground">
           Video of the moment

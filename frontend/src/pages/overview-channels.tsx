@@ -19,15 +19,19 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
         Channels, last {period} days
       </h2>
       {/* Up to three columns; one or two channels share the whole width. */}
-      <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(18rem,calc((100%_-_2rem)/3))),1fr))] gap-4">
+      <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(18rem,calc((100%_-_3rem)/3))),1fr))] gap-6">
         {channels.map((channel) => (
           <li key={channel.id} className="min-w-0">
-            <Card className="relative flex h-full flex-col gap-3 p-4 tabular-nums focus-within:border-foreground focus-within:ring-3 focus-within:ring-ring/50 hover:border-foreground/50 hover:bg-muted/40 sm:p-5">
+            {/* Hover and focus press the card 2px into its offset. */}
+            <Card
+              offset="lg"
+              className="relative flex h-full flex-col gap-3 p-4 tabular-nums transition-[translate,box-shadow] focus-within:translate-0.5 focus-within:shadow-[4px_4px_0_var(--pop)] focus-within:ring-3 focus-within:ring-ring hover:translate-0.5 hover:shadow-[4px_4px_0_var(--pop)] motion-reduce:translate-none! motion-reduce:transition-none sm:p-5"
+            >
               <div className="flex items-center gap-3">
-                <ChannelAvatar name={channel.name} url={channel.avatar_url} className="size-11 text-base" />
+                <ChannelAvatar name={channel.name} url={channel.avatar_url} className="size-12 border-2 border-foreground text-base" />
                 <div className="min-w-0 flex-1">
                   {/* The link covers the whole card. */}
-                  <a href={appHref(`#/channels/${channel.id}`)} className="block truncate text-lg font-semibold outline-none after:absolute after:inset-0">
+                  <a href={appHref(`#/channels/${channel.id}`)} className="block truncate font-heading text-2xl leading-none font-extrabold uppercase outline-none after:absolute after:inset-0">
                     {channel.name}
                   </a>
                   <p className="truncate text-sm text-muted-foreground">

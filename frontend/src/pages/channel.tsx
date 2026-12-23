@@ -107,7 +107,7 @@ function Figures({ card, period }: { card: ChannelSummary; period: number }) {
       />
       {card.video && <MomentCard video={card.video} />}
       {card.publishing_time?.status === 'recommended' && (
-        <Card className="p-4 sm:p-5">
+        <Card offset="sm" className="p-4 sm:p-5">
           <BestTime timing={card.publishing_time} />
         </Card>
       )}

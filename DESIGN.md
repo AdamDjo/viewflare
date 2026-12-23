@@ -141,7 +141,7 @@ components:
 
 ViewFlare is a working tool in operate mode, printed like a festival poster: its inks, its tall condensed page titles and its flat surfaces. The content itself stays quiet: the figures, then one card per channel, those needing attention on top. There are no rows of identical stat cards led by one big number.
 
-The palette is printed matter. In light, a marigold rail runs down a cool paper ground with poster-ink text. In dark, the ground turns to near-neutral ink and marigold survives as the brand, the primary action and the selection. A tall condensed display face sets only titles; a quiet grotesque sets every control, label and number. Surfaces stay flat. Depth comes from rules, never from shadows or blur.
+The palette is printed matter. In light, a marigold rail runs down a cool paper ground with poster-ink text. In dark, the ground turns to near-neutral ink and marigold survives as the brand, the primary action and the selection. A tall condensed display face sets only titles; a quiet grotesque sets every control, label and number. Surfaces stay flat, except the offset figure cards (see Elevation). Depth comes from rules, never from blur.
 
 Data honesty is part of the look: state colours mean one thing each, and every status carries its words next to its colour.
 
@@ -218,6 +218,8 @@ Flat by design. No shadows mark rest, hover or focus on any custom surface; dept
 ### Named Rules
 **The Printed-Flat Rule.** Surfaces are ink on paper. Separate with a rule or a tonal step, never with a shadow, a glow or a frosted layer.
 
+**The one exception, the offset card** (`Card offset` in `ui/card.tsx`): a 2px ink frame with a hard `--pop` offset behind it, never a fixed colour. 6px on channel cards, with the picture in an ink ring and the name in the condensed face; 4px on the figure cards of Overview and a channel page. Gaps around them are at least 24px. A channel card moves 2px into its offset on hover and focus, not with reduced motion. Never on To do or Advice rows, tables, menus or the filter.
+
 ## Shapes
 
 Gently squared corners from one radius (0.375rem): buttons use it whole, nav items at 0.3rem, and the poster frame at 0.225rem so it reads as a printed edge. The poster frame is the one heavy stroke: a solid 2px border in the text colour, with a matching 2px rule above its footer. Everything else uses 1px rules. The only round shape is the 0.5rem status dot. The brand mark is a rounded square holding three bars that step down in width, the bill in miniature.
@@ -287,6 +289,6 @@ Settings is a list to scan, not a long page to scroll.
 ### Don't:
 - **Don't** lay out performance as a row of identical stat cards led by one big number.
 - **Don't** add kickers or eyebrows above headings.
-- **Don't** use gradient text, glass or frosted surfaces, hard offset shadows, or side-stripe borders.
+- **Don't** use gradient text, glass or frosted surfaces, hard offset shadows outside the offset card, or side-stripe borders.
 - **Don't** use amber for anything but late data, teal for anything but rising or online, vermilion for anything but errors.
 - **Don't** fill content areas with marigold; it belongs to the rail, the primary action and selection.
