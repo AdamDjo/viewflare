@@ -209,7 +209,10 @@ def test_comments_and_changes_of_one_video(client, tmp_path):
     assert client.get("/api/comments").json()["channels"][0]["total"] == 2
     changed = client.get(f"/api/changes?video_id={videos['slow']}").json()["channels"][0]
     assert [c["video_id"] for c in changed["changes"]] == [videos["slow"]]
-    assert client.get("/api/changes?video_id=999999").json()["channels"] == []
+    # A video without a change still lists its channel: only a log turned off leaves it out.
+    quiet = client.get(f"/api/changes?video_id={videos['long2']}").json()["channels"]
+    assert [c["changes"] for c in quiet] == [[]]
+    assert client.get("/api/changes").json()["channels"][0]["changes"]
 
 
 @pytest.mark.parametrize(

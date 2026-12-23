@@ -378,7 +378,6 @@ function VideoTable({
         <Button
           variant="ghost"
           size="sm"
-          // The arrow keeps its room when the column is not sorted, so nothing jumps.
           className={cn('gap-0.5 px-1', numeric ? '-mr-1' : '-ml-1', active && 'font-semibold text-foreground')}
           onClick={() => onSort(sort, active && query.order === 'desc' ? 'asc' : 'desc')}
         >

@@ -184,4 +184,5 @@ def list_by_channel(conn: sqlite3.Connection, video_id: int | None = None) -> li
     for channel in channels.values():  # accounts of one channel are merged: re-sort
         channel["changes"].sort(key=lambda c: (c["detected_at"], c["id"]), reverse=True)
         del channel["changes"][LIST_LIMIT:]
-    return [c for c in channels.values() if c["changes"]]
+    # For one video, a channel with the log on is listed even without a change: absent means off.
+    return [c for c in channels.values() if c["changes"] or video_id is not None]
