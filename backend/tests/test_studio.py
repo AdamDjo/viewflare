@@ -45,6 +45,9 @@ class FakeGoogle:
         self.day_rows: list[list] = []
         self.format_rows = [["v1", "shorts", 900], ["v2", "videoOnDemand", 40]]
         self.report_queries: list[dict] = []
+        self.launch_rows: list[list] = []  # video, day, views
+        self.launch_queries: list[dict] = []
+        self.launch_error: Exception | None = None
         self.traffic_rows = [["YT_SEARCH", 600], ["RELATED_VIDEO", 300], ["NOTIFICATION", 100]]
         self.traffic_queries: list[dict] = []
         self.source_reports: list[dict] = []
@@ -77,6 +80,13 @@ class FakeGoogle:
             if query.get("dimensions") == ["insightTrafficSourceType"]:
                 self.traffic_queries.append(query)
                 return json.dumps({"rows": self.traffic_rows}).encode()
+            if query["dimensions"] == ["video,day"]:
+                self.launch_queries.append(query)
+                if self.launch_error:
+                    raise self.launch_error
+                first = int(query["startIndex"][0]) - 1
+                page = self.launch_rows[first : first + int(query["maxResults"][0])]
+                return json.dumps({"rows": page}).encode()
             if query["dimensions"] == ["day,creatorContentType"]:
                 self.report_queries.append(query)
                 return json.dumps({"rows": self.day_rows}).encode()

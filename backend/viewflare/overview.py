@@ -22,6 +22,7 @@ from viewflare import (
     verdict,
 )
 from viewflare.history import DAY, HOUR
+from viewflare.launch_history import estimates as launch_estimates
 
 WEEK = 7 * DAY
 MONTH = 30 * DAY
@@ -597,7 +598,12 @@ def channel_menu(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> list
         {channel["id"]: channel["name"] for channel in channels},
         auto_refresh,
         now,
-        alerts=launches.find(videos, now, features.disabled_channels(conn, launches.FEATURE)),
+        alerts=launches.find(
+            videos,
+            now,
+            features.disabled_channels(conn, launches.FEATURE),
+            launch_estimates(conn),
+        ),
         limit=None,
     )
     busy = {item["channel_id"] for item in items}
@@ -665,7 +671,12 @@ def build(
             auto_refresh,
             now,
             comments.counts(conn, channel_id),
-            launches.find(videos, now, features.disabled_channels(conn, launches.FEATURE)),
+            launches.find(
+                videos,
+                now,
+                features.disabled_channels(conn, launches.FEATURE),
+                launch_estimates(conn),
+            ),
         ),
         "total": total | {"video": _moment(videos, now, days)},
         "channels": cards,

@@ -23,7 +23,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from viewflare import __version__, features, history, launches, overview
+from viewflare import __version__, features, history, launch_history, launches, overview
 from viewflare.config import Settings
 
 FEATURE = "discord_summary"
@@ -168,7 +168,8 @@ def build(conn: sqlite3.Connection, now: int) -> list[ChannelSummary]:
 def _launches(conn: sqlite3.Connection, now: int) -> dict[int, list[dict]]:
     """Launch alerts by channel, below usual first."""
     videos = overview._load_videos(conn, now)
-    found = launches.find(videos, now, features.disabled_channels(conn, launches.FEATURE))
+    off = features.disabled_channels(conn, launches.FEATURE)
+    found = launches.find(videos, now, off, launch_history.estimates(conn))
     by_channel: dict[int, list[dict]] = {}
     alerted = [video for video in videos if video.id in found]
     for video in sorted(alerted, key=lambda v: (found[v.id].above, -v.published)):
