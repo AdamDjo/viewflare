@@ -1,7 +1,17 @@
+import type { Platform } from '@/lib/api'
+
 export const numbers = new Intl.NumberFormat('en')
 export const gains = new Intl.NumberFormat('en', { signDisplay: 'exceptZero' })
 export const scores = new Intl.NumberFormat('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 export const dates = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' })
+const shortDays = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+/** "2026-03-02" → "Mar 2". */
+export const day = (iso: string) => shortDays.format(new Date(`${iso}T00:00:00Z`))
+export const PLATFORM_LABELS: Record<Platform, string> = {
+  youtube: 'YouTube',
+  tiktok: 'TikTok',
+  instagram: 'Instagram',
+}
 // Same threshold as the API: a score compares with at least this many videos.
 export const SCORE_MIN_PEERS = 3
 
@@ -17,3 +27,9 @@ export function duration(seconds: number) {
   const s = String(seconds % 60).padStart(2, '0')
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
 }
+
+/**
+ * The network whose figures ViewFlare reads today. Each network counts a view differently, so
+ * a figure names it and figures of two networks are never added up.
+ */
+export const NETWORK = 'YouTube'

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef } from 'react'
 
+import { ActionNotices } from '@/components/action-notices'
 import { ApiStatus } from '@/components/api-status'
 import { AppSidebar } from '@/components/app-sidebar'
+import { ChannelBreadcrumb, VideoBreadcrumb } from '@/components/breadcrumb'
 import { FilterBar } from '@/components/filter-bar'
 import { SetupAssistant } from '@/components/setup-assistant'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
@@ -9,28 +11,39 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { useFilter, useHash, type Filter } from '@/lib/filter'
-import { useRoute, videoId, type RouteId } from '@/lib/routes'
+import { channelId, useRoute, videoId, type RouteId } from '@/lib/routes'
+import { announceChannelsChanged, onSetupSignal } from '@/lib/setup-events'
+import { useChannelActions } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
+import { ChannelPage } from '@/pages/channel'
 import { CommentsPage } from '@/pages/comments'
 import { ComingSoonPage } from '@/pages/coming-soon'
-import { InsightsPage } from '@/pages/insights'
 import { OverviewPage } from '@/pages/overview'
 import { SettingsPage } from '@/pages/settings'
 import { VideoPage } from '@/pages/video'
 import { VideosPage } from '@/pages/videos'
 
-// The pages that follow the shared filter. Insights follows the channel only.
-const FILTERED: RouteId[] = ['overview', 'videos', 'insights', 'comments', 'inbox']
+// The filtered pages, and whether their figures follow the period.
+const FILTERS: Partial<Record<RouteId, { periods: boolean }>> = {
+  overview: { periods: true },
+  channel: { periods: true },
+  videos: { periods: true },
+  comments: { periods: false },
+}
 
 export default function App() {
   const route = useRoute()
+  // Held here: archiving a channel leaves its page, and the confirmation must stay.
+  const { act, notice, failure } = useChannelActions(announceChannelsChanged)
   const hash = useHash()
   const video = videoId(hash)
+  const page = channelId(hash)
   const requested = useFilter()
   const loadChannels = useCallback((signal: AbortSignal) => api.filterChannels(signal), [])
   const { state: channelList, refresh: reloadChannels } = useRequest(loadChannels, 60_000)
   // Loaded again on every page change, so a channel added or archived in Settings shows.
   useEffect(() => reloadChannels(), [route, reloadChannels])
+  useEffect(() => onSetupSignal('channels', reloadChannels), [reloadChannels])
   const channels = channelList.status === 'success' ? channelList.data : null
   // An unknown or archived channel means all channels, without an error.
   const filter: Filter = {
@@ -40,21 +53,27 @@ export default function App() {
   }
   // Wait for the channel list before asking for one channel's figures.
   const checking = requested.channel !== undefined && channelList.status === 'loading'
-  const filtered = FILTERED.includes(route.id) && video === undefined
+  const open = channels?.find((channel) => channel.id === page)
+  // Nothing to choose on a video, or on a channel that does not exist.
+  const bar = video === undefined && !(route.id === 'channel' && !open) ? FILTERS[route.id] : undefined
+  const name = open?.name
   const title = useRef<HTMLHeadingElement>(null)
   const firstRender = useRef(true)
 
   useEffect(() => {
-    document.title = route.id === 'overview' ? 'ViewFlare' : `${route.label} · ViewFlare`
+    document.title = route.id === 'overview' ? 'ViewFlare' : `${name ?? route.label} · ViewFlare`
+  }, [route, name])
+
+  useEffect(() => {
     // Move focus to the new page's title so screen readers announce it; not on first load.
     if (firstRender.current) firstRender.current = false
     else title.current?.focus()
-  }, [route, video])
+  }, [route, video, page])
 
   // Braces: scrollTo may return a promise, which React would take for a clean-up.
   useEffect(() => {
     window.scrollTo(0, 0)
-  }, [route, video])
+  }, [route, video, page])
 
   return (
     <TooltipProvider>
@@ -70,40 +89,53 @@ export default function App() {
       </a>
       <SetupAssistant />
       <SidebarProvider>
-        <AppSidebar current={route} />
+        <AppSidebar current={route} channels={channels ?? []} channel={page} />
         <SidebarInset>
-          <header className="sticky top-0 z-10 flex min-h-16 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b bg-background px-4 py-2 sm:px-6">
-            <SidebarTrigger className="-ml-1" />
-            <h1 ref={title} tabIndex={-1} className="font-heading outline-none text-3xl leading-none font-extrabold uppercase">
-              {route.label}
-            </h1>
-            <div className="ml-auto">
-              <ApiStatus />
-            </div>
-            {filtered && channels && channels.length > 0 && (
-              <div className="flex w-full min-w-0 md:w-auto">
-                <FilterBar channels={channels} filter={filter} periods={route.id !== 'insights'} />
+          <header className="sticky top-0 z-10 shrink-0 border-b-2 border-foreground bg-background px-4 sm:px-6 lg:px-10">
+            {/* The same column as the content below: their edges line up at every width. */}
+            <div className="mx-auto flex min-h-16 w-full max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 py-2">
+              <div className="flex min-w-0 flex-1 items-center">
+                {video !== undefined ? (
+                  <VideoBreadcrumb key={video} id={video} title={title} />
+                ) : route.id === 'channel' ? (
+                  <ChannelBreadcrumb channel={open} title={title} />
+                ) : (
+                  <h1 ref={title} tabIndex={-1} className="font-heading outline-none text-3xl leading-none font-extrabold uppercase sm:text-4xl">
+                    {route.label}
+                  </h1>
+                )}
               </div>
-            )}
+              {/* On a phone the sidebar is a sheet: its button sits at the end of the title line. */}
+              <SidebarTrigger className="-mr-1 md:hidden" />
+              <ApiStatus />
+              {bar && channels && channels.length > 0 && (
+                <div className="w-full md:w-auto">
+                  <FilterBar channels={channels} filter={filter} periods={bar.periods} />
+                </div>
+              )}
+            </div>
           </header>
           <main id="main" tabIndex={-1} className="flex flex-1 flex-col p-4 outline-none sm:p-6 lg:p-10">
+            <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col">
             {video !== undefined ? (
               <VideoPage key={video} id={video} />
             ) : route.id === 'settings' ? (
               <SettingsPage />
             ) : checking ? (
-              <Skeleton className="mx-auto h-64 w-full max-w-5xl" />
+              <Skeleton className="h-64 w-full" />
             ) : route.id === 'overview' ? (
-              <OverviewPage filter={filter} />
+              <OverviewPage period={filter.period} />
+            ) : page !== undefined ? (
+              <ChannelPage key={page} id={page} period={filter.period} act={act} />
             ) : route.id === 'videos' ? (
               <VideosPage filter={filter} />
             ) : route.id === 'comments' ? (
               <CommentsPage channel={filter.channel} />
-            ) : route.id === 'insights' ? (
-              <InsightsPage channel={filter.channel} />
             ) : (
               <ComingSoonPage route={route} />
             )}
+            <ActionNotices notice={notice} failure={failure} />
+            </div>
           </main>
         </SidebarInset>
       </SidebarProvider>
