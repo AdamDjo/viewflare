@@ -446,7 +446,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         could read the data. /api/health holds no data and stays open to healthchecks.
         """
         # The routed path: `request.url` is rebuilt from the Host header being checked.
-        path = request.scope["path"]
+        path = request.scope["path"].removeprefix(request.scope.get("root_path", ""))
         if (
             settings.is_local_only
             and (path == "/api" or path.startswith("/api/"))

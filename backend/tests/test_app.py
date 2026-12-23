@@ -400,3 +400,11 @@ def test_an_app_behind_a_proxy_accepts_its_public_host(tmp_path):
     app = create_app(Settings(db_path=tmp_path / "viewflare.db", host="0.0.0.0"))
     with TestClient(app, base_url="https://viewflare.example.com") as client:
         assert client.get("/api/channels").status_code == 200
+
+
+def test_a_root_path_does_not_skip_the_host_check(tmp_path):
+    app = create_app(Settings(db_path=tmp_path / "viewflare.db"))
+    with TestClient(app, base_url="http://localhost", root_path="/app") as client:
+        assert client.get("/app/api/channels").status_code == 200
+        response = client.get("/app/api/channels", headers={"host": "evil.example"})
+    assert response.status_code == 403
