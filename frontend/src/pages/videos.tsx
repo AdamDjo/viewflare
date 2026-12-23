@@ -321,7 +321,7 @@ const COLUMNS: Column[] = [
   {
     sort: 'subs',
     label: 'New subs',
-    show: 'hidden @min-[56rem]:table-cell',
+    show: 'hidden @min-[55rem]:table-cell',
     cell: (v, google) =>
       v.studio?.subscribers_gained == null ? <Missing why={studioGap(v, google)} /> : gains.format(v.studio.subscribers_gained),
   },
