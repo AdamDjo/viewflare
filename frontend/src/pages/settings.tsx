@@ -5,7 +5,6 @@ import {
   ArrowRightLeft,
   Check,
   Ellipsis,
-  ExternalLink,
   KeyRound,
   LoaderCircle,
   Mail,
@@ -18,6 +17,7 @@ import {
 
 import { ConnectionsSection, ErrorLine } from '@/components/connections'
 import { onSetupSignal, openSetupAssistant } from '@/lib/setup-events'
+import { ChannelLink } from '@/components/channel-link'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTrigger } from '@/components/ui/dialog'
 import {
@@ -543,7 +543,9 @@ function ChannelRow({
           <RenameForm channel={channel} onDone={() => setRenaming(false)} act={act} />
         ) : (
           <div className="flex items-start gap-2">
-            <h3 className="min-w-0 flex-1 truncate text-lg leading-tight font-semibold">{channel.name}</h3>
+            <h3 className="min-w-0 flex-1 truncate text-lg leading-tight font-semibold">
+              <ChannelLink id={channel.id} name={channel.name} />
+            </h3>
             <ChannelMenu
               channel={channel}
               others={others}
@@ -827,20 +829,7 @@ function AccountLine({
   return (
     <li className="flex items-center gap-1.5">
       <span className="font-medium">{platform}</span>
-      {account.url ? (
-        <a
-          href={account.url}
-          target="_blank"
-          rel="noreferrer"
-          className={cn('inline-flex items-center gap-1 underline-offset-4 hover:underline', muted && 'text-muted-foreground')}
-        >
-          {label}
-          <ExternalLink className="size-3.5" aria-hidden="true" />
-          <span className="sr-only">(opens {platform} in a new tab)</span>
-        </a>
-      ) : (
-        <span className="text-muted-foreground">{label}</span>
-      )}
+      <span className={cn(muted && 'text-muted-foreground')}>{label}</span>
       {googleReady && account.platform === 'youtube' && account.platform_id !== null && account.google?.connected === false && (
         <Tooltip>
           <TooltipTrigger asChild>

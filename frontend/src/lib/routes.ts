@@ -14,17 +14,26 @@ export const ROUTES: Route[] = [
   { id: 'settings', path: '#/settings', label: 'Settings', icon: Settings },
 ]
 
+/** The video a `#/videos/<id>` address asks for. */
+export function videoId(hash: string): number | undefined {
+  const found = /^#\/videos\/(\d+)\/?(\?|$)/.exec(hash)
+  return found ? Number(found[1]) : undefined
+}
+
 function currentRoute(): Route {
   // Ignore a query and a trailing slash: `#/videos/?x=1` is the Videos page.
   const path = (window.location.hash || '#/').split('?')[0].replace(/(.)\/$/, '$1')
+  // `#/videos/12` is the page of one video, under Videos.
+  if (videoId(path) !== undefined) return ROUTES[1]
   return ROUTES.find((route) => route.path === path) ?? ROUTES[0]
 }
 
 // An unknown page falls back to Overview: make the address say so too.
 function normalizeHash() {
   const route = currentRoute()
-  if (route.id === 'overview' && window.location.hash && window.location.hash !== '#/') {
-    history.replaceState(null, '', '#/')
+  const [path, query] = window.location.hash.split('?')
+  if (route.id === 'overview' && path && path !== '#/') {
+    history.replaceState(null, '', query ? `#/?${query}` : '#/')
   }
 }
 

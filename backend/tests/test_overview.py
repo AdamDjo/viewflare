@@ -263,3 +263,46 @@ def test_a_failed_run_is_forgotten_after_a_later_refresh(synced, shown):
     urgent, _ = overview._problems(accounts, {"enabled": True, "last_run": run})
 
     assert len(urgent) == shown
+
+
+def test_overview_follows_the_channel_and_period_filter(tmp_path, fake_youtube):
+    with make_client(tmp_path) as client:
+        raid = add_channel(tmp_path, "Raid", RAID)
+        lore = add_channel(tmp_path, "Lore", LORE)
+        old = add_channel(tmp_path, "Old", None, archived=True)
+        client.post("/api/videos/refresh")
+        one = client.get(f"/api/overview?channel_id={lore}&period=7").json()
+        everything = client.get("/api/overview?period=90").json()
+        for unknown in (old, 999):
+            fallback = client.get(f"/api/overview?channel_id={unknown}&period=90").json()
+            assert len(fallback["channels"]) == 2
+        refused = client.get("/api/overview?period=30").status_code
+
+    assert [card["id"] for card in one["channels"]] == [lore]
+    assert {item["channel_id"] for item in one["today"]} <= {lore, None}
+    assert one["kpis"]["channels"] == 1
+    assert {card["id"] for card in everything["channels"]} == {raid, lore}
+    assert everything["kpis"]["published"] >= one["kpis"]["published"]
+    assert refused == 422
+
+
+def test_today_links_stay_in_the_app(tmp_path, fake_youtube):
+    with make_client(tmp_path) as client:
+        add_channel(tmp_path, "Lore", LORE)
+        client.post("/api/videos/refresh")
+        today = client.get("/api/overview").json()["today"]
+
+    assert today
+    for item in today:
+        assert item["href"].startswith("#/") and item["action"]["href"].startswith("#/")
+
+
+def test_filter_channels_flags_the_ones_with_something_to_do(tmp_path, fake_youtube):
+    with make_client(tmp_path) as client:
+        lore = add_channel(tmp_path, "Lore", LORE)
+        quiet = add_channel(tmp_path, "Quiet", None)
+        add_channel(tmp_path, "Old", None, archived=True)
+        client.post("/api/videos/refresh")
+        menu = client.get("/api/filter-channels").json()
+
+    assert [(row["id"], row["needs_look"]) for row in menu] == [(lore, True), (quiet, False)]

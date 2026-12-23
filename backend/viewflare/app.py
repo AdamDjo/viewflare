@@ -251,15 +251,17 @@ VIDEO_SORTS = {
     "likes": "videos.likes",
     "comments": "videos.comments",
 }
-VIDEO_PERIODS = {"7d": 7, "30d": 30, "1y": 365}
+VIDEO_PERIODS = {"7d": 7, "28d": 28, "90d": 90}
 
 
 class VideoQuery(BaseModel):
     """Filters, sort and page of the Videos table. Every field has a default."""
 
     channel_id: int | None = None
+    # One video, for its page.
+    video_id: int | None = None
     q: str = ""
-    period: Literal["all", "7d", "30d", "1y"] = "all"
+    period: Literal["all", "7d", "28d", "90d"] = "all"
     format: Literal["all", "short", "long"] = "all"
     sort: Literal["published", "views", "views_24h", "likes", "comments"] = "published"
     order: Literal["desc", "asc"] = "desc"
@@ -329,6 +331,9 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         "videos.removed_at IS NULL",
     ]
     params: list = list(account_ids)
+    if query.video_id is not None:
+        where.append("videos.id = ?")
+        params.append(query.video_id)
     if query.q.strip():
         escaped = query.q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         where.append("videos.title LIKE ? ESCAPE '\\'")
@@ -1032,8 +1037,20 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         finally:
             conn.close()
 
+    @api.get("/filter-channels")
+    def filter_channels() -> list[dict]:
+        """The channels of the shared filter. Reads the database only."""
+        conn = connect(settings.db_path)
+        try:
+            now = int(datetime.now(UTC).timestamp())
+            return overview.channel_menu(conn, _auto_refresh_status(conn, settings), now)
+        finally:
+            conn.close()
+
     @api.get("/overview")
-    def get_overview() -> dict:
+    def get_overview(
+        channel_id: int | None = None, period: Literal["7", "28", "90"] = "28"
+    ) -> dict:
         """What the Overview page shows, computed from the stored videos and their history.
 
         Reads the database only: it never spends API quota.
@@ -1041,7 +1058,8 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         conn = connect(settings.db_path)
         try:
             now = int(datetime.now(UTC).timestamp())
-            return overview.build(conn, _auto_refresh_status(conn, settings), now)
+            status = _auto_refresh_status(conn, settings)
+            return overview.build(conn, status, now, channel_id, int(period))
         finally:
             conn.close()
 

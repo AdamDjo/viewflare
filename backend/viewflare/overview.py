@@ -200,16 +200,16 @@ def _tracked_since(videos: list[Video]) -> int | None:
     return max(first.values()) if first else None
 
 
-def _kpis(videos: list[Video], channels: int, now: int) -> dict:
-    current = total_gain(videos, now - WEEK, now)
-    previous = total_gain(videos, now - 2 * WEEK, now - WEEK)
-    published = [video for video in videos if video.published > now - WEEK]
+def _kpis(videos: list[Video], channels: int, now: int, window: int) -> dict:
+    current = total_gain(videos, now - window, now)
+    previous = total_gain(videos, now - 2 * window, now - window)
+    published = [video for video in videos if video.published > now - window]
     return {
         "views": current[0] if videos else None,
         "views_complete": current[1],
         "views_change": _change(current, previous),
         "published": len(published),
-        "published_previous": sum(now - 2 * WEEK < v.published <= now - WEEK for v in videos),
+        "published_previous": sum(now - 2 * window < v.published <= now - window for v in videos),
         "published_channels": len({video.channel_id for video in published}),
         "channels": channels,
         "rising": sum(video.rising for video in videos),
@@ -227,6 +227,14 @@ def _count(value: int, noun: str) -> str:
     return f"{value:,} {noun}{'' if value == 1 else 's'}"
 
 
+def _video_href(video: Video) -> str:
+    return f"#/videos/{video.id}"
+
+
+def _open_video(video: Video) -> dict:
+    return {"label": "Open video", "href": _video_href(video)}
+
+
 def _video_item(kind: str, video: Video, names: dict[int, str], now: int) -> dict:
     age = now - video.published
     if kind == "rising":
@@ -234,45 +242,44 @@ def _video_item(kind: str, video: Video, names: dict[int, str], now: int) -> dic
         detail = f"+{_count(video.views_24h or 0, 'view')} in 24 h, at least twice its usual day"
         if video.is_short:
             detail = f"Short · {detail}"
-        action = {"label": "Share it now", "href": video.url}
+        action = _open_video(video)
     elif kind == "sinking":
         title = f"“{video.title}” is slower than your usual videos"
         detail = (
             f"{_age_text(age)} · {_count(video.views or 0, 'view')}, "
             f"×{video.score:.1f} your normal at this age"
         )
-        action = {
-            "label": "Rethink title & thumbnail",
-            "href": f"https://studio.youtube.com/video/{video.platform_id}/edit",
-        }
+        action = _open_video(video)
     else:
         title = f"“{video.title}” is in its first 48 hours"
         views = "views hidden" if video.views is None else _count(video.views, "view")
         detail = f"{_age_text(age)} · {views} · watch the hourly curve"
-        action = {"label": "Follow the launch", "href": f"#/videos?channel={video.channel_id}"}
+        action = {"label": "Follow the launch", "href": _video_href(video)}
     return {
         "kind": kind,
         "title": title,
         "detail": detail,
         "channel": names[video.channel_id],
+        "channel_id": video.channel_id,
         "thumbnail_url": video.thumbnail_url,
-        "href": video.url,
+        "href": _video_href(video),
         "action": action,
     }
 
 
-def _problem(title: str, detail: str, channel: str | None = None) -> dict:
+def _problem(
+    title: str, detail: str, channel: str | None = None, channel_id: int | None = None
+) -> dict:
+    href = "#/settings" if channel is None else f"#/videos?channel={channel_id}"
     return {
         "kind": "problem",
         "title": title,
         "detail": detail,
         "channel": channel,
+        "channel_id": channel_id,
         "thumbnail_url": None,
-        "href": "#/settings" if channel is None else "#/videos",
-        "action": {
-            "label": "Open Settings" if channel is None else "See details",
-            "href": "#/settings" if channel is None else "#/videos",
-        },
+        "href": href,
+        "action": {"label": "Open Settings" if channel is None else "See details", "href": href},
     }
 
 
@@ -295,13 +302,15 @@ def _problems(accounts: list[sqlite3.Row], auto_refresh: dict) -> tuple[list[dic
     if refused:
         urgent.append(_problem("YouTube refused your API key", refused))
     # One line per error: a lost network or a spent quota hits every account at once.
-    by_error: dict[str, list[str]] = {}
+    by_error: dict[str, list[sqlite3.Row]] = {}
     for account in failed:
         if not _key_refused(account["videos_error"]):
-            by_error.setdefault(account["videos_error"], []).append(account["channel_name"])
+            by_error.setdefault(account["videos_error"], []).append(account)
     for error, channels in by_error.items():
         if len(channels) == 1:
-            urgent.append(_problem(f"{channels[0]} could not be refreshed", error, channels[0]))
+            name = channels[0]["channel_name"]
+            title = f"{name} could not be refreshed"
+            urgent.append(_problem(title, error, name, channels[0]["channel_id"]))
         else:
             title = f"{len(channels)} accounts could not be refreshed"
             urgent.append(_problem(title, error) | _SEE_VIDEOS)
@@ -326,6 +335,7 @@ def _today(
     now: int,
     to_answer: tuple[int, int] = (0, 0),
     alerts: dict[int, launches.Launch] | None = None,
+    limit: int | None = TODAY_LIMIT,
 ) -> list[dict]:
     """At most TODAY_LIMIT things worth acting on, most urgent first; one line per video.
 
@@ -361,7 +371,7 @@ def _today(
         items += [_video_item(kind, video, names, now) for video in found]
     if to_answer[0]:
         items.append(_comments_item(*to_answer))
-    return (items + mild)[:TODAY_LIMIT]
+    return (items + mild)[:limit]
 
 
 def _launch_item(video: Video, launch: launches.Launch, names: dict[int, str]) -> dict:
@@ -371,8 +381,9 @@ def _launch_item(video: Video, launch: launches.Launch, names: dict[int, str]) -
         "title": words["title"],
         "detail": words["detail"],
         "channel": names[video.channel_id],
+        "channel_id": video.channel_id,
         "thumbnail_url": video.thumbnail_url,
-        "href": video.url,
+        "href": _video_href(video),
         "action": words["action"],
     }
 
@@ -386,6 +397,7 @@ def _comments_item(total: int, questions: int) -> dict:
         "title": f"{_count(total, 'comment')} to answer",
         "detail": detail,
         "channel": None,
+        "channel_id": None,
         "thumbnail_url": None,
         "href": "#/comments",
         "action": {"label": "See the comments", "href": "#/comments"},
@@ -449,25 +461,25 @@ def _star(videos: list[Video], now: int) -> dict | None:
         viewed = [v for v in pool if v.views is not None]
         if not viewed:
             return None
-        label = "Star of the month" if recent else "Most viewed"
+        label = "Star of the month" if recent else "Most viewed ever"
         best = max(viewed, key=lambda v: v.views)
     return {
         "label": label,
         "title": best.title,
         "thumbnail_url": best.thumbnail_url,
-        "url": best.url,
+        "video_id": best.id,
         "views": best.views,
         "score": best.score if scored else None,
     }
 
 
-def _daily_views(videos: list[Video], now: int) -> list[list[int]]:
-    """[end of day, views gained that day] for each of the last 30 days the history covers."""
+def _daily_views(videos: list[Video], now: int, days_back: int) -> list[list[int]]:
+    """[end of day, views gained that day] for each of the last days the history covers."""
     since = _tracked_since(videos)
     if since is None:
         return []
     days = []
-    for back in range(29, -1, -1):
+    for back in range(days_back - 1, -1, -1):
         end = now - back * DAY
         if end - DAY >= since:
             value, complete = total_gain(videos, end - DAY, end)
@@ -483,9 +495,11 @@ def _card(
     now: int,
     show_emails: bool = True,
     show_publishing_time: bool = True,
+    days: int = 30,
 ) -> dict:
-    month = total_gain(videos, now - MONTH, now)
-    change = monthly_change(videos, now, month)
+    window = days * DAY
+    current = total_gain(videos, now - window, now)
+    change = _change(current, total_gain(videos, now - 2 * window, now - window))
     if not accounts:
         momentum = "no_youtube"
     elif len(videos) < MIN_VIDEOS:
@@ -506,11 +520,11 @@ def _card(
         "avatar_url": channel["avatar_url"],
         "momentum": momentum,
         "change": change,
-        "views_30d": month[0] if videos else None,
-        "views_complete": month[1],
+        "views": current[0] if videos else None,
+        "views_complete": current[1],
         "video_count": len(videos),
-        "videos_30d": sum(v.published > now - MONTH for v in videos),
-        "daily_views": _daily_views(videos, now),
+        "new_videos": sum(v.published > now - window for v in videos),
+        "daily_views": _daily_views(videos, now, days),
         "star": _star(videos, now) if enough else None,
         "advice": advice(videos, now) if enough else None,
         "publishing_time": (
@@ -528,13 +542,15 @@ def monthly_change(videos: list[Video], now: int, current: tuple[int | None, boo
     return _change(current, total_gain(videos, now - 2 * MONTH, now - MONTH))
 
 
-def build(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> dict:
-    """Everything the Overview page shows."""
-    channels = conn.execute(
+def _active_channels(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute(
         "SELECT id, name, avatar_url, emails_unread FROM channels WHERE archived_at IS NULL "
         "ORDER BY created_at, id"
     ).fetchall()
-    accounts = conn.execute(
+
+
+def _youtube_accounts(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute(
         "SELECT accounts.id, accounts.channel_id, channels.name AS channel_name, "
         "accounts.subscribers, accounts.videos_synced_at, accounts.videos_error FROM accounts "
         "JOIN channels ON channels.id = accounts.channel_id "
@@ -542,7 +558,53 @@ def build(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> dict:
         "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
         "ORDER BY accounts.id"
     ).fetchall()
+
+
+def channel_menu(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> list[dict]:
+    """The active channels for the shared filter, each flagged when the Today list would
+    have something to do for it."""
+    channels = _active_channels(conn)
     videos = _load_videos(conn, now)
+    items = _today(
+        videos,
+        _youtube_accounts(conn),
+        {channel["id"]: channel["name"] for channel in channels},
+        auto_refresh,
+        now,
+        alerts=launches.find(videos, now, features.disabled_channels(conn, launches.FEATURE)),
+        limit=None,
+    )
+    busy = {item["channel_id"] for item in items}
+    busy |= {channel["id"] for channel in channels if comments.counts(conn, channel["id"])[0]}
+    return [
+        {
+            "id": channel["id"],
+            "name": channel["name"],
+            "avatar_url": channel["avatar_url"],
+            "needs_look": channel["id"] in busy,
+        }
+        for channel in channels
+    ]
+
+
+def build(
+    conn: sqlite3.Connection,
+    auto_refresh: dict,
+    now: int,
+    channel_id: int | None = None,
+    days: int = 28,
+) -> dict:
+    """Everything the Overview page shows, over `days`, for one channel or all of them.
+    A `channel_id` that is unknown or archived means all of them."""
+    channels = _active_channels(conn)
+    accounts = _youtube_accounts(conn)
+    videos = _load_videos(conn, now)
+    if channel_id in {channel["id"] for channel in channels}:
+        channels = [c for c in channels if c["id"] == channel_id]
+        accounts = [a for a in accounts if a["channel_id"] == channel_id]
+        videos = [v for v in videos if v.channel_id == channel_id]
+    else:
+        channel_id = None
     names = {channel["id"]: channel["name"] for channel in channels}
     emails_off = features.disabled_channels(conn, emails.FEATURE)
     publishing_time_off = features.disabled_channels(conn, publishing_time.FEATURE)
@@ -554,25 +616,26 @@ def build(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> dict:
             now,
             show_emails=channel["id"] not in emails_off,
             show_publishing_time=channel["id"] not in publishing_time_off,
+            days=days,
         )
         for channel in channels
     ]
-    # Billing: channels with enough videos first, then by views gained this month.
-    cards.sort(key=lambda c: (c["video_count"] < MIN_VIDEOS, -(c["views_30d"] or 0)))
+    # Billing: channels with enough videos first, then by views gained over the period.
+    cards.sort(key=lambda c: (c["video_count"] < MIN_VIDEOS, -(c["views"] or 0)))
     synced = [a["videos_synced_at"] for a in accounts if a["videos_synced_at"]]
     return {
         # The oldest refresh among the accounts: no figure on the page is older than this.
         "updated_at": min(synced) if synced else None,
         "next_run_at": auto_refresh["next_run_at"],
         "youtube_accounts": len(accounts),
-        "kpis": _kpis(videos, len(channels), now),
+        "kpis": _kpis(videos, len(channels), now, days * DAY),
         "today": _today(
             videos,
             accounts,
             names,
             auto_refresh,
             now,
-            comments.counts(conn),
+            comments.counts(conn, channel_id),
             launches.find(videos, now, features.disabled_channels(conn, launches.FEATURE)),
         ),
         "channels": cards,

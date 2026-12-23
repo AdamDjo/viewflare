@@ -1,8 +1,10 @@
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 
+import { ChannelLink } from '@/components/channel-link'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, type InsightChannel, type InsightFinding, type VideoDiagnosis } from '@/lib/api'
+import { appHref } from '@/lib/filter'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
 
@@ -16,7 +18,7 @@ const NUMBER = new Intl.NumberFormat('en', { maximumFractionDigits: 1 })
 const PERCENT = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 })
 const LINK = 'font-bold underline decoration-pop decoration-2 underline-offset-4'
 
-export function InsightsPage() {
+export function InsightsPage({ channel: only }: { channel?: number }) {
   const { state, reload } = useRequest(api.insights, 60_000)
   if (state.status === 'loading') return <Skeleton className="mx-auto h-40 w-full max-w-7xl" />
   if (state.status === 'error') {
@@ -31,13 +33,17 @@ export function InsightsPage() {
     return (
       <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center gap-3 rounded-xl border bg-card p-5">
         <p>Add a channel to see how its videos are doing.</p>
-        <Button asChild size="sm" variant="outline"><a href="#/settings">Open Settings</a></Button>
+        <Button asChild size="sm" variant="outline"><a href={appHref('#/settings')}>Open Settings</a></Button>
       </div>
     )
   }
+  const channels = state.data.channels.filter((channel) => only === undefined || channel.id === only)
   return (
-    <div className="mx-auto grid w-full max-w-7xl grid-cols-1 items-start gap-4 min-[900px]:grid-cols-2">
-      {state.data.channels.map((channel) => <ChannelCard key={channel.id} channel={channel} />)}
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-3">
+      <p className="text-sm text-muted-foreground">Videos of the last 30 days.</p>
+      <div className="grid grid-cols-1 items-start gap-4 min-[900px]:grid-cols-2">
+        {channels.map((channel) => <ChannelCard key={channel.id} channel={channel} />)}
+      </div>
     </div>
   )
 }
@@ -48,7 +54,7 @@ function ChannelCard({ channel }: { channel: InsightChannel }) {
     <article aria-labelledby={`insight-channel-${channel.id}`} className="min-w-0 overflow-hidden rounded-xl border bg-card">
       <header className="flex items-center gap-3 px-4 py-4 sm:px-5">
         {channel.avatar_url ? (
-          <img alt="" src={channel.avatar_url} className="size-12 shrink-0 rounded-full border-2 border-foreground object-cover" />
+          <img alt="" src={channel.avatar_url} referrerPolicy="no-referrer" className="size-12 shrink-0 rounded-full border-2 border-foreground object-cover" />
         ) : (
           <span aria-hidden="true" className="grid size-12 shrink-0 place-items-center rounded-full border-2 border-foreground font-heading text-xl font-extrabold uppercase">
             {channel.name.slice(0, 1)}
@@ -56,7 +62,7 @@ function ChannelCard({ channel }: { channel: InsightChannel }) {
         )}
         <div className="min-w-0">
           <h2 id={`insight-channel-${channel.id}`} className="font-heading text-2xl leading-none font-extrabold break-words uppercase">
-            {channel.name}
+            <ChannelLink id={channel.id} name={channel.name} />
           </h2>
           {channel.studio_state !== 'off' && (
             <p className="mt-1 text-sm font-semibold text-muted-foreground">{STATUS[channel.state]}</p>
@@ -70,7 +76,7 @@ function ChannelCard({ channel }: { channel: InsightChannel }) {
             {channel.studio_state === 'partial'
               ? 'Some videos are missing click and watch figures.'
               : 'No video verdict yet. Click and watch figures are missing.'}{' '}
-            <a className={LINK} href="#/settings?section=connections">Open Connections</a>
+            <a className={LINK} href={appHref('#/settings?section=connections')}>Open Connections</a>
           </p>
         </div>
       )}
@@ -114,7 +120,7 @@ function Finding({ finding }: { finding: InsightFinding }) {
           <ul className="space-y-2">
             {finding.videos.map((video) => (
               <li key={video.url} className="break-words">
-                <a className={LINK} href={video.url} target="_blank" rel="noreferrer">{video.title}</a>{' '}
+                <a className={LINK} href={appHref(`#/videos/${video.video_id}`)}>{video.title}</a>{' '}
                 <span className="text-muted-foreground">{NUMBER.format(video.score)}× usual views at this age</span>
               </li>
             ))}
@@ -122,7 +128,7 @@ function Finding({ finding }: { finding: InsightFinding }) {
         ) : (
           <>
             <p>{diagnosisDetail(finding)}</p>
-            <a className={LINK} href={finding.url} target="_blank" rel="noreferrer">Open video on YouTube</a>
+            <a className={LINK} href={appHref(`#/videos/${finding.video_id}`)}>Open video</a>
           </>
         )}
       </div>

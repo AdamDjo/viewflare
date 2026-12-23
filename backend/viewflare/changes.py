@@ -144,7 +144,7 @@ def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
         has_studio = account["id"] in connected and account["channel_id"] not in studio_off
         for row in conn.execute(
             "SELECT c.id, c.field, c.old_value, c.new_value, c.detected_at, v.platform_id, "
-            "v.title FROM video_changes c JOIN videos v ON v.id = c.video_id "
+            "v.id AS video_id, v.title FROM video_changes c JOIN videos v ON v.id = c.video_id "
             "WHERE v.account_id = ? ORDER BY c.detected_at DESC, c.id DESC LIMIT ?",
             (account["id"], LIST_LIMIT),
         ):
@@ -173,6 +173,7 @@ def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
                     "old_value": row["old_value"],
                     "new_value": row["new_value"],
                     "detected_at": row["detected_at"],
+                    "video_id": row["video_id"],
                     "video_title": row["title"],
                     "video_url": f"https://www.youtube.com/watch?v={row['platform_id']}",
                     "ctr": ctr,

@@ -154,17 +154,11 @@ def describe(launch: Launch, video: Video) -> dict:
     detail = f"{_count(launch.views, 'view')} in its {_span(launch)} · {reference}"
     if video.is_short:
         detail = f"Short · {detail}"
+    # The action stays in the app; the Discord summary, read outside it, links the video itself.
+    action = {"label": "Open video", "href": f"#/videos/{video.id}"}
     if launch.above:
-        action = {
-            "label": "Share it now",
-            "href": f"https://www.youtube.com/watch?v={video.platform_id}",
-        }
         advice = "Share it while it runs."
     else:
-        action = {
-            "label": "Check title & thumbnail",
-            "href": f"https://studio.youtube.com/video/{video.platform_id}/edit",
-        }
         advice = "Check the title and thumbnail now, while it is early."
     return {
         "kind": f"launch_{side}",

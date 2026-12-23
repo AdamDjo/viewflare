@@ -1,8 +1,10 @@
 import { useCallback, useState } from 'react'
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 
+import { ChannelLink } from '@/components/channel-link'
 import { Button } from '@/components/ui/button'
 import { api, type SearchTerm, type SearchTermChannel, type Video } from '@/lib/api'
+import { appHref } from '@/lib/filter'
 import { useRequest } from '@/lib/use-request'
 
 // Same rhythm as the videos: the hourly update may have brought new figures.
@@ -76,7 +78,7 @@ function ChannelTerms({ channel, videos, showName }: { channel: SearchTermChanne
   const reason = missing(channel)
   return (
     <section className="flex flex-col gap-3" aria-label={`Search terms of ${channel.name}`}>
-      {showName && <h3 className="font-semibold text-foreground">{channel.name}</h3>}
+      {showName && <h3 className="font-semibold text-foreground"><ChannelLink id={channel.id} name={channel.name} /></h3>}
       {channel.error && !channel.needs_reconnect && (
         <p role="alert" className="flex items-start gap-2 text-destructive">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -87,7 +89,7 @@ function ChannelTerms({ channel, videos, showName }: { channel: SearchTermChanne
         <p>
           {reason}{' '}
           {reason.includes('Settings') && (
-            <a href="#/settings" className="font-medium text-foreground underline underline-offset-2">
+            <a href={appHref('#/settings')} className="font-medium text-foreground underline underline-offset-2">
               Open Settings
             </a>
           )}
