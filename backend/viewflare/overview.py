@@ -40,11 +40,12 @@ ADVICE_MIN_AGE = WEEK
 ADVICE_MIN_GROUP = 3
 ADVICE_FORMAT_RATIO = 1.5
 ADVICE_BUCKET_RATIO = 1.3
+# Label, whether it holds Shorts, and the lengths it covers.
 BUCKETS = (
-    ("Shorts", 0, history.SHORT_MAX_SECONDS),
-    ("Videos of 3 to 8 minutes", history.SHORT_MAX_SECONDS + 1, 8 * 60),
-    ("Videos of 8 to 15 minutes", 8 * 60 + 1, 15 * 60),
-    ("Videos over 15 minutes", 15 * 60 + 1, 10**9),
+    ("Shorts", True, 0, 10**9),
+    ("Videos up to 8 minutes", False, 0, 8 * 60),
+    ("Videos of 8 to 15 minutes", False, 8 * 60 + 1, 15 * 60),
+    ("Videos over 15 minutes", False, 15 * 60 + 1, 10**9),
 )
 
 
@@ -65,6 +66,8 @@ class Video:
     synced: int
     # [(Unix seconds, views)], oldest first.
     points: list[tuple[int, int]] = field(default_factory=list)
+    # What YouTube says it is (`short`, `video`, `live`), None until it says.
+    format: str | None = None
 
     @property
     def url(self) -> str:
@@ -72,7 +75,10 @@ class Video:
 
     @property
     def is_short(self) -> bool:
-        return self.duration is not None and self.duration <= history.SHORT_MAX_SECONDS
+        return bool(history.is_short(self.format, self.duration))
+
+    def in_bucket(self, short: bool, low: int, high: int) -> bool:
+        return self.duration is not None and self.is_short == short and low <= self.duration <= high
 
 
 def _value_at(points: list[tuple[int, int]], moment: int) -> float:
@@ -151,6 +157,7 @@ def _load_videos(
     for row in conn.execute(
         "SELECT videos.id, accounts.channel_id, videos.account_id, videos.platform_id, "
         "videos.title, videos.thumbnail_url, videos.published_at, videos.duration_seconds, "
+        "videos.format, "
         f"videos.views, videos.views_24h, videos.rising, videos.score, videos.synced_at {active}"
     ):
         synced = history.epoch(row["synced_at"])
@@ -164,6 +171,7 @@ def _load_videos(
             thumbnail_url=row["thumbnail_url"],
             published=history.epoch(row["published_at"]),
             duration=row["duration_seconds"],
+            format=row["format"],
             views=row["views"],
             views_24h=row["views_24h"] if fresh else None,
             rising=fresh and bool(row["rising"]),
@@ -413,8 +421,8 @@ def advice(videos: list[Video], now: int) -> dict:
                 return {"title": "Make more of this", "text": text.format(_times(better / worse))}
     typical = median(v.views for v in settled)
     best: tuple[float, str] | None = None
-    for label, low, high in BUCKETS:
-        group = [v.views for v in settled if low <= v.duration <= high]
+    for label, *bucket in BUCKETS:
+        group = [v.views for v in settled if v.in_bucket(*bucket)]
         if typical > 0 and ADVICE_MIN_GROUP <= len(group) < len(settled):
             ratio = median(group) / typical
             if ratio >= ADVICE_BUCKET_RATIO and (best is None or ratio > best[0]):

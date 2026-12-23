@@ -136,6 +136,18 @@ def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None =
         if search_errors:
             ok = False
             message += f" Search terms failed: {search_errors[0]}"
+    if settings is not None and settings.google_configured:
+        # Imported here so this job does not edit the shared import line above.
+        from viewflare import channel_analytics
+
+        try:
+            analytics_errors = channel_analytics.sync_all(conn, settings)
+        except Exception as exc:  # the schedule must survive anything
+            log.exception("Channel analytics sync failed")
+            analytics_errors = [f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."]
+        if analytics_errors:
+            ok = False
+            message += f" Channel analytics failed: {analytics_errors[0]}"
     with conn:
         conn.execute(
             "UPDATE job_runs SET finished_at = ?, ok = ?, message = ? WHERE job = ?",

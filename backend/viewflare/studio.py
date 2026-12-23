@@ -263,6 +263,7 @@ def disconnect(conn: sqlite3.Connection, settings: Settings, channel_id: int) ->
             "(SELECT id FROM videos WHERE account_id = ?)",
             (account["id"],),
         )
+        conn.execute("UPDATE videos SET format = NULL WHERE account_id = ?", (account["id"],))
 
 
 def connection_states(conn: sqlite3.Connection) -> dict[int, dict]:
@@ -392,19 +393,20 @@ def _write_stats(conn: sqlite3.Connection, account_id: int, analytics: dict) -> 
         "SELECT id, platform_id FROM videos WHERE account_id = ? AND removed_at IS NULL",
         (account_id,),
     ):
-        duration, gained = analytics.get(video["platform_id"], (None, None))
+        duration, gained, percentage = analytics.get(video["platform_id"], (None, None, None))
         shown = reach.get(video["platform_id"])
         impressions = int(shown["impressions"]) if shown and shown["impressions"] else None
         ctr = shown["clicks"] / shown["impressions"] if impressions else None
-        if duration is None and gained is None and impressions is None:
+        if duration is None and gained is None and percentage is None and impressions is None:
             continue  # Google has nothing yet for this video
-        rows.append((video["id"], ctr, impressions, duration, gained, now))
+        rows.append((video["id"], ctr, impressions, duration, percentage, gained, now))
     with conn:
         conn.executemany(
             "INSERT INTO video_studio_stats (video_id, ctr, impressions, avg_view_seconds, "
-            "subscribers_gained, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
+            "avg_view_percentage, subscribers_gained, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (video_id) DO UPDATE SET ctr = excluded.ctr, "
             "impressions = excluded.impressions, avg_view_seconds = excluded.avg_view_seconds, "
+            "avg_view_percentage = excluded.avg_view_percentage, "
             "subscribers_gained = excluded.subscribers_gained, updated_at = excluded.updated_at",
             rows,
         )

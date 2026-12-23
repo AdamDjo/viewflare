@@ -175,10 +175,7 @@ def _best(videos: list[overview.Video], now: int) -> dict | None:
     if not top:
         return None
     lengths = Counter(
-        label
-        for video in top
-        for label, low, high in overview.BUCKETS
-        if video.duration is not None and low <= video.duration <= high
+        label for video in top for label, *bucket in overview.BUCKETS if video.in_bucket(*bucket)
     )
     common, count = lengths.most_common(1)[0] if lengths else (None, 0)
     return {

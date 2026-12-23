@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, field_validator
 from viewflare import (
     __version__,
     changes,
+    channel_analytics,
     comments,
     connections,
     discord,
@@ -336,9 +337,9 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         where.append("videos.published_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)")
         params.append(f"-{VIDEO_PERIODS[query.period]} days")
     if query.format == "short":
-        where.append(f"videos.duration_seconds <= {history.SHORT_MAX_SECONDS}")
+        where.append(history.IS_SHORT_SQL)
     elif query.format == "long":
-        where.append(f"videos.duration_seconds > {history.SHORT_MAX_SECONDS}")
+        where.append(f"NOT {history.IS_SHORT_SQL}")
     condition = " AND ".join(where)
 
     total = conn.execute(f"SELECT count(*) FROM videos WHERE {condition}", params).fetchone()[0]
@@ -347,7 +348,7 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
     rows = conn.execute(
         "SELECT videos.id, videos.account_id, accounts.channel_id, channels.name AS channel_name, "
         "videos.platform_id, videos.title, videos.published_at, videos.thumbnail_url, "
-        "videos.duration_seconds, videos.views, videos.likes, videos.comments, "
+        "videos.duration_seconds, videos.format, videos.views, videos.likes, videos.comments, "
         f"{VIEWS_24H} AS views_24h, ({_FRESH}) AND videos.rising AS rising, "
         "videos.score, videos.score_peers, s.ctr AS studio_ctr, "
         "s.impressions AS studio_impressions, s.avg_view_seconds AS studio_avg_view_seconds, "
@@ -364,8 +365,8 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
     for row in rows:
         video = dict(row)
         video["url"] = f"https://www.youtube.com/watch?v={video['platform_id']}"
-        duration = video["duration_seconds"]
-        video["is_short"] = duration is not None and duration <= history.SHORT_MAX_SECONDS
+        short = history.is_short(video.pop("format"), video["duration_seconds"])
+        video["is_short"] = bool(short)
         video["rising"] = bool(video["rising"])
         video["trend"] = trends[video["id"]]
         studio_figures = {
@@ -1145,6 +1146,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 raise _bad_request(None, str(exc), status=409) from exc
             studio.sync_all(conn, current(conn), force=True)  # errors are kept on the connection
             traffic.sync_all(conn, current(conn), force=True)  # errors are kept per account
+            channel_analytics.sync_all(conn, current(conn), force=True)  # same
             comments.sync_all(conn, api_key)  # errors are kept on the account
             return _list_videos(conn, VideoQuery(), settings)
         finally:
