@@ -47,6 +47,17 @@ export function setFilter(change: Partial<Filter>) {
   window.location.hash = write(path, params, { ...parse(params), ...change })
 }
 
+/** The tab of the current page, written next to the filter. */
+export function useTab(): string | null {
+  return read(useHash()).params.get('tab')
+}
+
+export function setTab(tab: string) {
+  const { path, params } = read(window.location.hash)
+  params.set('tab', tab)
+  window.location.hash = write(path, params, parse(params))
+}
+
 let navigations = 0
 window.addEventListener('hashchange', () => navigations++)
 

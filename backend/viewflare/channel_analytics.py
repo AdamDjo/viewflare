@@ -67,6 +67,74 @@ def _report(token: str, params: dict) -> list:
     return data.get("rows") or []
 
 
+# --- Reading -----------------------------------------------------------------------------
+
+
+def _last_day(conn: sqlite3.Connection, account_id: int) -> str:
+    """The last day Google had figures for when this account was last synced. A day without
+    activity has no row, so the account's own last row can be older: the days Google answered
+    any account with, at that date or before, were available to this one too."""
+    return conn.execute(
+        "SELECT MAX(d.day) FROM channel_analytics_days d "
+        "LEFT JOIN channel_analytics_syncs s ON s.account_id = d.account_id "
+        "WHERE d.account_id = ?1 OR substr(s.synced_at, 1, 10) <= ("
+        "SELECT substr(synced_at, 1, 10) FROM channel_analytics_syncs WHERE account_id = ?1)",
+        (account_id,),
+    ).fetchone()[0]
+
+
+def period_figures(conn: sqlite3.Connection, account_ids: list[int], days: int) -> dict | None:
+    """Views and net subscribers of the last `days` days Google knows about, and the views of
+    the `days` before. None unless every one of these accounts has figures from Google.
+
+    Both periods end on the last available day (`through`), one to two days ago. `covered`
+    is False when the history starts after the earlier period does.
+    """
+    if not account_ids:
+        return None
+    marks = ", ".join("?" * len(account_ids))
+    firsts = conn.execute(
+        "SELECT MIN(day) FROM channel_analytics_days "
+        f"WHERE account_id IN ({marks}) GROUP BY account_id",
+        account_ids,
+    ).fetchall()
+    if len(firsts) != len(account_ids):
+        return None
+    first = date.fromisoformat(max(row[0] for row in firsts))
+    end = date.fromisoformat(min(_last_day(conn, account) for account in account_ids))
+    start = end - timedelta(days=days - 1)
+    before = start - timedelta(days=days)
+    rows = conn.execute(
+        "SELECT day, SUM(views) AS views, SUM(subscribers_gained) AS gained, "
+        "SUM(subscribers_lost) AS lost FROM channel_analytics_days "
+        f"WHERE account_id IN ({marks}) AND day BETWEEN ? AND ? GROUP BY day",
+        [*account_ids, before.isoformat(), end.isoformat()],
+    ).fetchall()
+    current = [row for row in rows if row["day"] >= start.isoformat()]
+    previous = [row for row in rows if row["day"] < start.isoformat()]
+
+    def total(found: list, column: str) -> int | None:
+        """A day without a row had no activity; rows without the figure say nothing."""
+        known = [row[column] for row in found if row[column] is not None]
+        return None if found and not known else sum(known)
+
+    gained, lost = total(current, "gained"), total(current, "lost")
+    by_day = {row["day"]: row["views"] for row in current}
+    curve_start = max(start, first)
+    curve = [
+        (curve_start + timedelta(days=step)).isoformat()
+        for step in range((end - curve_start).days + 1)
+    ]
+    return {
+        "through": end.isoformat(),
+        "views": total(current, "views"),
+        "previous_views": total(previous, "views"),
+        "covered": first <= before,
+        "net_subscribers": None if gained is None or lost is None else gained - lost,
+        "daily_views": [[day, by_day.get(day, 0)] for day in curve],
+    }
+
+
 # --- Fetching ----------------------------------------------------------------------------
 
 

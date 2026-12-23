@@ -169,35 +169,32 @@ export type TodayItem = {
   action: { label: string; href: string }
 }
 
-/** A channel's card in the lineup. A figure the history cannot support yet is null. */
-export type LineupChannel = {
+export type VerdictWord = 'Growing' | 'Steady' | 'Slowing' | 'Quiet' | 'Too early' | 'No YouTube'
+
+/** A channel on the Summary tab. A figure the history cannot support yet is null. */
+export type ChannelSummary = {
   id: number
   name: string
   avatar_url: string | null
-  momentum: 'up' | 'down' | 'steady' | 'unknown' | 'new' | 'no_youtube'
-  change: number | null
+  /** Where the figures come from; null without a YouTube account. */
+  source: 'google' | 'public' | null
+  /** The last day (YYYY-MM-DD) Google's figures cover; null for public figures. */
+  through: string | null
   /** Views gained over the filter's period. */
   views: number | null
-  /** False when the history starts inside the window. */
+  /** False when the public history starts inside the period. */
   views_complete: boolean
-  video_count: number
-  /** Videos released in the filter's period. */
-  new_videos: number
-  /** [Unix seconds, views gained that day]. */
-  daily_views: [number, number][]
-  star: {
-    label: string
-    title: string
-    thumbnail_url: string | null
-    video_id: number
-    views: number | null
-    score: number | null
-  } | null
-  advice: { title: string; text: string } | null
+  /** Against the period of equal length before; null when that cannot be compared. */
+  change: number | null
+  /** Subscribers gained minus lost; known only with a Google connection. */
+  net_subscribers: number | null
+  verdict: { word: VerdictWord; reason: string }
+  /** [YYYY-MM-DD, views gained that day]. */
+  daily_views: [string, number][]
+  /** The video of the moment. */
+  video: { video_id: number; title: string; thumbnail_url: string | null; reason: string } | null
   publishing_time: PublishingTime | null
   subscribers: number | null
-  subscribers_goal: number
-  min_videos: number
   /** Unread emails sent to the channel's alias; null when unknown or turned off. */
   unread_emails: number | null
 }
@@ -228,18 +225,9 @@ export type Overview = {
   updated_at: string | null
   next_run_at: string | null
   youtube_accounts: number
-  kpis: {
-    views: number | null
-    views_complete: boolean
-    views_change: number | null
-    published: number
-    published_previous: number
-    published_channels: number
-    channels: number
-    rising: number
-  }
   today: TodayItem[]
-  channels: LineupChannel[]
+  /** Those needing attention first. */
+  channels: ChannelSummary[]
 }
 
 export type VideoDiagnosis = {

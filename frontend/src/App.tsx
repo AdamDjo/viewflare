@@ -10,6 +10,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { useFilter, useHash, type Filter } from '@/lib/filter'
 import { useRoute, videoId, type RouteId } from '@/lib/routes'
+import { onSetupSignal } from '@/lib/setup-events'
 import { useRequest } from '@/lib/use-request'
 import { CommentsPage } from '@/pages/comments'
 import { ComingSoonPage } from '@/pages/coming-soon'
@@ -31,6 +32,7 @@ export default function App() {
   const { state: channelList, refresh: reloadChannels } = useRequest(loadChannels, 60_000)
   // Loaded again on every page change, so a channel added or archived in Settings shows.
   useEffect(() => reloadChannels(), [route, reloadChannels])
+  useEffect(() => onSetupSignal('channels', reloadChannels), [reloadChannels])
   const channels = channelList.status === 'success' ? channelList.data : null
   // An unknown or archived channel means all channels, without an error.
   const filter: Filter = {
