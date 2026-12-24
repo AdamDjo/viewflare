@@ -5,6 +5,7 @@ import { ActionNotices } from '@/components/action-notices'
 import { ChannelAvatar } from '@/components/channel-avatar'
 import { ChannelLink } from '@/components/channel-link'
 import { ChannelMenu, EmailDialog, RenameForm } from '@/components/channel-menu'
+import { InstagramStatus } from '@/components/instagram'
 import { ConnectionsSection, ErrorLine } from '@/components/connections'
 import { Field } from '@/components/field'
 import { TabBar } from '@/components/tab-bar'
@@ -65,6 +66,15 @@ export function SettingsPage() {
   }, [say, fail])
 
   const channels = state.status === 'success' ? state.data : []
+  // Look again while a newly connected Instagram account fetches its first posts.
+  const pending = channels.some((c) =>
+    c.accounts.some((a) => a.instagram && !a.instagram.synced_at && !a.instagram.error && !a.instagram.needs_reconnect && !a.instagram.paused),
+  )
+  useEffect(() => {
+    if (!pending) return
+    const timer = setInterval(refresh, 5000)
+    return () => clearInterval(timer)
+  }, [pending, refresh])
   const active = channels.filter((channel) => channel.archived_at === null)
   const archived = channels.filter((channel) => channel.archived_at !== null)
 
@@ -472,6 +482,8 @@ function AccountLine({
         ))}
       {isArchived ? (
         <span className="text-muted-foreground">· Archived</span>
+      ) : account.platform === 'instagram' ? (
+        <InstagramStatus account={account} />
       ) : (
         account.platform_id === null && <span className="text-muted-foreground">· Not connected</span>
       )}

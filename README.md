@@ -130,6 +130,23 @@ Open **Settings > Connections > Mailbox > Set up** and enter the email address a
 
 For servers, set `IMAP_HOST`, `IMAP_USER` and `IMAP_PASSWORD` in `.env` (and `IMAP_PORT` if it is not 993). They win over what is saved in Settings.
 
+### Connect Instagram
+
+Read-only, with your own Meta app. You need an Instagram **professional** account (Business or Creator) and a Meta business portfolio; no Facebook Page is needed. No app review is needed for your own accounts.
+
+1. In the [Meta App Dashboard](https://developers.facebook.com/apps), create an app for Instagram, owned by your business portfolio.
+2. Open **Use cases > Manage messaging & content on Instagram > Customize > API setup with Unified login**. The tab only shows for an app owned by a business portfolio.
+3. **Create new configuration**. In **Edit permissions**, keep only `instagram_basic` and `instagram_manage_insights`: ViewFlare needs nothing that can write. For the token expiration, choose **Never** if offered, else the longest. **Save**. ViewFlare does not use the redirect or login URL.
+4. **Add account** to invite your Instagram account as an Instagram Tester. Accept the invite on instagram.com: **Settings > Website permissions > Apps and websites > Tester invites**.
+5. **Generate token** and copy it. Meta shows it only once.
+6. In ViewFlare, open **Settings**, then the channel's **…** menu and **Connect Instagram**. Paste the token.
+
+The token's account must be the one whose link is on the channel. A channel with no Instagram link takes the token's account, if the token covers only one.
+
+Connect from the computer running ViewFlare: tokens are not accepted over the network. Posts, reels and their figures are then fetched every hour. ViewFlare cannot renew this token: when it stops working, Settings says **Reconnect Instagram**; generate a new one. To withdraw access, remove the app from your business portfolio.
+
+Instagram figures are stored but not shown on the other pages yet: a line in Settings says how many posts were read.
+
 ### Built interface
 
 In `frontend/`, `npm run build` writes the interface into `backend/viewflare/web/`, and the backend then serves it at http://127.0.0.1:8000. Releases will ship this built interface, so people who install ViewFlare will never need Node.

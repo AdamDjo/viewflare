@@ -16,10 +16,23 @@ export type GoogleState = {
   synced_at?: string | null
 }
 
+export type InstagramState = {
+  connected: boolean
+  /** The token no longer works: paste a new one. */
+  needs_reconnect: boolean
+  /** The channel switched its video updates off. */
+  paused: boolean
+  posts: number
+  synced_at: string | null
+  error: string | null
+}
+
 export type Account = {
   id: number
   /** Google sign-in for Studio metrics; null for platforms other than YouTube. */
   google: GoogleState | null
+  /** Only on a connected Instagram account. */
+  instagram?: InstagramState
   platform: Platform
   platform_id: string | null
   handle: string | null
@@ -745,6 +758,11 @@ export const api = {
   /** Start Google sign-in to add a channel: the address to send the browser to. */
   connectGoogleNew: () => sendJson<{ url: string }>('POST', '/google/connect', {}),
   disconnectGoogle: (channelId: number) => sendJson<{ connected: false }>('DELETE', `/channels/${channelId}/google`, {}),
+  connectInstagram: (channelId: number, token: string) =>
+    sendJson<{ connected: true }>('POST', `/channels/${channelId}/instagram`, { token }),
+  /** Forget an Instagram token; the posts and their history stay. */
+  disconnectInstagram: (accountId: number) =>
+    sendJson<{ connected: false }>('DELETE', `/accounts/${accountId}/instagram`, {}),
   updateAccount: (id: number, update: AccountUpdate) => sendJson<Account>('PATCH', `/accounts/${id}`, update),
   /** Retention curves of the given videos; reading them spends no API quota. */
   retention: (videoIds: number[], signal?: AbortSignal) =>

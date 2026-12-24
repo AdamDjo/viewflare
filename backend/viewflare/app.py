@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -33,6 +33,7 @@ from viewflare import (
     growth,
     history,
     insights,
+    instagram,
     money,
     overview,
     retention,
@@ -163,6 +164,11 @@ class DiscordTest(BaseModel):
     webhook_url: str = Field(default="", max_length=connections.MAX_VALUE_CHARS, repr=False)
 
 
+class InstagramToken(BaseModel):
+    # Checked by `instagram.connect`, so a refusal never repeats it.
+    token: str
+
+
 class AccountUpdate(BaseModel):
     """Move an account to another channel, or archive and restore it. Omitted fields stay."""
 
@@ -201,6 +207,7 @@ def _list_channels(
     by_id = {channel["id"]: channel for channel in channels}
     if by_id:
         connections = studio.connection_states(conn)
+        instagram_states = instagram.states(conn)
         marks = ",".join("?" * len(by_id))
         archived = "" if include_archived else "AND archived_at IS NULL"
         for row in conn.execute(
@@ -214,6 +221,8 @@ def _list_channels(
                 if account["platform"] == "youtube"
                 else None
             )
+            if account["id"] in instagram_states:
+                account["instagram"] = instagram_states[account["id"]]
             by_id[account.pop("channel_id")]["accounts"].append(account)
         for channel_id, states in features.enabled_for_many(conn, list(by_id)).items():
             by_id[channel_id]["features"] = states
@@ -236,6 +245,9 @@ def _link_account(
     """
     if platform_id is not None:
         key = "platform_id = ?", platform_id
+    elif platform == "instagram":
+        # A connected account has its ID by now: a pasted link still has to find it.
+        key = "lower(handle) = lower(?)", handle
     else:
         key = "platform_id IS NULL AND handle = ?", handle
     existing = conn.execute(
@@ -518,7 +530,8 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError):
         """Same answer as FastAPI's, minus the submitted values: a form may hold a password."""
-        if not request.url.path.startswith("/api/connections"):
+        path = request.url.path
+        if not (path.startswith("/api/connections") or path.endswith("/instagram")):
             return await request_validation_exception_handler(request, exc)
         errors = [
             {"loc": e.get("loc"), "msg": e.get("msg"), "type": e.get("type")} for e in exc.errors()
@@ -848,6 +861,41 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             raise _bad_request(
                 None, "Set this up on the computer running ViewFlare, or in .env.", status=403
             )
+
+    @api.post("/channels/{channel_id}/instagram", dependencies=[Depends(local_changes_only)])
+    def instagram_connect(
+        channel_id: int, body: InstagramToken, background: BackgroundTasks
+    ) -> dict[str, bool]:
+        """Connect a channel's Instagram account with a token from the user's Meta app."""
+        conn = connect(settings.db_path)
+        try:
+            _need_channel(conn, channel_id)
+            try:
+                account_ids = instagram.connect(conn, current(conn), channel_id, body.token)
+            except instagram.ConnectError as exc:
+                raise _bad_request("token", str(exc)) from exc
+        finally:
+            conn.close()
+        for account_id in account_ids:
+            background.add_task(_first_instagram_sync, account_id)
+        return {"connected": True}
+
+    def _first_instagram_sync(account_id: int) -> None:
+        conn = connect(settings.db_path)
+        try:
+            instagram.sync_all(conn, current(conn), account_id)  # errors are kept per account
+        finally:
+            conn.close()
+
+    @api.delete("/accounts/{account_id}/instagram", dependencies=[Depends(same_site_only)])
+    def instagram_disconnect(account_id: int) -> dict[str, bool]:
+        """Forget an Instagram token. The posts and their history stay."""
+        conn = connect(settings.db_path)
+        try:
+            instagram.disconnect(conn, account_id)
+            return {"connected": False}
+        finally:
+            conn.close()
 
     @api.get("/connections", dependencies=[Depends(same_site_only)])
     def get_connections() -> dict:

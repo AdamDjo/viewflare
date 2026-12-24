@@ -333,6 +333,7 @@ def reach_by_source(
     if (channel_id is None) == (video_id is None):
         raise ValueError("Give a channel or a video.")
     where = ["videos.id = ?" if video_id is not None else "accounts.channel_id = ?"]
+    where.append("accounts.platform = 'youtube'")
     values: list = [video_id if video_id is not None else channel_id]
     for day, operator in ((start, ">="), (end, "<=")):
         if day:
