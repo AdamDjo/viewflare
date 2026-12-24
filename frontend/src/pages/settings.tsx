@@ -160,11 +160,23 @@ const GOOGLE_OUTCOMES: Record<string, string> = {
 
 type Tab = 'channels' | 'archived'
 
+const asksToAdd = () => new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('add') === 'channel'
+
 function AddChannelDialog({ onAdded, googleSetUp }: { onAdded: (name: string) => void; googleSetUp: boolean }) {
-  const [open, setOpen] = useState(false)
+  // `#/settings?add=channel`, from the channel menu of any page, opens it at once.
+  const [open, setOpen] = useState(asksToAdd)
   const [mode, setMode] = useState<'choose' | 'link'>('choose')
   const [error, setError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
+
+  // Asked once: a reload or Back must not open it again.
+  useEffect(() => {
+    if (!asksToAdd()) return
+    const [path, query] = window.location.hash.split('?')
+    const params = new URLSearchParams(query)
+    params.delete('add')
+    history.replaceState(history.state, '', params.size > 0 ? `${path}?${params}` : path)
+  }, [])
 
   async function connectWithGoogle() {
     if (!googleSetUp) {
