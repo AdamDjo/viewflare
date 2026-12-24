@@ -148,7 +148,8 @@ def age(conn, column: str, by: timedelta) -> None:
 
 def test_connect_resolves_the_linked_account_and_stores_posts(client, conn, fake, settings):
     channel = channel_with(conn, handle="@Studio")
-    assert link(client, channel).status_code == 200
+    response = link(client, channel)
+    assert response.status_code == 200
 
     account = account_of(client, channel)
     assert account["platform_id"] == "111"
@@ -174,7 +175,7 @@ def test_connect_resolves_the_linked_account_and_stores_posts(client, conn, fake
 def test_a_token_for_another_account_is_refused(client, conn, fake):
     channel = channel_with(conn, handle="@someone")
     response = link(client, channel)
-    assert response.status_code == 422 or response.status_code == 400
+    assert response.status_code == 400
     assert "@studio" in response.json()["detail"]["message"]
     assert TOKEN not in response.text
     assert rows(conn, "SELECT * FROM instagram_connections") == []
@@ -184,10 +185,12 @@ def test_once_known_the_account_is_matched_by_id(client, conn, fake):
     channel = channel_with(conn)
     link(client, channel)
     fake.users["second"] = ("111", "renamed")
-    assert link(client, channel, "second").status_code == 200
+    renamed = link(client, channel, "second")
+    assert renamed.status_code == 200
     assert account_of(client, channel)["handle"] == "@renamed"
     fake.users["third"] = ("222", "renamed")  # same name, another account
-    assert link(client, channel, "third").status_code != 200
+    other = link(client, channel, "third")
+    assert other.status_code != 200
 
 
 def test_one_account_never_moves_to_another_channel(client, conn, fake):
@@ -198,7 +201,8 @@ def test_one_account_never_moves_to_another_channel(client, conn, fake):
 
 def test_a_channel_without_an_instagram_link_gets_the_tokens_account(client, conn, fake):
     channel = channel_with(conn, handle=None)
-    assert link(client, channel).status_code == 200
+    response = link(client, channel)
+    assert response.status_code == 200
     assert account_of(client, channel)["url"] == "https://www.instagram.com/studio"
 
 
@@ -213,7 +217,8 @@ def test_disconnect_keeps_the_posts(client, conn, fake):
     channel = channel_with(conn)
     link(client, channel)
     account = account_of(client, channel)
-    assert client.delete(f"/api/accounts/{account['id']}/instagram").status_code == 200
+    response = client.delete(f"/api/accounts/{account['id']}/instagram")
+    assert response.status_code == 200
     assert "instagram" not in account_of(client, channel)
     assert len(rows(conn, "SELECT * FROM videos")) == 2
 
