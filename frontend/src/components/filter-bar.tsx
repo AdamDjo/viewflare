@@ -80,7 +80,7 @@ export function FilterBar({
               aria-pressed={period === filter.period}
               aria-label={`${period} days`}
               className={cn(
-                'h-full rounded-md px-2.5 text-sm tabular-nums outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:px-3',
+                'h-full rounded-md px-2 text-sm tabular-nums outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:px-3',
                 period === filter.period ? 'bg-foreground font-semibold text-background' : 'text-muted-foreground hover:text-foreground',
               )}
               onClick={() => setFilter({ period })}

@@ -49,7 +49,11 @@ export function AdviceList({
   const advised = rows
     .flatMap(({ main, ...row }) => (main ? [{ ...row, main }] : []))
     .sort((a, b) => Number(a.main.works) - Number(b.main.works))
-  const waiting = rows.filter((row) => !row.main)
+  // Channels that miss the same thing share one line: the sentence is read once.
+  const waiting = new Map<string, ChannelSummary[]>()
+  for (const { channel, main, note } of rows) {
+    if (!main) waiting.set(note, [...(waiting.get(note) ?? []), channel])
+  }
   return (
     <>
       <ul className="grid gap-4 lg:grid-cols-2 [&>li:only-child]:col-span-full">
@@ -71,11 +75,15 @@ export function AdviceList({
           </li>
         ))}
       </ul>
-      {waiting.length > 0 && (
-        <ul className="flex flex-col gap-2">
-          {waiting.map(({ channel, note }) => (
-            <li key={channel.id} className="flex items-start gap-3">
-              <Name channel={channel} />
+      {waiting.size > 0 && (
+        <ul className="flex flex-col gap-4">
+          {[...waiting].map(([note, missing]) => (
+            <li key={note} className="flex flex-col gap-1">
+              <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                {missing.map((channel) => (
+                  <Name key={channel.id} channel={channel} />
+                ))}
+              </span>
               <p className="text-sm text-muted-foreground">{note}</p>
             </li>
           ))}

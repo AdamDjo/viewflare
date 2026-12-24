@@ -130,7 +130,8 @@ export function SettingsPage() {
           </ul>
         </section>
       )}
-      <ConnectionsSection notify={say} />
+      {/* With the whole API down, one message and its retry are enough. */}
+      {state.status !== 'error' && <ConnectionsSection notify={say} />}
     </div>
   )
 }
@@ -415,9 +416,14 @@ function AccountLine({
   const platform = PLATFORM_LABELS[account.platform]
   const isArchived = account.archived_at !== null
   const muted = isArchived || account.platform_id === null
+  const connect = () =>
+    act(async () => {
+      const { url } = await api.connectGoogle(channel.id)
+      window.location.assign(url)
+    }, 'Opening Google…')
 
   return (
-    <li className="flex items-center gap-1.5">
+    <li className="flex flex-wrap items-center gap-x-1.5">
       <span className="font-medium">{platform}</span>
       <span className={cn(muted && 'text-muted-foreground')}>{label}</span>
       {googleReady && account.platform === 'youtube' && account.platform_id !== null && account.google?.connected === false && (
@@ -425,12 +431,7 @@ function AccountLine({
           <TooltipTrigger asChild>
             <button
               type="button"
-              onClick={() =>
-                act(async () => {
-                  const { url } = await api.connectGoogle(channel.id)
-                  window.location.assign(url)
-                }, 'Opening Google…')
-              }
+              onClick={connect}
               className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               Google not connected
@@ -442,11 +443,21 @@ function AccountLine({
           </TooltipContent>
         </Tooltip>
       )}
-      {account.google?.connected && (
-        <span className={account.google.needs_reconnect ? 'text-destructive' : 'text-muted-foreground'}>
-          · {account.google.needs_reconnect ? 'Reconnect Google' : 'Google connected'}
-        </span>
-      )}
+      {account.google?.connected &&
+        (account.google.needs_reconnect ? (
+          <button
+            type="button"
+            onClick={connect}
+            className="min-h-6 rounded-sm font-semibold text-destructive underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Reconnect Google
+          </button>
+        ) : (
+          <span className="text-muted-foreground">
+            {/* On a phone it takes its own line, where a leading dot reads as a stray mark. */}
+            <span className="max-sm:hidden">· </span>Google connected
+          </span>
+        ))}
       {isArchived ? (
         <span className="text-muted-foreground">· Archived</span>
       ) : (

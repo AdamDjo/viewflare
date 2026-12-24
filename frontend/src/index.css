@@ -131,6 +131,11 @@
     --sidebar-ring: oklch(0.845 0.155 82);
 }
 
+/* The rail's quiet text is darker than on paper: 4.5:1 on a yellow or coloured ground. */
+:root:not(.dark) [data-sidebar='sidebar'] {
+    --muted-foreground: oklch(0.4 0.035 262);
+}
+
 /*
  * Palettes: Marigold is the default above. Each one swaps the accent only:
  * the rail in light, the primary action, focus ring and selection in dark.
