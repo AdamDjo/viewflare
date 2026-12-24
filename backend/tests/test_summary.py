@@ -1,6 +1,6 @@
 """The Summary tab: period figures from Google or the public history, verdicts and order."""
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -310,7 +310,7 @@ def test_a_channel_without_a_new_video_says_since_when(database):
     found = card(conn, lore, [make_video(30 * DAY), make_video(14 * DAY, id=2)])
     lately = card(conn, lore, [make_video(13 * DAY)])
 
-    since = date.fromtimestamp(NOW - 14 * DAY)
+    since = datetime.fromtimestamp(NOW - 14 * DAY, UTC).date()
     assert found["verdict"]["word"] == "No new video"
     assert found["verdict"]["reason"] == f"No new video since {since:%b} {since.day}"
     assert lately["verdict"]["word"] == "Too early"
