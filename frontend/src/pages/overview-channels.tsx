@@ -46,15 +46,7 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
                   </p>
                 </div>
               </div>
-              <p className="text-sm text-muted-foreground">
-                {/* "No new video since Dec 7" and "Mostly one video: …" say their word themselves. */}
-                {channel.verdict.word !== 'No new video' && channel.verdict.word !== 'Mostly one video' && (
-                  <span className={cn('font-semibold', verdictTone(channel.verdict.word) ?? 'text-foreground')}>{channel.verdict.word}</span>
-                )}
-                {channel.verdict.word !== 'No new video' && channel.verdict.word !== 'Mostly one video' && ' · '}
-                {/* The word already says it is slowing. */}
-                {channel.verdict.reason.replace(' · slowing since', ' · since')}
-              </p>
+              {channel.verdict && <VerdictLine verdict={channel.verdict} />}
               <dl className="mt-auto grid grid-cols-2 gap-3">
                 <Figure label={`${NETWORK} views`}>{channel.views === null ? <Missing /> : numbers.format(channel.views)}</Figure>
                 <Figure label="Net subscribers">
@@ -64,7 +56,7 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
               {/* The verdict's reason already says why there is no change. */}
               <div className="flex min-h-6 items-center">
                 {/* A rise that is ending gets no green chip. */}
-                {channel.change !== null && channel.verdict.word !== 'Slowing lately' && (
+                {channel.change !== null && channel.verdict?.word !== 'Slowing lately' && (
                   <Trend value={channel.change} period={period} reason="" />
                 )}
               </div>
@@ -83,6 +75,19 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
         </p>
       )}
     </section>
+  )
+}
+
+function VerdictLine({ verdict }: { verdict: NonNullable<ChannelSummary['verdict']> }) {
+  // "No new video since Dec 7" and "Mostly one video: …" say their word themselves.
+  const said = verdict.word === 'No new video' || verdict.word === 'Mostly one video'
+  return (
+    <p className="text-sm text-muted-foreground">
+      {!said && <span className={cn('font-semibold', verdictTone(verdict.word) ?? 'text-foreground')}>{verdict.word}</span>}
+      {!said && ' · '}
+      {/* The word already says it is slowing. */}
+      {verdict.reason.replace(' · slowing since', ' · since')}
+    </p>
   )
 }
 

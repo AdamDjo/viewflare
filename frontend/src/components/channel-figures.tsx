@@ -43,7 +43,7 @@ export function NetSubscribers({ value, reason }: { value: number | null; reason
 }
 
 /** The verdict in a word or two; its reason on hover, focus or tap. */
-export function Verdict({ verdict, className }: { verdict: ChannelSummary['verdict']; className?: string }) {
+export function Verdict({ verdict, className }: { verdict: NonNullable<ChannelSummary['verdict']>; className?: string }) {
   const [open, setOpen] = useState(false)
   return (
     <Tooltip open={open} onOpenChange={setOpen}>

@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from statistics import median
 
-from viewflare import history
+from viewflare import history, switch
 
 RISING = "Rising"
 FEW_CLICKS = "Few clicks"
@@ -159,7 +159,9 @@ def judge(
     conn: sqlite3.Connection, account_ids: list[int], now: int, fresh: str
 ) -> dict[int, Verdict]:
     """The verdict of every listed video of these accounts, by video ID. `fresh` is the SQL
-    condition for stats recent enough to speak of the last 24 hours."""
+    condition for stats recent enough to speak of the last 24 hours. The videos of a channel
+    that is off have none."""
+    off = switch.off_channels(conn)
     marks = ",".join("?" * len(account_ids)) or "NULL"
     groups: dict[tuple[int, bool | None], list[Video]] = defaultdict(list)
     for row in conn.execute(
@@ -172,6 +174,8 @@ def judge(
         f"WHERE videos.account_id IN ({marks}) AND videos.removed_at IS NULL",
         account_ids,
     ):
+        if row["channel_id"] in off:
+            continue
         short = history.is_short(row["format"], row["duration_seconds"])
         groups[row["channel_id"], short].append(
             Video(

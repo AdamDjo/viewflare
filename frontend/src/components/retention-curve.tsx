@@ -18,7 +18,7 @@ function comparison(relative: number | null) {
 }
 
 /** Where viewers leave: the share still watching along the video, its biggest drop marked. */
-export function Retention({ curve, seconds }: { curve: RetentionCurve; seconds: number | null }) {
+export function Retention({ curve, seconds, compared = true }: { curve: RetentionCurve; seconds: number | null; compared?: boolean }) {
   const data = curve.points.map(([at, watching]) => ({ at, watching }))
   const drop = curve.biggest_drop
   const dropPoint = drop && data.find((point) => point.at === drop.at)
@@ -34,7 +34,7 @@ export function Retention({ curve, seconds }: { curve: RetentionCurve; seconds: 
   return (
     <div className="flex flex-col gap-2">
       <p>
-        {summary} <span className="text-muted-foreground">{comparison(curve.relative)}</span>
+        {summary} {compared && <span className="text-muted-foreground">{comparison(curve.relative)}</span>}
       </p>
       <div role="img" aria-label={`Share of viewers still watching along the video. ${summary}`} className="h-52 tabular-nums">
         <ResponsiveContainer width="100%" height="100%">

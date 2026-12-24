@@ -38,6 +38,7 @@ from viewflare import (
     scheduler,
     search_terms,
     studio,
+    switch,
     traffic,
     video_verdict,
     videos,
@@ -109,6 +110,12 @@ class FeatureUpdate(BaseModel):
     features: dict[str, bool]
 
 
+class SwitchUpdate(BaseModel):
+    """Turn a channel on (True) or off (False)."""
+
+    on: bool
+
+
 class GoogleClient(BaseModel):
     """The OAuth client pasted in the Google form."""
 
@@ -170,12 +177,14 @@ def _list_channels(
     channels = [
         dict(row) | {"accounts": []}
         for row in conn.execute(
-            "SELECT id, name, email_alias, description, avatar_url, banner_url, archived_at "
+            "SELECT id, name, email_alias, description, avatar_url, banner_url, archived_at, "
+            "off_at IS NOT NULL AS off "
             f"FROM channels WHERE {where} ORDER BY created_at, id",
             params,
         )
     ]
     for channel in channels:
+        channel["off"] = bool(channel["off"])
         channel["email_suggestion"] = _first_email(channel["description"])
     by_id = {channel["id"]: channel for channel in channels}
     if by_id:
@@ -364,9 +373,14 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         f"FROM videos WHERE {' AND '.join(where)}",
         params,
     ).fetchall()
+    # A video of a channel that is off has no verdict, so no chip that draws a conclusion.
     chips = {
-        "look": [row["id"] for row in matching if verdicts[row["id"]].needs_look],
-        "rising": [row["id"] for row in matching if row["rising"]],
+        "look": [
+            row["id"]
+            for row in matching
+            if row["id"] in verdicts and verdicts[row["id"]].needs_look
+        ],
+        "rising": [row["id"] for row in matching if row["id"] in verdicts and row["rising"]],
         "short": [row["id"] for row in matching if row["short"] == 1],
         "long": [row["id"] for row in matching if row["short"] == 0],
     }
@@ -400,7 +414,8 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         video["url"] = f"https://www.youtube.com/watch?v={video['platform_id']}"
         short = history.is_short(video.pop("format"), video["duration_seconds"])
         video["is_short"] = bool(short)
-        video["rising"] = bool(video["rising"])
+        verdict = verdicts.get(video["id"])
+        video["rising"] = verdict is not None and bool(video["rising"])
         studio_figures = {
             key: video.pop(f"studio_{key}")
             for key in (
@@ -414,7 +429,7 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         video["studio"] = (
             studio_figures if any(v is not None for v in studio_figures.values()) else None
         )
-        video["verdict"] = dataclasses.asdict(verdicts[video["id"]])
+        video["verdict"] = None if verdict is None else dataclasses.asdict(verdict)
         found.append(video)
 
     return {
@@ -565,6 +580,22 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                         "CASE WHEN ? THEN coalesce(archived_at, datetime('now')) END WHERE id = ?",
                         (update.archived, channel_id),
                     )
+            return _list_channels(conn, channel_id, include_archived=True)[0]
+        finally:
+            conn.close()
+
+    @api.put("/channels/{channel_id}/switch", dependencies=[Depends(same_site_only)])
+    def switch_channel(channel_id: int, update: SwitchUpdate) -> dict:
+        """Turn a channel on or off. Its figures keep being recorded either way."""
+        conn = connect(settings.db_path)
+        try:
+            with conn:
+                if (
+                    conn.execute("SELECT 1 FROM channels WHERE id = ?", (channel_id,)).fetchone()
+                    is None
+                ):
+                    raise _bad_request(None, "This channel no longer exists.", status=404)
+                switch.set_on(conn, channel_id, update.on)
             return _list_channels(conn, channel_id, include_archived=True)[0]
         finally:
             conn.close()

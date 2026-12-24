@@ -170,10 +170,12 @@ def sync_all(
     return errors
 
 
-def counts(conn: sqlite3.Connection, channel_id: int | None = None) -> tuple[int, int]:
+def counts(
+    conn: sqlite3.Connection, channel_id: int | None = None, skip: set[int] = frozenset()
+) -> tuple[int, int]:
     """(comments to answer, of which questions) over the channels that have the feature on,
-    or over one of them."""
-    off = features.disabled_channels(conn, FEATURE)
+    or over one of them. `skip` leaves channels out, which the Inbox never does."""
+    off = features.disabled_channels(conn, FEATURE) | skip
     marks = ",".join("?" * len(off))
     row = conn.execute(
         "SELECT count(*) AS total, coalesce(sum(c.is_question), 0) AS questions "

@@ -39,6 +39,8 @@ export type Channel = {
   banner_url: string | null
   /** When the channel was archived; null while it is active. */
   archived_at: string | null
+  /** Turned off from the side menu: figures are still recorded, nothing is concluded. */
+  off: boolean
   accounts: Account[]
   /** Optional features of the channel, by key; a feature nobody switched is on. */
   features: Record<string, boolean>
@@ -85,7 +87,7 @@ export type Video = {
   views_24h: number | null
   /** The last 24 hours brought at least twice the video's usual daily views. */
   rising: boolean
-  /** How it does against the channel's videos of its format, in a word or two. */
+  /** How it does against the channel's videos of its format; null while the channel is off. */
   verdict: {
     word: string
     reason: string
@@ -94,7 +96,7 @@ export type Video = {
     number: string | null
     /** What to do next; null when nothing honest follows from the finding. */
     step: string | null
-  }
+  } | null
   /** Figures from Google (Studio); null until the channel is connected and Google has data. */
   studio: StudioFigures | null
 }
@@ -205,7 +207,9 @@ export type ChannelSummary = {
   change: number | null
   /** Subscribers gained minus lost; known only with a Google connection. */
   net_subscribers: number | null
-  verdict: { word: VerdictWord; reason: string }
+  /** Null while the channel is off. */
+  verdict: { word: VerdictWord; reason: string } | null
+  off: boolean
   /** [YYYY-MM-DD, views gained that day]. */
   daily_views: [string, number][]
   /** The video of the moment. */
@@ -245,12 +249,15 @@ export type FilterChannel = {
   avatar_url: string | null
   /** The Today list has something to do for it. */
   needs_look: boolean
+  off: boolean
 }
 
 export type Overview = {
   updated_at: string | null
   next_run_at: string | null
   youtube_accounts: number
+  /** Channels missing from `channels` because they are off. */
+  channels_off: number
   today: TodayItem[]
   /** The video of the moment among the channels shown. */
   moment: MomentVideo | null
@@ -588,7 +595,8 @@ export type Funnel = {
   steps: Record<GrowthStep, Record<GrowthFormat, GrowthCell>>
   subscribers: GrowthCell
   weakest: { step: GrowthStep | 'subscribers'; format: GrowthFormat | null } | null
-  summary: string
+  /** Null while the channel is off. */
+  summary: string | null
   notes: string[]
 }
 
@@ -609,6 +617,7 @@ export type GrowthChannel = {
   avatar_url: string | null
   state: 'ready' | 'no_youtube' | 'off' | 'connect' | 'waiting'
   reconnect: boolean
+  off: boolean
   funnel: Funnel | null
   actions: Advice[]
   sources: GrowthSources | null
@@ -664,6 +673,8 @@ export const api = {
   insights: (signal?: AbortSignal) => getJson<{ channels: InsightChannel[] }>('/insights', signal),
   createChannel: (channel: NewChannel) => sendJson<Channel>('POST', '/channels', channel),
   updateChannel: (id: number, update: ChannelUpdate) => sendJson<Channel>('PATCH', `/channels/${id}`, update),
+  /** Turn a channel on or off; its figures are recorded either way. */
+  switchChannel: (id: number, on: boolean) => sendJson<Channel>('PUT', `/channels/${id}/switch`, { on }),
   /** Every optional feature, as the API knows them. */
   features: (signal?: AbortSignal) => getJson<Feature[]>('/features', signal),
   /** Switch features on or off for a channel; returns the state of all of them. */

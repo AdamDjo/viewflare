@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from statistics import median
 
-from viewflare import features, history, overview
+from viewflare import features, history, overview, switch
 from viewflare.history import DAY, SCORE_MIN_PEERS, epoch
 from viewflare.videos import QUOTA_TIMEZONE
 
@@ -200,10 +200,15 @@ def _best(videos: list[overview.Video], now: int) -> dict | None:
 
 
 def build(conn: sqlite3.Connection, now: int) -> list[dict]:
-    channels = conn.execute(
-        "SELECT id, name, avatar_url FROM channels WHERE archived_at IS NULL "
-        "ORDER BY created_at, id"
-    ).fetchall()
+    off = switch.off_channels(conn)
+    channels = [
+        channel
+        for channel in conn.execute(
+            "SELECT id, name, avatar_url FROM channels WHERE archived_at IS NULL "
+            "ORDER BY created_at, id"
+        )
+        if channel["id"] not in off
+    ]
     states = features.enabled_for_many(conn, [channel["id"] for channel in channels])
     accounts: dict[int, dict[int, bool]] = defaultdict(dict)
     for row in conn.execute(
@@ -218,6 +223,8 @@ def build(conn: sqlite3.Connection, now: int) -> list[dict]:
 
     grouped: dict[int, list[overview.Video]] = defaultdict(list)
     for video in overview._load_videos(conn, now, now - 2 * overview.MONTH - overview.BOUNDARY_GAP):
+        if video.channel_id in off:
+            continue
         grouped[video.channel_id].append(video)
     metrics = _signals(
         conn,

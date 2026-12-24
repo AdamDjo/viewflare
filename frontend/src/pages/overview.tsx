@@ -29,12 +29,14 @@ export function OverviewPage({ period }: { period: Period }) {
   const { state, reload, refresh } = useRequest(load, RELOAD_MS)
   useEffect(() => onSetupSignal('channels', refresh), [refresh])
   const insights = useRequest(api.insights, RELOAD_MS)
+  const reloadInsights = insights.refresh
+  useEffect(() => onSetupSignal('channels', reloadInsights), [reloadInsights])
 
   if (state.status === 'error') return <ApiError onRetry={reload} />
   // Never show the figures of the previous period under the new one.
   if (state.status === 'loading' || state.data.period !== period) return <SummarySkeleton label="Loading Overview" />
   const { data } = state.data
-  if (data.channels.length === 0) return <NoChannel />
+  if (data.channels.length === 0) return data.channels_off > 0 ? <AllOff /> : <NoChannel />
   const found = insights.state.status === 'success' ? insights.state.data.channels : []
   const shown = [data.moment?.video_id, data.highlights?.works?.video_id].filter((id) => id != null)
   const advised = found.filter((channel) => adviceList(channel, shown).length > 0).length
@@ -175,6 +177,10 @@ export function Actions({ data, single = false }: { data: Overview; single?: boo
       )}
     </section>
   )
+}
+
+function AllOff() {
+  return <p className="w-full border-y py-4 text-muted-foreground">All channels are off.</p>
 }
 
 function NoChannel() {
