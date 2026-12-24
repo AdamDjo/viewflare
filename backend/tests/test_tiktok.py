@@ -408,6 +408,15 @@ def test_disconnect_revokes_and_keeps_the_videos(client, conn, fake, settings):
     assert len(fake.calls) == calls
 
 
+def test_disconnect_renews_an_expired_token_to_revoke_it(client, conn, fake):
+    sign_in(client, channel_with(conn))
+    expire_access(conn)
+    account = rows(conn, "SELECT id FROM accounts")[0]["id"]
+    client.delete(f"/api/accounts/{account}/tiktok")
+    assert fake.forms[-1]["token"] == "act.2"
+    assert rows(conn, "SELECT * FROM tiktok_connections") == []
+
+
 @pytest.mark.parametrize("missing", ["tiktok_client_key", "tiktok_client_secret"])
 def test_without_app_keys_nothing_calls_tiktok(fake, settings, missing):
     without = dataclasses.replace(settings, **{missing: ""})

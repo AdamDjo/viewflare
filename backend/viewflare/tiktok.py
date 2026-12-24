@@ -257,14 +257,23 @@ def disconnect(conn: sqlite3.Connection, settings: Settings, account_id: int) ->
     """Forget the tokens, and ask TikTok to forget them too. The videos and history stay."""
     with conn:
         row = conn.execute(
-            "DELETE FROM tiktok_connections WHERE account_id = ? RETURNING access_token",
+            "DELETE FROM tiktok_connections WHERE account_id = ? "
+            "RETURNING access_token, refresh_token, access_expires_at",
             (account_id,),
         ).fetchone()
     if row is None or not configured(settings):
         return
+    vault = Vault(settings.secret_key)
     try:
-        token = Vault(settings.secret_key).decrypt(row["access_token"])
-    except VaultError:
+        if row["access_expires_at"] > _now():
+            token = vault.decrypt(row["access_token"])
+        else:  # TikTok only revokes with a live access token: get one first
+            token = tiktok_api.refresh(
+                settings.tiktok_client_key,
+                settings.tiktok_client_secret,
+                vault.decrypt(row["refresh_token"]),
+            ).access_token
+    except (VaultError, TikTokError):
         return
     tiktok_api.revoke(settings.tiktok_client_key, settings.tiktok_client_secret, token)
 
