@@ -1,6 +1,7 @@
 """Google OAuth and the YouTube Analytics and Reporting APIs, read-only.
 
-Only two scopes are ever requested, both read-only. Every network call goes through `send`,
+Two read-only scopes are always requested; a third, read-only too, only when the user turns
+real revenue on for a channel. Every network call goes through `send`,
 which tests replace. Error messages never include a URL, a token or a secret.
 """
 
@@ -33,6 +34,8 @@ SCOPES = (
     "https://www.googleapis.com/auth/yt-analytics.readonly",
     "https://www.googleapis.com/auth/youtube.readonly",
 )
+# Optional, per channel: estimated revenue. Never required for anything else.
+REVENUE_SCOPE = "https://www.googleapis.com/auth/yt-analytics-monetary.readonly"
 TIMEOUT_SECONDS = 20
 MAX_BODY_BYTES = 50 * 1024 * 1024
 
@@ -119,13 +122,15 @@ def new_state() -> tuple[str, str]:
     return secrets.token_urlsafe(32), secrets.token_urlsafe(64)
 
 
-def authorization_url(client_id: str, redirect_uri: str, state: str, verifier: str) -> str:
+def authorization_url(
+    client_id: str, redirect_uri: str, state: str, verifier: str, *, revenue: bool = False
+) -> str:
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
     params = {
         "client_id": client_id,
         "redirect_uri": redirect_uri,
         "response_type": "code",
-        "scope": " ".join(SCOPES),
+        "scope": " ".join((*SCOPES, REVENUE_SCOPE) if revenue else SCOPES),
         "access_type": "offline",  # a refresh token, so no new sign-in every hour
         "prompt": "consent",  # Google only sends a refresh token on a consent screen
         "state": state,
@@ -197,6 +202,10 @@ def revoke(token: str) -> None:
 
 def has_required_scopes(granted: str) -> bool:
     return set(SCOPES) <= set(granted.split())
+
+
+def has_revenue_scope(granted: str) -> bool:
+    return REVENUE_SCOPE in granted.split()
 
 
 def own_channel_id(token: str) -> str | None:

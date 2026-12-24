@@ -3,6 +3,7 @@ import { Flame, MessageSquareText, Plus, Rocket, RotateCw, ShieldCheck, Sparkles
 
 import { ChannelLink } from '@/components/channel-link'
 import { OverviewGrowth } from '@/components/growth'
+import { OverviewMoney } from '@/components/money'
 import { PageTabs } from '@/components/page-tabs'
 import { FigureGrid, HighlightCard, MomentCard } from '@/components/figure-cards'
 import { Button } from '@/components/ui/button'
@@ -48,6 +49,7 @@ export function OverviewPage({ period }: { period: Period }) {
         tabs={[
           { id: 'channels', label: 'Channels', content: <ChannelList channels={data.channels} period={period} /> },
           { id: 'growth', label: 'Growth', content: <OverviewGrowth period={period} channels={data.channels} /> },
+          { id: 'money', label: 'Money', content: <OverviewMoney period={period} channels={data.channels} /> },
           { id: 'todo', label: 'To do', count: data.today.length, content: <Actions data={data} /> },
           {
             id: 'advice',

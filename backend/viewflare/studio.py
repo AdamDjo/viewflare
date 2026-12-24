@@ -93,8 +93,12 @@ def _new_state(
             "created_at) VALUES (?, ?, ?, ?, ?)",
             (state, account_id, intent, verifier, now),
         )
+    # A channel that turned real revenue on asks for it again, so reconnecting keeps it.
+    revenue = intent == "revenue" or bool(
+        conn.execute("SELECT 1 FROM revenue_access WHERE account_id = ?", (account_id,)).fetchone()
+    )
     return google.authorization_url(
-        settings.google_client_id, settings.google_redirect_uri, state, verifier
+        settings.google_client_id, settings.google_redirect_uri, state, verifier, revenue=revenue
     )
 
 
@@ -105,6 +109,20 @@ def begin_connect(conn: sqlite3.Connection, settings: Settings, channel_id: int)
     if account is None:
         raise StudioError("This channel has no YouTube account to connect.")
     return _new_state(conn, settings, account["id"], "account")
+
+
+def begin_revenue(conn: sqlite3.Connection, settings: Settings, channel_id: int) -> str:
+    """Sign-in URL that adds read-only revenue access to a connected channel."""
+    _require_configured(settings)
+    account = youtube_account(conn, channel_id)
+    if (
+        account is None
+        or not conn.execute(
+            "SELECT 1 FROM google_connections WHERE account_id = ?", (account["id"],)
+        ).fetchone()
+    ):
+        raise StudioError("Connect Google to this channel first.")
+    return _new_state(conn, settings, account["id"], "revenue")
 
 
 def begin_connect_new(conn: sqlite3.Connection, settings: Settings) -> str:
@@ -131,13 +149,16 @@ def finish_connect(conn: sqlite3.Connection, settings: Settings, state: str, cod
     if row is None or now - row["created_at"] > STATE_MAX_AGE_SECONDS:
         raise StudioError("This sign-in link expired. Start again.", "expired")
     account = None
-    if row["intent"] == "account":
+    if row["intent"] in ("account", "revenue"):
         account = conn.execute(
             "SELECT id, platform_id FROM accounts WHERE id = ? AND archived_at IS NULL",
             (row["account_id"],),
         ).fetchone()
         if account is None:
             raise StudioError("This account no longer exists.", "failed")
+    if row["intent"] == "revenue":
+        _finish_revenue(conn, settings, vault, account, code, row["code_verifier"])
+        return "connected"
     picked = None
     try:
         tokens = google.exchange_code(
@@ -200,6 +221,57 @@ def finish_connect(conn: sqlite3.Connection, settings: Settings, state: str, cod
         # A new connection reads the reports again, like the overall ones above.
         conn.execute("DELETE FROM reach_source_jobs WHERE account_id = ?", (account_id,))
     return outcome
+
+
+def _finish_revenue(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    vault: Vault,
+    account: sqlite3.Row,
+    code: str,
+    verifier: str,
+) -> None:
+    """Add revenue access to a connection that works. Anything short of that leaves it as it
+    was. No token is ever revoked here: Google would drop the whole grant, the working
+    connection with it.
+    """
+    try:
+        tokens = google.exchange_code(
+            settings.google_client_id,
+            settings.google_client_secret,
+            settings.google_redirect_uri,
+            code,
+            verifier,
+        )
+        if (
+            not google.has_required_scopes(tokens.scope)
+            or not google.has_revenue_scope(tokens.scope)
+            or not tokens.refresh_token
+        ):
+            raise StudioError("Google did not give the revenue permission.", "declined")
+        owned = google.own_channel_id(tokens.access_token)
+    except google.GoogleError as exc:
+        raise StudioError(str(exc)) from exc
+    if owned != account["platform_id"]:
+        raise StudioError("This Google account is not the owner of the channel.", "wrong_channel")
+    with conn:  # the sync state of the other figures is kept
+        updated = conn.execute(
+            "UPDATE google_connections SET refresh_token = ?, access_token = ?, "
+            "access_expires_at = ?, scope = ?, needs_reconnect = 0, studio_error = NULL "
+            "WHERE account_id = ?",
+            (
+                vault.encrypt(tokens.refresh_token),
+                vault.encrypt(tokens.access_token),
+                int(_now().timestamp()) + tokens.expires_in,
+                tokens.scope,
+                account["id"],
+            ),
+        ).rowcount
+        if not updated:
+            raise StudioError("This channel is no longer connected.")
+        conn.execute(
+            "INSERT OR IGNORE INTO revenue_access (account_id) VALUES (?)", (account["id"],)
+        )
 
 
 def _account_for_pick(conn: sqlite3.Connection, picked: youtube.YouTubeChannel) -> tuple[int, str]:
@@ -270,6 +342,8 @@ def disconnect(conn: sqlite3.Connection, settings: Settings, channel_id: int) ->
             (account["id"],),
         )
         conn.execute("UPDATE videos SET format = NULL WHERE account_id = ?", (account["id"],))
+        for table in ("revenue_access", "revenue_days", "money_syncs"):
+            conn.execute(f"DELETE FROM {table} WHERE account_id = ?", (account["id"],))
 
 
 def connection_states(conn: sqlite3.Connection) -> dict[int, dict]:

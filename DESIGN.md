@@ -254,10 +254,13 @@ Card rules: not enough data, no conclusion. "Usual" is a median: for a period, t
 Three parts: the finding, the number against the channel's own usual, and one next step that follows from it (none when nothing honest follows), then the video that proves it. No invented benchmark and no promise. With too little data, say what is missing and, when known, from which day.
 
 ### Channel Page
-Picture, name in the page-title face and "…" menu, then tabs: "Views" (views with their curve, net subscribers, the video of the moment and the best time), "To do" and "Advice" ("To improve" and "What works"). "Growth" comes second; Money will be a further tab. An unknown or archived channel is one quiet sentence with a link to Overview.
+Picture, name in the page-title face and "…" menu, then tabs: "Views" (views with their curve, net subscribers, the video of the moment and the best time), "To do" and "Advice" ("To improve" and "What works"). "Growth" comes second, then "Money". An unknown or archived channel is one quiet sentence with a link to Overview.
 
 ### Growth
 From thumbnail shown to subscriber, a count against what the channel usually does and a rate against its previous period, long videos and Shorts in their own column, the weakest step said in one sentence and marked "Weakest" in ink. A click rate is compared only on enough clicks in both periods; the click rate of Shorts is shown and never judged; a fall that one video explains names that video, not the channel. The steps are never drawn or worked out as a subtraction: they come from reports with different days. On a channel page it sits beside at most three next steps (shaped like Advice, about the channel as a whole), above views and click rate by traffic source. On Overview, one card per channel in the channel list's order, never by size.
+
+### Money
+What the views earn or would earn, long videos and Shorts in their own column: a total, then estimate or revenue, views and RPM with its source in a few words. Only Google's revenue is called real; an estimate is a low-high range, "If monetized" until Google has paid the channel. No RPM, no number: "Set your RPM". Never two currencies added, never a total across channels. Beside it, the two Partner Program tiers as ink progress bars with figures, a month only when recent growth reaches it within a year.
 
 ### Inbox
 Who is waiting for an answer. Two tabs, Comments and Emails, each with its count; one list per tab across channels, newest first, each row naming its channel when all are shown. One empty state per tab, never one per channel. What keeps a list short of complete (off, not set up, no address, an error, a cut list) is one quiet line above it, with the link to Settings. Rows are on 1px rules; "Reply in Studio" is the only link that leaves the app.

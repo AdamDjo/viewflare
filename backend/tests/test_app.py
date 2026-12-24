@@ -94,6 +94,7 @@ def test_channels_lists_active_channels_only(tmp_path):
                 "stats_history": True,
                 "launch_alert": True,
                 "studio_metrics": True,
+                "money": True,
                 "traffic_sources": True,
                 "comments_to_answer": True,
                 "unread_emails": True,

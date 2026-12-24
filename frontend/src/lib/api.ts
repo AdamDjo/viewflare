@@ -623,6 +623,57 @@ export type GrowthChannel = {
   sources: GrowthSources | null
 }
 
+export type Range = { low: number; high: number }
+export type TypedRpm = { currency: string; video: Range | null; short: Range | null }
+export type RpmUpdate = { currency: string } & Record<'video' | 'short', { low: string; high: string }>
+
+export type MoneyLine = {
+  format: 'video' | 'short' | 'live' | 'all' | (string & {})
+  views: number
+  /** Real revenue; null for an estimate. */
+  revenue: number | null
+  low: number | null
+  high: number | null
+  rpm_low: number | null
+  rpm_high: number | null
+  currency: string | null
+  source: 'google' | 'channel' | 'typed' | null
+  source_name: string | null
+}
+
+export type PartnerGoal = { value: number | null; target: number }
+
+export type PartnerTier = {
+  key: 'early' | 'full'
+  goals: { subscribers: PartnerGoal; hours: PartnerGoal; shorts: PartnerGoal; uploads?: PartnerGoal }
+  reached: boolean
+  date: string | null
+  source: string
+}
+
+export type MoneyChannel = {
+  id: number
+  name: string
+  avatar_url: string | null
+  off: boolean
+  state: 'ok' | 'feature_off' | 'no_youtube' | 'studio_off' | 'connect' | 'waiting'
+  through: string | null
+  since: string | null
+  access: 'none' | 'off' | 'on' | 'lost'
+  error: string | null
+  /** True once Google has sent revenue; null when ViewFlare cannot know. */
+  monetized: true | null
+  lines: MoneyLine[]
+  total:
+    | { kind: 'real'; revenue: number; currency: string }
+    | { kind: 'estimate'; low: number; high: number; currency: string }
+    | null
+  partner: {
+    tiers: PartnerTier[]
+    change: { on: string; hours: number; shorts: number; source: string } | null
+  } | null
+}
+
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api${path}`, { signal, headers: { Accept: 'application/json' } })
   if (!response.ok) throw new Error(`GET /api${path} failed with ${response.status}`)
@@ -670,6 +721,14 @@ export const api = {
     const channel = channelId === undefined ? '' : `&channel_id=${channelId}`
     return getJson<{ channels: GrowthChannel[] }>(`/growth?period=${period}${channel}`, signal)
   },
+  money: (channelId: number | undefined, period: number, signal?: AbortSignal) => {
+    const channel = channelId === undefined ? '' : `&channel_id=${channelId}`
+    return getJson<{ channels: MoneyChannel[] }>(`/money?period=${period}${channel}`, signal)
+  },
+  rpm: (channelId: number, signal?: AbortSignal) => getJson<TypedRpm>(`/channels/${channelId}/rpm`, signal),
+  saveRpm: (channelId: number, update: RpmUpdate) => sendJson<TypedRpm>('PUT', `/channels/${channelId}/rpm`, update),
+  /** Ask Google for read-only revenue access for one channel: the address to send the browser to. */
+  connectRevenue: (channelId: number) => sendJson<{ url: string }>('POST', `/channels/${channelId}/revenue/connect`, {}),
   insights: (signal?: AbortSignal) => getJson<{ channels: InsightChannel[] }>('/insights', signal),
   createChannel: (channel: NewChannel) => sendJson<Channel>('POST', '/channels', channel),
   updateChannel: (id: number, update: ChannelUpdate) => sendJson<Channel>('PATCH', `/channels/${id}`, update),
