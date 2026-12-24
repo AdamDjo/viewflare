@@ -115,6 +115,10 @@ class Profile:
 
 def me(token: str) -> Profile:
     data = _get(f"{API}/me", fields="user_id,username", access_token=token)
+    # Meta documents this reply wrapped in a "data" list; a flat one is read too.
+    wrapped = data.get("data")
+    if isinstance(wrapped, list) and wrapped and isinstance(wrapped[0], dict):
+        data = wrapped[0]
     user_id, username = data.get("user_id"), data.get("username")
     if not user_id or not username:
         raise InstagramError("Instagram did not say which account this token is for.")

@@ -72,7 +72,7 @@ class FakeInstagram:
             raise InstagramError("Instagram error 400, code 190.", 400, 190)
         user_id, username = self.users[token]
         if last == "me":
-            return json.dumps({"user_id": user_id, "username": username}).encode()
+            return json.dumps({"data": [{"user_id": user_id, "username": username}]}).encode()
         if last == "media":
             items = self.media.get(user_id, [])
             start = int(query.get("after", 0))
@@ -458,3 +458,10 @@ def test_instagram_posts_change_nothing_on_the_existing_pages(client, conn, fake
     assert len(rows(conn, "SELECT * FROM videos WHERE media_type IS NOT NULL")) == 3
 
     assert existing_pages(client, ids) == before
+
+
+@pytest.mark.parametrize("wrap", [lambda me: {"data": [me]}, lambda me: me])
+def test_the_account_is_read_wrapped_or_flat(monkeypatch, wrap):
+    reply = json.dumps(wrap({"user_id": "178", "username": "demo"})).encode()
+    monkeypatch.setattr(instagram_api, "send", lambda url: reply)
+    assert instagram_api.me("token") == instagram_api.Profile("178", "demo")

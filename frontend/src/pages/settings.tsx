@@ -424,8 +424,7 @@ function AccountLine({
   const label = account.handle ?? account.platform_id ?? account.url ?? ''
   const platform = PLATFORM_LABELS[account.platform]
   const isArchived = account.archived_at !== null
-  const instagram = account.platform === 'instagram' && !isArchived
-  const muted = isArchived || (instagram ? !account.instagram : account.platform_id === null)
+  const muted = isArchived || account.platform_id === null
 
   return (
     <li className="flex flex-wrap items-center gap-x-1.5">
@@ -460,7 +459,7 @@ function AccountLine({
       )}
       {isArchived ? (
         <span className="text-muted-foreground">· Archived</span>
-      ) : instagram ? (
+      ) : account.platform === 'instagram' ? (
         <InstagramStatus account={account} />
       ) : (
         account.platform_id === null && <span className="text-muted-foreground">· Not connected</span>
