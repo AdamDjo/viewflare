@@ -107,7 +107,7 @@ With a YouTube API key, ViewFlare refreshes video stats every hour while it runs
 
 ### Google sign-in (Studio metrics)
 
-Connect a channel to Google to get click-through rate, average view duration and percentage, and subscribers gained for each video, plus the channel's daily figures split by format (Shorts, videos, live). ViewFlare only asks for two read-only permissions (`yt-analytics.readonly` and `youtube.readonly`) and stores the tokens encrypted.
+Connect a channel to Google to get click-through rate, average view duration and percentage, and subscribers gained for each video, plus the channel's daily figures split by format (Shorts, videos, live). ViewFlare asks for two read-only permissions (`yt-analytics.readonly` and `youtube.readonly`) and stores the tokens encrypted. Real revenue is optional, per channel: on a channel's **Money** tab, **Use real revenue** asks for a third, read-only one (`yt-analytics-monetary.readonly`); it only returns figures for channels in the YouTube Partner Program. If your Google project lists its scopes (**Google Auth Platform > Data access**), add it there.
 
 Open **Settings > Connections > Google > Set up**. The window lists the steps with direct links:
 

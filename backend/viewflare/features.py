@@ -52,6 +52,12 @@ REGISTRY: dict[str, Feature] = {
             "video, the channel's daily figures and each video's format, via Google.",
         ),
         Feature(
+            "money",
+            "Money",
+            "Estimate revenue, show Partner Program progress, and read real revenue if you "
+            "allow it.",
+        ),
+        Feature(
             "traffic_sources",
             "Traffic sources",
             "See where views come from (search, suggested videos, Shorts feed...) per video "

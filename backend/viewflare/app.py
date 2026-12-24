@@ -33,6 +33,7 @@ from viewflare import (
     growth,
     history,
     insights,
+    money,
     overview,
     retention,
     scheduler,
@@ -114,6 +115,17 @@ class SwitchUpdate(BaseModel):
     """Turn a channel on (True) or off (False)."""
 
     on: bool
+
+
+class RpmRange(BaseModel):
+    low: str = Field("", max_length=20)
+    high: str = Field("", max_length=20)
+
+
+class RpmUpdate(BaseModel):
+    currency: str = Field(money.CURRENCY, max_length=3)
+    video: RpmRange = RpmRange()
+    short: RpmRange = RpmRange()
 
 
 class GoogleClient(BaseModel):
@@ -726,12 +738,70 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         finally:
             conn.close()
 
+    @api.post("/channels/{channel_id}/revenue/connect", dependencies=[Depends(same_site_only)])
+    def revenue_connect(channel_id: int) -> dict[str, str]:
+        """Ask Google for read-only revenue access on top of a channel's connection."""
+        conn = connect(settings.db_path)
+        try:
+            try:
+                return {"url": studio.begin_revenue(conn, current(conn), channel_id)}
+            except studio.StudioError as exc:
+                raise _bad_request(None, str(exc), status=400) from exc
+        finally:
+            conn.close()
+
+    def _need_channel(conn: sqlite3.Connection, channel_id: int) -> None:
+        if conn.execute("SELECT 1 FROM channels WHERE id = ?", (channel_id,)).fetchone() is None:
+            raise _bad_request(None, "This channel no longer exists.", status=404)
+
+    @api.get("/channels/{channel_id}/rpm")
+    def get_rpm(channel_id: int) -> dict:
+        conn = connect(settings.db_path)
+        try:
+            _need_channel(conn, channel_id)
+            return money.typed_rpm(conn, channel_id)
+        finally:
+            conn.close()
+
+    @api.put("/channels/{channel_id}/rpm", dependencies=[Depends(same_site_only)])
+    def put_rpm(channel_id: int, update: RpmUpdate) -> dict:
+        conn = connect(settings.db_path)
+        try:
+            _need_channel(conn, channel_id)
+            ranges = {
+                kind: (value.low, value.high)
+                for kind, value in (("video", update.video), ("short", update.short))
+            }
+            try:
+                money.set_rpm(conn, channel_id, update.currency, ranges)
+            except money.RpmError as exc:
+                raise _bad_request(exc.field, str(exc)) from exc
+            return money.typed_rpm(conn, channel_id)
+        finally:
+            conn.close()
+
+    @api.get("/money")
+    def get_money(channel_id: int | None = None, period: Literal["7", "28", "90"] = "28") -> dict:
+        """Real or estimated revenue and Partner Program progress. Reads the database only."""
+        conn = connect(settings.db_path)
+        try:
+            conn.execute("BEGIN")  # Keep the figures of one answer in one snapshot.
+            return {"channels": money.build(conn, int(period), channel_id)}
+        finally:
+            conn.close()
+
     @api.get("/google/callback", include_in_schema=False)
     def google_callback(state: str = "", code: str = "", error: str = "") -> RedirectResponse:
         """Where Google sends the browser back. Always ends on Settings with a fixed outcome
         word, so no text from the address ever reaches the page."""
         conn = connect(settings.db_path)
         try:
+            revenue = conn.execute(
+                "SELECT accounts.id, accounts.channel_id FROM google_oauth_states s "
+                "JOIN accounts ON accounts.id = s.account_id "
+                "WHERE s.state = ? AND s.intent = 'revenue'",
+                (state,),
+            ).fetchone()
             if error or not code or not state:
                 # Drop the state if we know it, so an abandoned sign-in leaves nothing.
                 if state:
@@ -745,11 +815,21 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                     outcome = studio.finish_connect(conn, current(conn), state, code)
                     # Connected all the same if this fails; the next refresh retries.
                     with contextlib.suppress(Exception):
-                        studio.sync_all(conn, current(conn), force=True)
+                        if revenue is None:
+                            studio.sync_all(conn, current(conn), force=True)
+                        else:
+                            money.sync_all(
+                                conn, current(conn), force=True, account_id=revenue["id"]
+                            )
                 except studio.StudioError as exc:
                     outcome = exc.code
         finally:
             conn.close()
+        if revenue is not None:  # back to where it was asked from
+            return RedirectResponse(
+                f"/#/channels/{revenue['channel_id']}?tab=money&revenue={outcome}",
+                status_code=303,
+            )
         return RedirectResponse(f"/#/settings?google={outcome}", status_code=303)
 
     # --- Settings > Connections ----------------------------------------------------------
@@ -1297,6 +1377,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             studio.sync_all(conn, current(conn), force=True)  # errors are kept on the connection
             traffic.sync_all(conn, current(conn), force=True)  # errors are kept per account
             channel_analytics.sync_all(conn, current(conn), force=True)  # same
+            money.sync_all(conn, current(conn), force=True)  # same
             comments.sync_all(conn, api_key)  # errors are kept on the account
             return _list_videos(conn, VideoQuery(), settings)
         finally:

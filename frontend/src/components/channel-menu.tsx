@@ -1,7 +1,8 @@
 import { useId, useState, type FormEvent } from 'react'
-import { Archive, ArchiveRestore, ArrowRightLeft, Check, Ellipsis, KeyRound, LoaderCircle, Mail, Pencil, Unplug } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowRightLeft, Check, CircleDollarSign, Ellipsis, KeyRound, LoaderCircle, Mail, Pencil, Unplug } from 'lucide-react'
 
 import { Field } from '@/components/field'
+import { RpmDialog } from '@/components/rpm-dialog'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog'
 import {
@@ -43,7 +44,11 @@ export function ChannelMenu({
   onEditEmail: () => void
   onArchived?: () => void
 }) {
+  const [editingRpm, setEditingRpm] = useState(false)
+  const money = (channel.features.money ?? true) && channel.accounts.some((a) => a.platform === 'youtube' && !a.archived_at)
   return (
+    <>
+    {editingRpm && <RpmDialog channelId={channel.id} name={channel.name} act={act} onClose={() => setEditingRpm(false)} />}
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" className="-my-1 size-8" aria-label={`Actions for ${channel.name}`}>
@@ -59,6 +64,12 @@ export function ChannelMenu({
           <Mail aria-hidden="true" />
           Channel email
         </DropdownMenuItem>
+        {money && (
+          <DropdownMenuItem onSelect={() => setEditingRpm(true)}>
+            <CircleDollarSign aria-hidden="true" />
+            RPM
+          </DropdownMenuItem>
+        )}
         <GoogleMenuItems channel={channel} act={act} />
         {featureList.length > 0 && (
           <>
@@ -112,6 +123,7 @@ export function ChannelMenu({
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    </>
   )
 }
 
