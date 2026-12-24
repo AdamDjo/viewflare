@@ -1,3 +1,5 @@
+import type { Advice } from '@/lib/findings'
+
 // Client for the ViewFlare JSON API served under /api.
 
 export type Health = { status: string; version: string }
@@ -175,7 +177,16 @@ export type TodayItem = {
   action: { label: string; href: string }
 }
 
-export type VerdictWord = 'Growing' | 'Steady' | 'Slowing' | 'Quiet' | 'Too early' | 'No YouTube'
+export type VerdictWord =
+  | 'Growing'
+  | 'Steady'
+  | 'Slowing'
+  | 'Slowing lately'
+  | 'No new video'
+  | 'Mostly one video'
+  | 'Quiet'
+  | 'Too early'
+  | 'No YouTube'
 
 /** A channel on the Summary tab. A figure the history cannot support yet is null. */
 export type ChannelSummary = {
@@ -241,25 +252,33 @@ export type Overview = {
   next_run_at: string | null
   youtube_accounts: number
   today: TodayItem[]
-  total: OverviewTotal
+  /** The video of the moment among the channels shown. */
+  moment: MomentVideo | null
+  /** The clearest rise and problem among all channels; null for a single channel. */
+  highlights: Highlights | null
   /** Those needing attention first. */
   channels: ChannelSummary[]
 }
 
-/** The channels added up over the period. A figure names the channels it leaves out. */
-export type OverviewTotal = {
-  views: number | null
-  without_views: string[]
-  /** [YYYY-MM-DD, views gained that day], on the days every counted channel has. */
-  daily_views: [string, number][]
-  /** The video of the moment among all the channels. */
-  video: MomentVideo | null
-  /** Counted, but their history starts inside the period. */
-  partial_views: string[]
-  change: number | null
-  without_change: string[]
-  net_subscribers: number | null
-  without_net_subscribers: string[]
+/** One conclusion about one step of one channel, against its own days before. */
+export type Highlight = {
+  channel_id: number
+  channel: string
+  format: 'long' | 'shorts' | null
+  /** What moved and by how much. */
+  title: string
+  /** The figures behind it, ready to read. */
+  figures: string
+  step: string | null
+  video_id: number | null
+  video_title: string | null
+}
+
+export type Highlights = {
+  /** Whether any step of any channel could be compared. */
+  compared: boolean
+  works: Highlight | null
+  fix: Highlight | null
 }
 
 export type VideoDiagnosis = {
@@ -277,6 +296,8 @@ export type VideoDiagnosis = {
 export type InsightFinding = VideoDiagnosis | {
   kind: 'best'
   common: string | null
+  /** The channel publishes both Shorts and long videos. */
+  mixed: boolean
   videos: { title: string; url: string; video_id: number; score: number }[]
 }
 
@@ -436,6 +457,8 @@ export type VideoList = {
   total: number
   /** How many videos each chip keeps, with the same channel, period and search. */
   chips: Record<Exclude<VideoShow, 'all'>, number>
+  /** Whether any video of this channel, period and search has a 24-hour figure. */
+  has_24h: boolean
   page: number
   per_page: number
 }
@@ -519,6 +542,53 @@ export class ApiError extends Error {
   }
 }
 
+/** A figure of the last days, and its change on the same number of days before when that means something. */
+export type GrowthCell = {
+  value: number | null
+  previous: number | null
+  /** A percentage, only where one is honest; null shows the two figures alone. */
+  change: number | null
+  /** `previous` is what the channel usually does, not the period before. */
+  usual: boolean
+  /** The format's part of all views. */
+  share?: number | null
+  clicks?: number | null
+}
+
+export type GrowthFormat = 'long' | 'shorts'
+export type GrowthStep = 'shown' | 'clicked' | 'views' | 'watched'
+
+export type Funnel = {
+  formats: GrowthFormat[]
+  steps: Record<GrowthStep, Record<GrowthFormat, GrowthCell>>
+  subscribers: GrowthCell
+  weakest: { step: GrowthStep | 'subscribers'; format: GrowthFormat | null } | null
+  summary: string
+  notes: string[]
+}
+
+export type GrowthSources =
+  | { enabled: false }
+  | {
+      enabled: true
+      long: TrafficSource[]
+      shorts: TrafficSource[]
+      reach: VideoReach | null
+      reach_through: string | null
+      reach_note: string | null
+    }
+
+export type GrowthChannel = {
+  id: number
+  name: string
+  avatar_url: string | null
+  state: 'ready' | 'no_youtube' | 'off' | 'connect' | 'waiting'
+  reconnect: boolean
+  funnel: Funnel | null
+  actions: Advice[]
+  sources: GrowthSources | null
+}
+
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api${path}`, { signal, headers: { Accept: 'application/json' } })
   if (!response.ok) throw new Error(`GET /api${path} failed with ${response.status}`)
@@ -562,6 +632,10 @@ export const api = {
   overview: (channelId: number | undefined, period: number, signal?: AbortSignal) =>
     getJson<Overview>(`/overview?period=${period}${channelId ? `&channel_id=${channelId}` : ''}`, signal),
   filterChannels: (signal?: AbortSignal) => getJson<FilterChannel[]>('/filter-channels', signal),
+  growth: (channelId: number | undefined, period: number, signal?: AbortSignal) => {
+    const channel = channelId === undefined ? '' : `&channel_id=${channelId}`
+    return getJson<{ channels: GrowthChannel[] }>(`/growth?period=${period}${channel}`, signal)
+  },
   insights: (signal?: AbortSignal) => getJson<{ channels: InsightChannel[] }>('/insights', signal),
   createChannel: (channel: NewChannel) => sendJson<Channel>('POST', '/channels', channel),
   updateChannel: (id: number, update: ChannelUpdate) => sendJson<Channel>('PATCH', `/channels/${id}`, update),

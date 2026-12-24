@@ -30,6 +30,7 @@ from viewflare import (
     discord,
     emails,
     features,
+    growth,
     history,
     insights,
     overview,
@@ -358,7 +359,8 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
     # What each chip keeps of the videos matching the channel, the period and the search,
     # so its count is what a click on it shows.
     matching = conn.execute(
-        f"SELECT id, {history.IS_SHORT_SQL} AS short, ({_FRESH}) AND videos.rising AS rising "
+        f"SELECT id, {history.IS_SHORT_SQL} AS short, ({_FRESH}) AND videos.rising AS rising, "
+        f"{VIEWS_24H} IS NOT NULL AS has_day "
         f"FROM videos WHERE {' AND '.join(where)}",
         params,
     ).fetchall()
@@ -421,6 +423,8 @@ def _list_videos(conn: sqlite3.Connection, query: VideoQuery, settings: Settings
         "channels": channels,
         "videos": found,
         "total": total,
+        # Whether any video of this channel, period and search has a 24-hour figure.
+        "has_24h": any(row["has_day"] for row in matching),
         "chips": {name: len(ids) for name, ids in chips.items()},
         "page": query.page,
         "per_page": query.per_page,
@@ -1109,6 +1113,19 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             now = int(datetime.now(UTC).timestamp())
             status = _auto_refresh_status(conn, settings)
             return overview.build(conn, status, now, channel_id, int(period))
+        finally:
+            conn.close()
+
+    @api.get("/growth")
+    def get_growth(channel_id: int | None = None, period: Literal["7", "28", "90"] = "28") -> dict:
+        """Where each channel loses people, against its own past, and what to do next.
+
+        Reads the database only: it never calls Google.
+        """
+        conn = connect(settings.db_path)
+        try:
+            conn.execute("BEGIN")  # Keep the figures of one answer in one snapshot.
+            return {"channels": growth.build(conn, int(period), channel_id)}
         finally:
             conn.close()
 

@@ -10,7 +10,7 @@ import sqlite3
 from bisect import bisect_left
 from collections import defaultdict
 from datetime import datetime
-from statistics import median
+from statistics import quantiles
 
 HOUR = 3600
 DAY = 24 * HOUR
@@ -39,7 +39,13 @@ RISING_MIN_AGE = 2 * DAY
 
 # Score: a video's views against the median of similar videos of the same account when they
 # were the same age, give or take 10% (at least an hour).
-SCORE_MIN_PEERS = 3
+SCORE_MIN_PEERS = 5
+# The usual is taken from the latest videos of the format: old, smaller ones would keep it too
+# low as a channel grows.
+SCORE_PEERS = 10
+# Far above or far below the usual: this many times its median, and outside the middle half.
+STRONG_SHARE = 1.5
+SLOW_SHARE = 0.6
 AGE_TOLERANCE = 0.10
 
 
@@ -126,6 +132,20 @@ def _views_at_age(ages: list[int], views: list[int], age: int) -> int | None:
     return views[best]
 
 
+def usual_range(values: list[float]) -> tuple[float, float, float]:
+    """The lower quarter, median and upper quarter of what the other videos had."""
+    low, middle, high = quantiles(values, n=4, method="inclusive")
+    return low, middle, high
+
+
+def stands_out(score: float, low: float | None, high: float | None) -> int:
+    """1 for a video far above its usual, -1 far below, 0 within it. `score` is its views over
+    the median; `low` and `high` are the quarters over the same median."""
+    if score >= STRONG_SHARE and (high is None or score > high):
+        return 1
+    return -1 if score <= SLOW_SHARE and (low is None or score < low) else 0
+
+
 def update_metrics(conn: sqlite3.Connection, account_id: int, now: int) -> None:
     """Recompute each listed video's 24-hour gain, rising flag and score from its history.
 
@@ -158,30 +178,36 @@ def update_metrics(conn: sqlite3.Connection, account_id: int, now: int) -> None:
             kinds[short].append(
                 (video_id, [t - published for t, _ in points], [v for _, v in points])
             )
+    for found_kind in kinds.values():
+        found_kind.sort(key=lambda entry: -listed[entry[0]][0])
 
     results = []
     for video_id, (published, short) in listed.items():
         points = history.get(video_id, [])
         # A hidden count today leaves nothing to compare, whatever the past says.
         if not points or points[-1][0] != now:
-            results.append((None, False, None, None, video_id))
+            results.append((None, False, None, None, None, None, video_id))
             continue
         views = points[-1][1]
         age = now - published
         gained = views_gained(published, points)
-        score = peers = None
+        score = peers = low = high = None
         if short is not None:
             others = [
                 found
                 for other_id, ages, counts in kinds[short]
                 if other_id != video_id and (found := _views_at_age(ages, counts, age)) is not None
-            ]
+            ][:SCORE_PEERS]
             peers = len(others)
-            if peers >= SCORE_MIN_PEERS and (typical := median(others)) > 0:
-                score = round(views / typical, 2)
-        results.append((gained, is_rising(age, views, gained), score, peers, video_id))
+            if peers >= SCORE_MIN_PEERS:
+                first, typical, third = usual_range(others)
+                if typical > 0:
+                    score = round(views / typical, 2)
+                    low, high = round(first / typical, 2), round(third / typical, 2)
+        results.append((gained, is_rising(age, views, gained), score, peers, low, high, video_id))
     with conn:
         conn.executemany(
-            "UPDATE videos SET views_24h = ?, rising = ?, score = ?, score_peers = ? WHERE id = ?",
+            "UPDATE videos SET views_24h = ?, rising = ?, score = ?, score_peers = ?, "
+            "score_low = ?, score_high = ? WHERE id = ?",
             results,
         )

@@ -1,14 +1,15 @@
 import { useCallback, useEffect } from 'react'
 import { Flame, MessageSquareText, Plus, Rocket, RotateCw, ShieldCheck, Sparkles, TrendingDown, TriangleAlert, type LucideIcon } from 'lucide-react'
 
-import { Trend } from '@/components/channel-figures'
 import { ChannelLink } from '@/components/channel-link'
+import { OverviewGrowth } from '@/components/growth'
 import { PageTabs } from '@/components/page-tabs'
-import { FigureGrid, MomentCard, NetCard, ViewsCard } from '@/components/figure-cards'
+import { FigureGrid, HighlightCard, MomentCard } from '@/components/figure-cards'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, type Overview, type TodayItem } from '@/lib/api'
 import { appHref, type Period } from '@/lib/filter'
+import { adviceList } from '@/lib/findings'
 import { onSetupSignal } from '@/lib/setup-events'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
@@ -19,7 +20,7 @@ import { ChannelList } from '@/pages/overview-channels'
 const RELOAD_MS = 60_000
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto', style: 'short' })
 
-/** All the channels at once: what they add up to, then the channels, what to do, and advice. */
+/** All the channels at once: what works and what to fix, then the channels, what to do, and advice. */
 export function OverviewPage({ period }: { period: Period }) {
   const load = useCallback(
     async (signal: AbortSignal) => ({ period, data: await api.overview(undefined, period, signal) }),
@@ -35,21 +36,23 @@ export function OverviewPage({ period }: { period: Period }) {
   const { data } = state.data
   if (data.channels.length === 0) return <NoChannel />
   const found = insights.state.status === 'success' ? insights.state.data.channels : []
-  const advised = found.filter((channel) => channel.findings.length > 0).length
+  const shown = [data.moment?.video_id, data.highlights?.works?.video_id].filter((id) => id != null)
+  const advised = found.filter((channel) => adviceList(channel, shown).length > 0).length
   return (
     <div className="flex w-full flex-col gap-6">
-      <Totals data={data} period={period} />
+      <Highlighted data={data} period={period} />
       <PageTabs
         label="Overview sections"
         tabs={[
           { id: 'channels', label: 'Channels', content: <ChannelList channels={data.channels} period={period} /> },
+          { id: 'growth', label: 'Growth', content: <OverviewGrowth period={period} channels={data.channels} /> },
           { id: 'todo', label: 'To do', count: data.today.length, content: <Actions data={data} /> },
           {
             id: 'advice',
             label: 'Advice',
             count: advised,
             content: (
-              <AdviceList channels={data.channels} insights={found} status={insights.state.status} onRetry={insights.reload} />
+              <AdviceList shown={shown} channels={data.channels} insights={found} status={insights.state.status} onRetry={insights.reload} />
             ),
           },
         ]}
@@ -59,49 +62,32 @@ export function OverviewPage({ period }: { period: Period }) {
   )
 }
 
-const names = (list: string[]) => list.join(', ')
-// Fewer days than this, shared by every channel, draw no useful curve for their sum.
-const CURVE_DAYS = 7
-
-/** The channels added up. A channel a figure cannot count is named on the card, never counted as zero. */
-function Totals({ data, period }: { data: Overview; period: number }) {
-  const { total } = data
-  const video = total.video
-  const curve = total.daily_views.length >= CURVE_DAYS
-  const notes = [
-    total.views !== null && total.without_views.length > 0 && `Without ${names(total.without_views)}.`,
-    total.partial_views.length > 0 && `Partial history: ${names(total.partial_views)}.`,
-    total.change !== null && total.without_change.length > 0 && `Trend without ${names(total.without_change)}.`,
-    !curve && total.views !== null && `A total curve needs ${CURVE_DAYS} days every channel has.`,
-  ].filter(Boolean)
+/** What works, what to fix first, and the video of the moment: one channel each, never a sum. */
+function Highlighted({ data, period }: { data: Overview; period: number }) {
+  const { highlights, moment } = data
+  if (!highlights) return null
+  const quiet = (nothing: string) => (highlights.compared ? nothing : 'Not enough to compare yet.')
   return (
-    <section aria-labelledby="total-title">
-      <h2 id="total-title" className="sr-only">
+    <section aria-labelledby="highlights-title">
+      <h2 id="highlights-title" className="sr-only">
         All channels, last {period} days
       </h2>
       <FigureGrid
-        curve={curve}
+        curve={false}
         views={
-          <ViewsCard
-            views={total.views}
-            period={period}
-            points={curve ? total.daily_views : []}
-            trend={<Trend value={total.change} period={period} reason="No trend yet: not enough history to compare." />}
-          >
-            {notes.length > 0 && notes.join(' ')}
-          </ViewsCard>
+          <HighlightCard
+            label="What works"
+            found={highlights.works}
+            quiet={quiet('No clear rise.')}
+          />
         }
       >
-        <NetCard
-          value={total.net_subscribers}
-          period={period}
-          note={
-            total.net_subscribers === null
-              ? 'Needs Google connected.'
-              : total.without_net_subscribers.length > 0 && `Without ${names(total.without_net_subscribers)}.`
-          }
+        <HighlightCard
+          label="Fix first"
+          found={highlights.fix}
+          quiet={quiet('No clear problem.')}
         />
-        {video && <MomentCard video={video} channel={data.channels.find((channel) => channel.id === video.channel_id)?.name} />}
+        {moment && <MomentCard video={moment} channel={data.channels.find((channel) => channel.id === moment.channel_id)?.name} />}
       </FigureGrid>
     </section>
   )

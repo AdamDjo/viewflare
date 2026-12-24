@@ -2,9 +2,10 @@ import type { ReactNode } from 'react'
 import { Users } from 'lucide-react'
 
 import { NetSubscribers } from '@/components/channel-figures'
+import { ChannelLink } from '@/components/channel-link'
 import { Card } from '@/components/ui/card'
 import { ViewsChart } from '@/components/views-chart'
-import type { MomentVideo } from '@/lib/api'
+import type { Highlight, MomentVideo } from '@/lib/api'
 import { appHref } from '@/lib/filter'
 import { NETWORK, numbers } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -74,6 +75,40 @@ export function NetCard({ value, period, note }: { value: number | null; period:
         <NetSubscribers value={value} reason="Not yet" />
       </p>
       {note && <p className="text-sm text-muted-foreground">{note}</p>}
+    </Card>
+  )
+}
+
+/** One conclusion about one channel, or the few words that say there is none. */
+export function HighlightCard({
+  label,
+  found,
+  quiet,
+}: {
+  label: string
+  found: Highlight | null
+  quiet: string
+}) {
+  return (
+    <Card offset="sm" className="flex min-w-0 flex-col gap-2 p-4 sm:p-5">
+      <h2 className="text-sm text-muted-foreground">{label}</h2>
+      {!found ? (
+        <p className="text-muted-foreground">{quiet}</p>
+      ) : (
+        <>
+          <p className="text-2xl leading-tight font-semibold text-balance">{found.title}</p>
+          <p className="text-sm text-muted-foreground tabular-nums">
+            <ChannelLink id={found.channel_id} name={found.channel} className="font-semibold text-foreground" />
+            {` · ${found.figures}`}
+          </p>
+          {found.video_id !== null && (
+            <a href={appHref(`#/videos/${found.video_id}`)} className="rounded-sm text-sm font-semibold break-words underline underline-offset-4">
+              {found.video_title}
+            </a>
+          )}
+          {found.step && <p className="text-sm">{found.step}</p>}
+        </>
+      )}
     </Card>
   )
 }

@@ -10,6 +10,7 @@ import { TrafficSources } from '@/components/traffic-sources'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Missing, Thumbnail, Verdict } from '@/components/video-figures'
 import { api, type Video } from '@/lib/api'
+import { cn } from '@/lib/utils'
 import { appHref } from '@/lib/filter'
 import { count, dates, duration, gains, percents, rate } from '@/lib/format'
 import { videoId } from '@/lib/routes'
@@ -210,11 +211,14 @@ function Details({ data }: { data: Loaded }) {
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 frame px-5 py-4 tabular-nums shadow-[4px_4px_0_var(--pop)] sm:grid-cols-4 lg:grid-cols-7">
+      <dl
+        className={cn(
+          'grid grid-cols-2 gap-x-6 gap-y-4 frame px-5 py-4 tabular-nums shadow-[4px_4px_0_var(--pop)] sm:grid-cols-4',
+          video.views_24h === null ? 'lg:grid-cols-6' : 'lg:grid-cols-7',
+        )}
+      >
         <Figure label="Views">{count(video.views, 'Hidden')}</Figure>
-        <Figure label="Last 24h">
-          {video.views_24h === null ? <Missing why="Needs a day of history and a recent refresh." /> : gains.format(video.views_24h)}
-        </Figure>
+        {video.views_24h !== null && <Figure label="Last 24h">{gains.format(video.views_24h)}</Figure>}
         {/* A Short's rate only counts thumbnails met outside the feed. */}
         <Figure label="CTR" note={video.is_short ? 'outside the feed' : undefined}>
           {figures?.ctr == null ? <Missing why={gap} /> : rate(figures.ctr)}

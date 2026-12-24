@@ -25,7 +25,7 @@ LONG = verdict.Video(
 
 
 def peers(**figures) -> list[verdict.Video]:
-    return [replace(LONG, id=number, **figures) for number in (2, 3, 4)]
+    return [replace(LONG, id=number, **figures) for number in range(2, 7)]
 
 
 @pytest.mark.parametrize(
@@ -75,7 +75,7 @@ def test_without_a_score_a_settled_video_compares_its_total_views():
 
 def test_too_few_videos_of_the_format_to_compare_with():
     alone = replace(LONG, score=None, ctr=0.001, watched=1.0)
-    found = verdict.of(alone, [alone, *peers()[:2]])
+    found = verdict.of(alone, [alone, *peers()[:4]])
     assert found.word == verdict.TOO_EARLY
     assert "videos" in found.reason
 
@@ -107,7 +107,7 @@ def add_video(conn, account: int, name: str, *, seconds: int, views: int) -> Non
 
 @pytest.fixture
 def client(tmp_path):
-    """A channel with four long videos, one of them slow, and four Shorts, one rising."""
+    """A channel with six long videos, one of them slow, and six Shorts, one rising."""
     path = tmp_path / "viewflare.db"
     with TestClient(create_app(Settings(db_path=path)), base_url="http://localhost") as client:
         conn = connect(path)
@@ -118,10 +118,10 @@ def client(tmp_path):
                 "VALUES (?, 'youtube', 'UC1')",
                 (channel,),
             ).lastrowid
-            for name, views in (("long1", 1000), ("long2", 1000), ("long3", 1000), ("slow", 100)):
+            for name, views in (*((f"long{n}", 1000) for n in range(1, 6)), ("slow", 100)):
                 add_video(conn, account, name, seconds=600, views=views)
             # The Shorts have far fewer views than the long videos: they are not slow for it.
-            for name in ("short1", "short2", "short3", "rising"):
+            for name in ("short1", "short2", "short3", "short4", "short5", "rising"):
                 add_video(conn, account, name, seconds=30, views=200)
             conn.execute("UPDATE videos SET rising = 1 WHERE platform_id = 'rising'")
             conn.execute(
@@ -148,7 +148,7 @@ def test_videos_are_compared_within_their_format(client):
 @pytest.mark.parametrize("chip", ["look", "rising", "short", "long"])
 def test_a_chip_shows_as_many_videos_as_it_counts(client, chip):
     counts = listed(client)["chips"]
-    assert counts == {"look": 1, "rising": 1, "short": 4, "long": 4}
+    assert counts == {"look": 1, "rising": 1, "short": 6, "long": 6}
     shown = listed(client, f"show={chip}")
     assert shown["total"] == len(shown["videos"]) == counts[chip]
     # The counts do not move with the chip pressed.
@@ -156,7 +156,7 @@ def test_a_chip_shows_as_many_videos_as_it_counts(client, chip):
 
 
 def test_chips_follow_the_search_the_period_and_the_channel(client):
-    assert listed(client, "q=short")["chips"] == {"look": 0, "rising": 0, "short": 3, "long": 0}
+    assert listed(client, "q=short")["chips"] == {"look": 0, "rising": 0, "short": 5, "long": 0}
     assert set(listed(client, "period=7d")["chips"].values()) == {0}
     assert set(listed(client, "channel_id=99")["chips"].values()) == {0}
 
@@ -225,7 +225,7 @@ def test_comments_and_changes_of_one_video(client, tmp_path):
             "Find where viewers leave, and tighten that part next time.",
         ),
         ({"score": 0.4}, "0.4\u00d7 its usual views", None),
-        ({"score": 2.0}, "2.0\u00d7 its usual views", "Make another one along the same lines."),
+        ({"score": 2.0}, "2.0\u00d7 its usual views", None),
         ({"rising": True}, None, None),
         ({"age": HOUR}, None, None),
     ],
@@ -242,3 +242,13 @@ def test_sorting_on_new_subscribers_puts_unknown_last(client, tmp_path, order):
         conn.execute("UPDATE video_studio_stats SET subscribers_gained = 3")
     conn.close()
     assert listed(client, f"sort=subs&order={order}")["videos"][0]["title"] == "long1"
+
+
+def test_no_24h_column_while_no_listed_video_has_the_figure(client, tmp_path):
+    assert listed(client)["has_24h"] is False
+    conn = connect(tmp_path / "viewflare.db")
+    with conn:
+        conn.execute("UPDATE videos SET views_24h = 3 WHERE platform_id = 'long1'")
+    conn.close()
+    assert listed(client)["has_24h"] is True
+    assert listed(client, "q=short")["has_24h"] is False

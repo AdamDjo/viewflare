@@ -24,15 +24,14 @@ TOO_EARLY = "Too early"
 # The words that ask for a look at the video.
 LOOK = (FEW_CLICKS, LOW_WATCH, SLOW)
 
-# A video needs this many others of its format before there is a "usual" to compare with.
-MIN_PEERS = 3
+# A video needs this many others of its format before there is a "usual" to compare with:
+# the same as its score, so the words Strong and Slow never rest on three videos.
+MIN_PEERS = history.SCORE_MIN_PEERS
 # Younger than this, a handful of views decides everything.
 MIN_AGE = 6 * history.HOUR
 # Past this age a video has had most of its views: its total compares with other settled ones.
 SETTLED_AGE = 7 * history.DAY
 # Views against the usual: under the first is slow, from the second on is strong.
-SLOW_SHARE = 0.6
-STRONG_SHARE = 1.5
 # Click-through rate and average share watched, against the usual.
 FEW_CLICKS_SHARE = 0.7
 LOW_WATCH_SHARE = 0.75
@@ -54,6 +53,9 @@ class Video:
     ctr: float | None
     impressions: int | None
     watched: float | None
+    # The quarters of the usual, on the scale of `score`.
+    score_low: float | None = None
+    score_high: float | None = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +96,18 @@ def _settled_views(video: Video) -> float | None:
     return video.views if video.age >= SETTLED_AGE else None
 
 
+def _settled(video: Video, peers: list[Video]) -> tuple[float, float, float] | None:
+    """The video's total views over the median of its latest settled peers, with their
+    quarters on the same scale."""
+    own = _settled_views(video)
+    latest = sorted((p for p in peers if p.id != video.id), key=lambda p: p.age)
+    others = [v for p in latest if (v := _settled_views(p)) is not None][: history.SCORE_PEERS]
+    if own is None or len(others) < MIN_PEERS:
+        return None
+    low, usual, high = history.usual_range(others)
+    return (own / usual, low / usual, high / usual) if usual > 0 else None
+
+
 def of(video: Video, peers: list[Video]) -> Verdict:
     """The verdict of `video`; `peers` are the videos of its channel and format."""
     if video.rising:
@@ -123,23 +137,21 @@ def of(video: Video, peers: list[Video]) -> Verdict:
         )
 
     if video.score is not None:
-        views, others = video.score, f"this channel's {kind} had at the same age"
+        found = video.score, video.score_low, video.score_high
+        others = f"this channel's {kind} had at the same age"
     else:
-        settled = _against(video, peers, _settled_views) if video.age >= SETTLED_AGE else None
-        views = settled[0] / settled[1] if settled else None
+        found = _settled(video, peers)
         others = f"this channel's other {kind} older than a week"
-    if views is None:
+    if found is None:
         return Verdict(TOO_EARLY, f"Not enough {kind} of this channel to compare with yet.")
+    views, low, high = found
+    side = history.stands_out(views, low, high)
     number = f"{views:.1f}\u00d7 its usual views"
-    if views <= SLOW_SHARE:
+    if side < 0:
         return Verdict(SLOW, f"Far fewer views than {others}.", number)
-    if views >= STRONG_SHARE:
-        return Verdict(
-            STRONG,
-            f"Far more views than {others}.",
-            number,
-            "Make another one along the same lines.",
-        )
+    if side > 0:
+        # No next step: one strong video does not say what to repeat.
+        return Verdict(STRONG, f"Far more views than {others}.", number)
     return Verdict(NORMAL, f"About as many views as {others}.", number)
 
 
@@ -153,7 +165,8 @@ def judge(
     for row in conn.execute(
         "SELECT videos.id, accounts.channel_id, videos.format, videos.duration_seconds, "
         f"videos.published_at, videos.views, ({fresh}) AND videos.rising AS rising, "
-        "videos.score, s.ctr, s.impressions, s.avg_view_percentage FROM videos "
+        "videos.score, videos.score_low, videos.score_high, s.ctr, s.impressions, "
+        "s.avg_view_percentage FROM videos "
         "JOIN accounts ON accounts.id = videos.account_id "
         "LEFT JOIN video_studio_stats s ON s.video_id = videos.id "
         f"WHERE videos.account_id IN ({marks}) AND videos.removed_at IS NULL",
@@ -169,6 +182,8 @@ def judge(
                 views=row["views"],
                 rising=bool(row["rising"]),
                 score=row["score"],
+                score_low=row["score_low"],
+                score_high=row["score_high"],
                 ctr=row["ctr"],
                 impressions=row["impressions"],
                 watched=row["avg_view_percentage"],

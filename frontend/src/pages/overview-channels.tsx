@@ -47,8 +47,13 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
                 </div>
               </div>
               <p className="text-sm text-muted-foreground">
-                <span className={cn('font-semibold', verdictTone(channel.verdict.word) ?? 'text-foreground')}>{channel.verdict.word}.</span>{' '}
-                {channel.verdict.reason}
+                {/* "No new video since Dec 7" and "Mostly one video: …" say their word themselves. */}
+                {channel.verdict.word !== 'No new video' && channel.verdict.word !== 'Mostly one video' && (
+                  <span className={cn('font-semibold', verdictTone(channel.verdict.word) ?? 'text-foreground')}>{channel.verdict.word}</span>
+                )}
+                {channel.verdict.word !== 'No new video' && channel.verdict.word !== 'Mostly one video' && ' · '}
+                {/* The word already says it is slowing. */}
+                {channel.verdict.reason.replace(' · slowing since', ' · since')}
               </p>
               <dl className="mt-auto grid grid-cols-2 gap-3">
                 <Figure label={`${NETWORK} views`}>{channel.views === null ? <Missing /> : numbers.format(channel.views)}</Figure>
@@ -58,7 +63,10 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
               </dl>
               {/* The verdict's reason already says why there is no change. */}
               <div className="flex min-h-6 items-center">
-                {channel.change !== null && <Trend value={channel.change} period={period} reason="" />}
+                {/* A rise that is ending gets no green chip. */}
+                {channel.change !== null && channel.verdict.word !== 'Slowing lately' && (
+                  <Trend value={channel.change} period={period} reason="" />
+                )}
               </div>
               <Sparkline points={channel.daily_views} />
             </Card>
