@@ -13,7 +13,17 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from viewflare import comments, connections, discord, emails, instagram, studio, traffic, videos
+from viewflare import (
+    comments,
+    connections,
+    discord,
+    emails,
+    instagram,
+    studio,
+    tiktok,
+    traffic,
+    videos,
+)
 from viewflare.config import Settings
 from viewflare.db import connect
 
@@ -64,8 +74,8 @@ def mark_interrupted(conn: sqlite3.Connection) -> None:
         conn.execute(
             "UPDATE job_runs SET finished_at = ?, ok = 0, "
             "message = 'ViewFlare stopped before this refresh finished.' "
-            "WHERE job IN (?, ?, ?, ?) AND finished_at IS NULL",
-            (_iso(datetime.now(UTC)), JOB, emails.JOB, discord.JOB, instagram.JOB),
+            "WHERE job IN (?, ?, ?, ?, ?) AND finished_at IS NULL",
+            (_iso(datetime.now(UTC)), JOB, emails.JOB, discord.JOB, instagram.JOB, tiktok.JOB),
         )
 
 
@@ -215,6 +225,8 @@ class AutoRefresh:
                 run_once(conn, api_key, settings)
             if settings is not None and instagram.is_due(conn, now):
                 instagram.run_once(conn, settings)
+            if settings is not None and tiktok.is_due(conn, settings, now):
+                tiktok.run_once(conn, settings)
             if settings is not None and settings.imap_configured and emails.is_due(conn, now):
                 emails.run_once(conn, settings)
             if settings is not None and settings.discord_webhook_url:
