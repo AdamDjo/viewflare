@@ -1,8 +1,8 @@
-"""The Instagram API with Instagram Login, read-only.
+"""The Instagram API with Unified login, read-only.
 
-The user generates a long-lived token for their own professional account in their Meta App
-Dashboard and pastes it in ViewFlare. Every network call goes through `send`, which tests
-replace. Error messages never include a URL or a token.
+The user generates a token in their own Meta App Dashboard and pastes it in ViewFlare. It
+belongs to their business portfolio and may cover several Instagram accounts. Every network
+call goes through `send`, which tests replace. Error messages never include a URL or a token.
 """
 
 from __future__ import annotations
@@ -16,9 +16,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-HOST = "graph.instagram.com"
+HOST = "graph.facebook.com"
 API = f"https://{HOST}/v27.0"
-REFRESH_URL = f"https://{HOST}/refresh_access_token"
 TIMEOUT_SECONDS = 20
 MAX_BODY_BYTES = 10 * 1024 * 1024
 PAGE_SIZE = 50
@@ -109,20 +108,25 @@ def _get(url: str, **params: object) -> dict:
 
 @dataclass(frozen=True)
 class Profile:
-    user_id: str  # the professional account ID ("id" is only this app's ID for it)
+    user_id: str  # the Instagram professional account ID, used in the request paths
     username: str
 
 
-def me(token: str) -> Profile:
-    data = _get(f"{API}/me", fields="user_id,username", access_token=token)
-    # Meta documents this reply wrapped in a "data" list; a flat one is read too.
-    wrapped = data.get("data")
-    if isinstance(wrapped, list) and wrapped and isinstance(wrapped[0], dict):
-        data = wrapped[0]
-    user_id, username = data.get("user_id"), data.get("username")
-    if not user_id or not username:
-        raise InstagramError("Instagram did not say which account this token is for.")
-    return Profile(str(user_id), str(username))
+def accounts(token: str) -> list[Profile]:
+    """The Instagram accounts this token covers. (`/me` would be a system user, not them.)"""
+    found: list[Profile] = []
+    params: dict[str, object] = {"limit": PAGE_SIZE, "access_token": token}
+    for _ in range(MAX_PAGES):
+        data = _get(f"{API}/me/assigned_instagram_accounts", fields="id,username", **params)
+        try:
+            found += [Profile(str(a["id"]), str(a["username"])) for a in data["data"]]
+            paging = data.get("paging") or {}
+            if not paging.get("next"):
+                return found
+            params["after"] = paging["cursors"]["after"]
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise InstagramError("Instagram sent a reply ViewFlare does not understand.") from None
+    raise InstagramError("This token covers more accounts than ViewFlare can list.")
 
 
 @dataclass(frozen=True)
@@ -206,12 +210,3 @@ def insights(token: str, media_id: str, reel: bool) -> dict[str, float]:
         except (KeyError, IndexError, TypeError):
             continue  # no value: unknown, not zero
     return found
-
-
-def refresh(token: str) -> tuple[str, int]:
-    """A long-lived token renewed for another 60 days: (token, seconds it lasts)."""
-    data = _get(REFRESH_URL, grant_type="ig_refresh_token", access_token=token)
-    try:
-        return str(data["access_token"]), int(data["expires_in"])
-    except (KeyError, TypeError, ValueError):
-        raise InstagramError("Instagram did not renew the token.") from None

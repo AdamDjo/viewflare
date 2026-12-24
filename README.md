@@ -132,16 +132,18 @@ For servers, set `IMAP_HOST`, `IMAP_USER` and `IMAP_PASSWORD` in `.env` (and `IM
 
 ### Connect Instagram
 
-Read-only, with your own Meta app, so no app review is needed for your own accounts. The account must be a **professional** account (Business or Creator) and public; no Facebook Page is needed.
+Read-only, with your own Meta app. You need an Instagram **professional** account (Business or Creator) and a Meta business portfolio; no Facebook Page is needed. No app review is needed for your own accounts.
 
-1. In the [Meta App Dashboard](https://developers.facebook.com/apps), create an app: use case **Other**, app type **Business**.
-2. On the **Instagram** product, choose **Set up**. **API setup with Instagram login** is added.
-3. In **Instagram > API setup with Instagram business login**, under **Generate access tokens**, add your Instagram account and log in to it.
-4. Check that the app has `instagram_business_basic` and `instagram_business_manage_insights`. ViewFlare needs no other permission; do not add the comment, message or publishing ones.
-5. Choose **Generate token** next to the account and copy it.
+1. In the [Meta App Dashboard](https://developers.facebook.com/apps), create an app for Instagram, owned by your business portfolio.
+2. Open **Use cases > Manage messaging & content on Instagram > Customize > API setup with Unified login**. The tab only shows for an app owned by a business portfolio.
+3. **Create new configuration**. In **Edit permissions**, keep only `instagram_basic` and `instagram_manage_insights`: ViewFlare needs nothing that can write. For the token expiration, choose **Never** if offered, else the longest. **Save**. ViewFlare does not use the redirect or login URL.
+4. **Add account** to invite your Instagram account as an Instagram Tester. Accept the invite on instagram.com: **Settings > Website permissions > Apps and websites > Tester invites**.
+5. **Generate token** and copy it. Meta shows it only once.
 6. In ViewFlare, open **Settings**, then the channel's **…** menu and **Connect Instagram**. Paste the token.
 
-Connect from the computer running ViewFlare: tokens are not accepted over the network. Posts, reels and their figures are then fetched every hour. ViewFlare renews the token by itself; if it stops working, generate a new one and choose **Reconnect Instagram**. To withdraw access, remove the app in your Instagram settings.
+The token's account must be the one whose link is on the channel. A channel with no Instagram link takes the token's account, if the token covers only one.
+
+Connect from the computer running ViewFlare: tokens are not accepted over the network. Posts, reels and their figures are then fetched every hour. ViewFlare cannot renew this token: when it stops working, Settings says **Reconnect Instagram**; generate a new one. To withdraw access, remove the app from your business portfolio.
 
 Instagram figures are stored but not shown on the other pages yet: a line in Settings says how many posts were read.
 

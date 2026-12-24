@@ -1,5 +1,5 @@
 """Instagram: connecting with a token, fetching posts and reels, and staying out of the YouTube
-figures. No network: a fake stands in for graph.instagram.com."""
+figures. No network: a fake stands in for graph.facebook.com."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -46,14 +46,24 @@ class FakeInstagram:
 
     def __init__(self):
         self.calls: list[str] = []
-        self.users = {TOKEN: ("111", "studio")}
+        self.users = {TOKEN: [("111", "studio")]}  # the accounts each token covers
         self.media = {
             "111": [post("m1", 2, "VIDEO", "REELS"), post("m2", 20, "CAROUSEL_ALBUM")],
         }
         self.metrics = {"views": 500, "reach": 300, "shares": 4, "saved": 3, "likes": 7}
         self.page_size = 50
         self.errors: dict[str, InstagramError] = {}  # by last part of the path
-        self.refreshed = "IGAArenewed"
+
+    def page(self, items: list, query: dict) -> bytes:
+        start = int(query.get("after", 0))
+        end = start + self.page_size
+        reply = {
+            "data": items[start:end],
+            "paging": {"cursors": {"before": "0", "after": str(end)}},
+        }
+        if end < len(items):
+            reply["paging"]["next"] = "https://elsewhere.example/next"
+        return json.dumps(reply).encode()
 
     def __call__(self, url: str) -> bytes:
         parsed = urlparse(url)
@@ -65,24 +75,14 @@ class FakeInstagram:
         for key in (f"{token}:{last}", path, last):
             if key in self.errors:
                 raise self.errors[key]
-        if last == "refresh_access_token":
-            self.users[self.refreshed] = self.users[token]
-            return json.dumps({"access_token": self.refreshed, "expires_in": 5_184_000}).encode()
+        assert parsed.hostname == "graph.facebook.com"
         if token not in self.users:
             raise InstagramError("Instagram error 400, code 190.", 400, 190)
-        user_id, username = self.users[token]
-        if last == "me":
-            return json.dumps({"data": [{"user_id": user_id, "username": username}]}).encode()
+        if path == "/me/assigned_instagram_accounts":
+            covered = [{"id": i, "username": name} for i, name in self.users[token]]
+            return self.page(covered, query)
         if last == "media":
-            items = self.media.get(user_id, [])
-            start = int(query.get("after", 0))
-            page = {"data": items[start : start + self.page_size]}
-            if start + self.page_size < len(items):
-                page["paging"] = {
-                    "cursors": {"after": str(start + self.page_size)},
-                    "next": "https://elsewhere.example/next",
-                }
-            return json.dumps(page).encode()
+            return self.page(self.media.get(path.split("/")[1], []), query)
         assert last == "insights", path
         values = dict(self.metrics)
         if "ig_reels_avg_watch_time" in query["metric"]:
@@ -141,11 +141,6 @@ def account_of(client, channel: int) -> dict:
     return next(a for a in found["accounts"] if a["platform"] == "instagram")
 
 
-def age(conn, column: str, by: timedelta) -> None:
-    with conn:
-        conn.execute(f"UPDATE instagram_connections SET {column} = ?", (iso(NOW - by),))
-
-
 def test_connect_resolves_the_linked_account_and_stores_posts(client, conn, fake, settings):
     channel = channel_with(conn, handle="@Studio")
     response = link(client, channel)
@@ -184,11 +179,11 @@ def test_a_token_for_another_account_is_refused(client, conn, fake):
 def test_once_known_the_account_is_matched_by_id(client, conn, fake):
     channel = channel_with(conn)
     link(client, channel)
-    fake.users["second"] = ("111", "renamed")
+    fake.users["second"] = [("111", "renamed")]
     renamed = link(client, channel, "second")
     assert renamed.status_code == 200
     assert account_of(client, channel)["handle"] == "@renamed"
-    fake.users["third"] = ("222", "renamed")  # same name, another account
+    fake.users["third"] = [("222", "renamed")]  # same name, another account
     other = link(client, channel, "third")
     assert other.status_code != 200
 
@@ -223,26 +218,44 @@ def test_disconnect_keeps_the_posts(client, conn, fake):
     assert len(rows(conn, "SELECT * FROM videos")) == 2
 
 
-def test_the_token_is_renewed_after_a_day_then_weekly(client, conn, fake, settings):
-    link(client, channel_with(conn))
-    assert "/refresh_access_token" not in fake.calls
-    age(conn, "connected_at", timedelta(hours=25))
-    assert instagram.sync_all(conn, settings) == []
-    assert fake.calls.count("/refresh_access_token") == 1
-    instagram.sync_all(conn, settings)
-    assert fake.calls.count("/refresh_access_token") == 1
-    age(conn, "refreshed_at", timedelta(days=8))
-    instagram.sync_all(conn, settings)
-    assert fake.calls.count("/refresh_access_token") == 2
-    stored = conn.execute("SELECT access_token, expires_at FROM instagram_connections").fetchone()
-    assert instagram.Vault(settings.secret_key).decrypt(stored[0]) == fake.refreshed
-    assert stored[1] > iso(NOW + timedelta(days=59))
+TWO = [("222", "kitchen"), ("111", "studio")]
 
 
-def test_a_failed_renewal_keeps_the_current_token_working(client, conn, fake, settings):
-    link(client, channel_with(conn))
-    age(conn, "connected_at", timedelta(hours=25))
-    fake.errors["refresh_access_token"] = InstagramError("Instagram error 500.", 500)
+def test_of_several_accounts_the_linked_one_is_taken(client, conn, fake):
+    fake.users[TOKEN] = TWO
+    fake.page_size = 1  # the list of accounts has pages too
+    channel = channel_with(conn, handle="@studio")
+    response = link(client, channel)
+    assert response.status_code == 200
+    assert account_of(client, channel)["platform_id"] == "111"
+    assert len(rows(conn, "SELECT * FROM instagram_connections")) == 1
+
+
+def test_several_accounts_and_no_link_is_refused(client, conn, fake):
+    fake.users[TOKEN] = TWO
+    response = link(client, channel_with(conn, handle=None))
+    assert response.status_code == 422
+    assert "@kitchen, @studio" in response.json()["detail"]["message"]
+    assert rows(conn, "SELECT * FROM accounts") == []
+
+
+def test_a_token_that_covers_no_account_is_refused(client, conn, fake):
+    fake.users[TOKEN] = []
+    response = link(client, channel_with(conn))
+    assert "no Instagram account" in response.json()["detail"]["message"]
+
+
+def test_no_figure_for_any_post_is_said(client, conn, fake, settings):
+    refusal = InstagramError("Instagram error 400, code 100.", 400, 100)
+    fake.errors["insights"] = refusal
+    channel = channel_with(conn)
+    link(client, channel)
+    assert account_of(client, channel)["instagram"]["error"] == instagram.NO_FIGURES
+    # Still said at the next refresh, when no post is due again.
+    assert instagram.sync_all(conn, settings) == [instagram.NO_FIGURES]
+    del fake.errors["insights"]
+    with conn:
+        conn.execute("UPDATE videos SET insights_at = NULL")
     assert instagram.sync_all(conn, settings) == []
 
 
@@ -257,7 +270,7 @@ def test_an_expired_token_asks_to_reconnect(client, conn, fake, settings):
     instagram.sync_all(conn, settings)
     assert len(fake.calls) == calls  # no call with a dead token
     assert not instagram.is_due(conn, datetime.now(UTC))
-    fake.users[TOKEN] = ("111", "studio")
+    fake.users[TOKEN] = [("111", "studio")]
     link(client, channel)
     assert account_of(client, channel)["instagram"]["needs_reconnect"] is False
 
@@ -335,7 +348,7 @@ def test_a_rate_limit_stops_and_keeps_what_was_read(client, conn, fake, settings
 
 
 def test_one_failing_account_does_not_stop_the_others(client, conn, fake, settings):
-    fake.users["other"] = ("222", "second")
+    fake.users["other"] = [("222", "second")]
     fake.media["222"] = [post("z1")]
     first, second = channel_with(conn, "A"), channel_with(conn, "B", handle="@second")
     link(client, first)
@@ -458,10 +471,3 @@ def test_instagram_posts_change_nothing_on_the_existing_pages(client, conn, fake
     assert len(rows(conn, "SELECT * FROM videos WHERE media_type IS NOT NULL")) == 3
 
     assert existing_pages(client, ids) == before
-
-
-@pytest.mark.parametrize("wrap", [lambda me: {"data": [me]}, lambda me: me])
-def test_the_account_is_read_wrapped_or_flat(monkeypatch, wrap):
-    reply = json.dumps(wrap({"user_id": "178", "username": "demo"})).encode()
-    monkeypatch.setattr(instagram_api, "send", lambda url: reply)
-    assert instagram_api.me("token") == instagram_api.Profile("178", "demo")

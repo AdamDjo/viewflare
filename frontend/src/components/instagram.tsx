@@ -67,7 +67,7 @@ export function InstagramDialog({ channel, act, onClose }: { channel: Channel; a
       <DialogContent>
         <DialogHeader
           title="Connect Instagram"
-          help="In your Meta app: Instagram > API setup with Instagram login > Generate token."
+          help="In your Meta app: Use cases > Customize > API setup with Unified login > Generate token."
         />
         <DialogBody asChild>
           <form onSubmit={submit} noValidate>

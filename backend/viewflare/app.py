@@ -871,12 +871,13 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         try:
             _need_channel(conn, channel_id)
             try:
-                account_id = instagram.connect(conn, current(conn), channel_id, body.token)
+                account_ids = instagram.connect(conn, current(conn), channel_id, body.token)
             except instagram.ConnectError as exc:
                 raise _bad_request("token", str(exc)) from exc
         finally:
             conn.close()
-        background.add_task(_first_instagram_sync, account_id)
+        for account_id in account_ids:
+            background.add_task(_first_instagram_sync, account_id)
         return {"connected": True}
 
     def _first_instagram_sync(account_id: int) -> None:
