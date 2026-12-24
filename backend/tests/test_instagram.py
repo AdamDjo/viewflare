@@ -175,7 +175,7 @@ def test_connect_resolves_the_linked_account_and_stores_posts(client, conn, fake
 def test_a_token_for_another_account_is_refused(client, conn, fake):
     channel = channel_with(conn, handle="@someone")
     response = link(client, channel)
-    assert response.status_code == 400
+    assert response.status_code == 422
     assert "@studio" in response.json()["detail"]["message"]
     assert TOKEN not in response.text
     assert rows(conn, "SELECT * FROM instagram_connections") == []
