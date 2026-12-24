@@ -399,7 +399,8 @@ def test_the_hourly_job_needs_no_youtube_key(client, conn, fake, settings):
 def test_disconnect_revokes_and_keeps_the_videos(client, conn, fake, settings):
     sign_in(client, channel_with(conn))
     account = rows(conn, "SELECT id FROM accounts")[0]["id"]
-    assert client.delete(f"/api/accounts/{account}/tiktok").json() == {"connected": False}
+    response = client.delete(f"/api/accounts/{account}/tiktok")
+    assert response.json() == {"connected": False}
     assert fake.forms[-1]["token"] == "act.1"
     assert rows(conn, "SELECT * FROM tiktok_connections") == []
     assert len(rows(conn, "SELECT * FROM videos")) == 2
