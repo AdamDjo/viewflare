@@ -33,7 +33,7 @@ const FILTERS: Partial<Record<RouteId, { periods: boolean }>> = {
 export default function App() {
   const route = useRoute()
   // Held here: archiving a channel leaves its page, and the confirmation must stay.
-  const { act, notice, failure } = useChannelActions(announceChannelsChanged)
+  const { act, say, notice, failure } = useChannelActions(announceChannelsChanged)
   const hash = useHash()
   const video = videoId(hash)
   const page = channelId(hash)
@@ -93,7 +93,7 @@ export default function App() {
       </a>
       <SetupAssistant />
       <SidebarProvider>
-        <AppSidebar current={route} channels={channels ?? []} channel={page} waiting={waiting} />
+        <AppSidebar current={route} channels={channels ?? []} channel={page} waiting={waiting} say={say} />
         <SidebarInset>
           <header className="sticky top-0 z-10 shrink-0 border-b-2 border-foreground bg-background px-4 sm:px-6 lg:px-10">
             {/* The same column as the content below: their edges line up at every width. */}

@@ -18,7 +18,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from viewflare import channel_analytics, features, history, traffic, verdict
+from viewflare import channel_analytics, features, history, switch, traffic, verdict
 
 # A fall, or a rise, smaller than this reads as steady.
 MOVE = verdict.STEADY
@@ -689,6 +689,7 @@ def _channel(
         "name": channel["name"],
         "avatar_url": channel["avatar_url"],
         "state": "ready",
+        "off": False,
         "reconnect": any(account["needs_reconnect"] for account in accounts),
         "funnel": None,
         "actions": [],
@@ -756,9 +757,31 @@ def _channels(conn: sqlite3.Connection, days: int, channel_id: int | None) -> li
     ]
 
 
+def _without_comparison(note: str) -> str:
+    """A note on the figures, without the day a comparison starts."""
+    return " · ".join(p for p in note.split(" · ") if not p.startswith("compared from"))
+
+
+def _figures_only(card: dict) -> dict:
+    """The card of a channel that is off: its figures, and nothing concluded from them."""
+    funnel = card["funnel"]
+    if funnel:
+        cells = [cell for by_kind in funnel["steps"].values() for cell in by_kind.values()]
+        for cell in [*cells, funnel["subscribers"]]:
+            cell |= {"change": None, "move": None}
+        notes = [_without_comparison(note) for note in funnel["notes"]]
+        funnel |= {"weakest": None, "summary": None, "notes": notes}
+    return card | {"off": True, "actions": []}
+
+
 def build(conn: sqlite3.Connection, days: int, channel_id: int | None = None) -> list[dict]:
-    """The growth figures of one channel, or of every active one in the order they were made."""
-    return [card for card, *_ in _channels(conn, days, channel_id)]
+    """The growth figures of one channel, or of every one that is on, in the order they were
+    made. A channel that is off, asked for by itself, has its figures without conclusions."""
+    off = switch.off_channels(conn)
+    cards = [card for card, *_ in _channels(conn, days, channel_id)]
+    if channel_id is None:
+        return [card for card in cards if card["id"] not in off]
+    return [_figures_only(card) if card["id"] in off else card for card in cards]
 
 
 def _figures(move: Move, by_video: dict, days: int) -> str:
@@ -809,7 +832,8 @@ def highlights(
     past. A problem with a video to act on comes first, and a channel without a new video is
     not told so twice. `moment` is the video already shown beside them, never named again;
     `fading` says what a channel's rise of views or impressions comes with."""
-    channels = _channels(conn, days, None)
+    off = switch.off_channels(conn)
+    channels = [found for found in _channels(conn, days, None) if found[0]["id"] not in off]
 
     def act_on(move: Move, actions: list) -> tuple[dict | None, int | None]:
         """The advice of a fall, and the video it may name: none for a matter of volume."""

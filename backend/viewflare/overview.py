@@ -21,6 +21,7 @@ from viewflare import (
     history,
     launches,
     publishing_time,
+    switch,
     verdict,
 )
 from viewflare.history import DAY, HOUR
@@ -282,8 +283,11 @@ def _key_refused(error: str) -> bool:
     )
 
 
-def _problems(accounts: list[sqlite3.Row], auto_refresh: dict) -> tuple[list[dict], list[dict]]:
-    """Technical problems: those that break the figures now, and the milder ones."""
+def _problems(
+    accounts: list[sqlite3.Row], auto_refresh: dict, off: set[int] = frozenset()
+) -> tuple[list[dict], list[dict]]:
+    """Technical problems: those that break the figures now, and the milder ones. A channel in
+    `off` gets no line of its own; what concerns the whole app is said all the same."""
     if not accounts:
         return [], []
     urgent: list[dict] = []
@@ -294,7 +298,7 @@ def _problems(accounts: list[sqlite3.Row], auto_refresh: dict) -> tuple[list[dic
     # One line per error: a lost network or a spent quota hits every account at once.
     by_error: dict[str, list[sqlite3.Row]] = {}
     for account in failed:
-        if not _key_refused(account["videos_error"]):
+        if account["channel_id"] not in off and not _key_refused(account["videos_error"]):
             by_error.setdefault(account["videos_error"], []).append(account)
     for error, channels in by_error.items():
         if len(channels) == 1:
@@ -326,11 +330,13 @@ def _today(
     to_answer: tuple[int, int] = (0, 0),
     alerts: dict[int, launches.Launch] | None = None,
     limit: int | None = TODAY_LIMIT,
+    off: set[int] = frozenset(),
 ) -> list[dict]:
     """At most TODAY_LIMIT things worth acting on, most urgent first; one line per video.
 
     A launch below usual comes right after the problems: the sooner the title and thumbnail
     are checked, the more it helps."""
+    videos = [v for v in videos if v.channel_id not in off]
     alerts = alerts or {}
     alerted = [v for v in videos if v.id in alerts]
     rising = sorted((v for v in videos if v.rising), key=lambda v: -(v.views_24h or 0))
@@ -348,7 +354,7 @@ def _today(
         ),
         key=lambda v: v.score,
     )
-    urgent, mild = _problems(accounts, auto_refresh)
+    urgent, mild = _problems(accounts, auto_refresh, off)
     items = list(urgent)
     items += [_launch_item(v, alerts[v.id], names) for v in alerted if not alerts[v.id].above]
     items += [_video_item("rising", video, names, now) for video in rising]
@@ -542,6 +548,12 @@ def _about_rises(cards: list[dict], videos: list[Video], now: int) -> dict:
     return {"fading": fading, "silent": silent}
 
 
+def _off_card(card: dict) -> dict:
+    """The card of a channel that is off: its figures, and nothing concluded from them."""
+    concluded = ("verdict", "change", "video", "publishing_time")
+    return card | {"off": True} | dict.fromkeys(concluded)
+
+
 def _card(
     conn: sqlite3.Connection,
     channel: sqlite3.Row,
@@ -582,6 +594,7 @@ def _card(
         "id": channel["id"],
         "name": channel["name"],
         "avatar_url": channel["avatar_url"],
+        "off": False,
         "source": None if not accounts else "google" if google else "public",
         # The last day Google's figures cover; None for the public ones.
         "through": figures["through"],
@@ -627,6 +640,7 @@ def channel_menu(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> list
     """The active channels for the shared filter, each flagged when the Today list would
     have something to do for it."""
     channels = _active_channels(conn)
+    off = switch.off_channels(conn)
     videos = _load_videos(conn, now)
     items = _today(
         videos,
@@ -641,15 +655,19 @@ def channel_menu(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> list
             launch_estimates(conn),
         ),
         limit=None,
+        off=off,
     )
     busy = {item["channel_id"] for item in items}
-    busy |= {channel["id"] for channel in channels if comments.counts(conn, channel["id"])[0]}
+    busy |= {
+        channel["id"] for channel in channels if comments.counts(conn, channel["id"], skip=off)[0]
+    }
     return [
         {
             "id": channel["id"],
             "name": channel["name"],
             "avatar_url": channel["avatar_url"],
             "needs_look": channel["id"] in busy,
+            "off": channel["id"] in off,
         }
         for channel in channels
     ]
@@ -663,16 +681,22 @@ def build(
     days: int = 28,
 ) -> dict:
     """Everything the Overview page shows, over `days`, for one channel or all of them.
-    A `channel_id` that is unknown or archived means all of them."""
+    A `channel_id` that is unknown or archived means all of them. All of them leaves out the
+    channels that are off; one that is off, asked for by itself, has its figures only."""
     channels = _active_channels(conn)
     accounts = _youtube_accounts(conn)
     videos = _load_videos(conn, now)
+    off = switch.off_channels(conn)
+    left_out = 0
     if channel_id in {channel["id"] for channel in channels}:
         channels = [c for c in channels if c["id"] == channel_id]
         accounts = [a for a in accounts if a["channel_id"] == channel_id]
         videos = [v for v in videos if v.channel_id == channel_id]
     else:
         channel_id = None
+        left_out = sum(channel["id"] in off for channel in channels)
+        channels = [c for c in channels if c["id"] not in off]
+        videos = [v for v in videos if v.channel_id not in off]
     names = {channel["id"]: channel["name"] for channel in channels}
     emails_off = features.disabled_channels(conn, emails.FEATURE)
     publishing_time_off = features.disabled_channels(conn, publishing_time.FEATURE)
@@ -691,9 +715,11 @@ def build(
         )
         for channel in channels
     ]
+    cards = [_off_card(card) if card["id"] in off else card for card in cards]
     # What needs attention first, not the biggest channel: see `verdict.ORDER`.
-    cards.sort(key=lambda c: verdict.rank(c["verdict"]["word"], c["change"]))
-    moment = _moment(videos, now, days)
+    if channel_id is None:
+        cards.sort(key=lambda c: verdict.rank(c["verdict"]["word"], c["change"]))
+    moment = None if channel_id in off else _moment(videos, now, days)
     found = None
     if channel_id is None:
         found = growth.highlights(
@@ -705,19 +731,24 @@ def build(
         "updated_at": min(synced) if synced else None,
         "next_run_at": auto_refresh["next_run_at"],
         "youtube_accounts": len(accounts),
-        "today": _today(
+        # Channels missing from `channels` because they are off.
+        "channels_off": left_out,
+        "today": []
+        if channel_id in off
+        else _today(
             videos,
             accounts,
             names,
             auto_refresh,
             now,
-            comments.counts(conn, channel_id),
+            comments.counts(conn, channel_id, skip=off),
             launches.find(
                 videos,
                 now,
                 features.disabled_channels(conn, launches.FEATURE),
                 launch_estimates(conn),
             ),
+            off=off,
         ),
         "moment": moment,
         # The clearest rise and problem among all channels; None on a single channel.

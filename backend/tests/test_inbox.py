@@ -142,7 +142,7 @@ def test_one_read_answers_for_a_moment(tmp_path, fake_imap):
 
 
 def test_the_api_reads_the_mailbox_and_counts_what_waits(tmp_path, fake_imap):
-    conn, *_ = setup_channels(tmp_path)
+    setup_channels(tmp_path)
     fake_imap.inbox = [message(To="lore.media@example.com", Subject="Hi")]
     settings = Settings(
         db_path=tmp_path / "viewflare.db",

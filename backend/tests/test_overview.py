@@ -157,7 +157,8 @@ def test_overview_reads_only_the_database(tmp_path, fake_youtube):
     assert [item["kind"] for item in body["today"]] == ["rising", "sinking", "problem"]
     cards = {card["name"]: card for card in body["channels"]}
     assert cards["Lore"]["video"]["reason"] == "Rising now: +120 views in 24 h"
-    assert cards["Raid"]["verdict"]["reason"] == "No new video since Nov 13"
+    since = overview._date(datetime.fromtimestamp(NOW - 40 * DAY, UTC).date())
+    assert cards["Raid"]["verdict"]["reason"] == f"No new video since {since}"
     lore = cards["Lore"]  # no two periods of history yet: nothing to compare
     assert (lore["source"], lore["change"], lore["net_subscribers"]) == ("public", None, None)
     assert body["updated_at"] is not None
@@ -215,6 +216,7 @@ def test_the_same_error_on_many_accounts_is_one_line():
     accounts = [
         {
             "videos_error": "Can't reach the YouTube API.",
+            "channel_id": 1,
             "channel_name": name,
             "videos_synced_at": None,
         }

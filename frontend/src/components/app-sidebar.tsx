@@ -1,6 +1,7 @@
 import { ApiVersion } from '@/components/api-status'
 import { BrandMark } from '@/components/brand-mark'
 import { ChannelAvatar } from '@/components/channel-avatar'
+import { ChannelSwitch } from '@/components/channel-switch'
 import { ThemeMenu } from '@/components/theme-menu'
 import {
   Sidebar,
@@ -21,6 +22,7 @@ import {
 import type { FilterChannel } from '@/lib/api'
 import { appHref } from '@/lib/filter'
 import { ROUTES, type Route } from '@/lib/routes'
+import { cn } from '@/lib/utils'
 
 // The current entry in the family style: ink frame and a small offset. In light the rail is the
 // accent, so the entry is paper; in dark it is the accent. The frame is always there, unseen,
@@ -33,6 +35,7 @@ export function AppSidebar({
   channels,
   channel,
   waiting,
+  say,
 }: {
   current: Route
   channels: FilterChannel[]
@@ -40,6 +43,7 @@ export function AppSidebar({
   channel?: number
   /** Comments to answer and unread emails; 0 shows nothing. */
   waiting: number
+  say: (text: string) => void
 }) {
   const { isMobile, setOpenMobile } = useSidebar()
   const closeOnMobile = () => isMobile && setOpenMobile(false)
@@ -102,17 +106,24 @@ export function AppSidebar({
                         asChild
                         isActive={one.id === channel}
                         tooltip={one.name}
-                        className={`${ENTRY} group-data-[collapsible=icon]:p-1!`}
+                        className={`${ENTRY} h-9 pr-12 group-data-[collapsible=icon]:p-1!`}
                       >
                         <a
                           href={appHref(`#/channels/${one.id}`)}
                           aria-current={one.id === channel ? 'page' : undefined}
                           onClick={closeOnMobile}
                         >
-                          <ChannelAvatar name={one.name} url={one.avatar_url} className="border-[1.5px] border-foreground" />
-                          <span>{one.name}</span>
+                          <ChannelAvatar name={one.name} url={one.avatar_url} className={cn('border-[1.5px] border-foreground', one.off && 'opacity-40 grayscale')} />
+                          {/* Faded rather than grey: the rail takes several colours. */}
+                          <span className={cn(one.off && 'opacity-60')}>{one.name}</span>
                         </a>
                       </SidebarMenuButton>
+                      {/* The current entry has its own background: ink on paper, or on the accent in the dark. */}
+                      <ChannelSwitch
+                        channel={one}
+                        say={say}
+                        className="dark:peer-data-active/menu-button:[--switch-ink:var(--primary-foreground)] dark:peer-data-active/menu-button:[--switch-paper:var(--primary)] group-data-[collapsible=icon]:dark:peer-data-active/menu-button:[--switch-ink:var(--foreground)] group-data-[collapsible=icon]:dark:peer-data-active/menu-button:[--switch-paper:var(--background)]"
+                      />
                     </SidebarMenuItem>
                   ))}
                 </SidebarMenu>

@@ -1,4 +1,4 @@
-import { useCallback, type ReactNode } from 'react'
+import { useCallback, useEffect, type ReactNode } from 'react'
 import { ExternalLink } from 'lucide-react'
 
 import { ChangeLog } from '@/components/change-log'
@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils'
 import { appHref } from '@/lib/filter'
 import { count, dates, duration, gains, percents, rate } from '@/lib/format'
 import { videoId } from '@/lib/routes'
+import { onSetupSignal } from '@/lib/setup-events'
 import { studioGap } from '@/lib/studio'
 import { useRequest } from '@/lib/use-request'
 import { ApiError } from '@/pages/overview'
@@ -53,7 +54,8 @@ type Loaded = Awaited<ReturnType<typeof loadVideo>>
 /** One video: how it does and its key figures, then one tab per thing that explains them. */
 export function VideoPage({ id }: { id: number }) {
   const load = useCallback((signal: AbortSignal) => loadVideo(id, signal), [id])
-  const { state, reload } = useRequest(load, 60_000)
+  const { state, reload, refresh } = useRequest(load, 60_000)
+  useEffect(() => onSetupSignal('channels', refresh), [refresh])
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
@@ -112,7 +114,7 @@ function Details({ data }: { data: Loaded }) {
   )
 
   const retentionTab = curve ? (
-    <Retention curve={curve} seconds={curve.duration_seconds ?? video.duration_seconds} />
+    <Retention curve={curve} seconds={curve.duration_seconds ?? video.duration_seconds} compared={verdict !== null} />
   ) : (
     nothing('Retention', data.retention !== null, retention?.enabled, connected ? `No retention curve yet. ${gap}` : `No retention curve. ${gap}`)
   )
@@ -193,16 +195,20 @@ function Details({ data }: { data: Loaded }) {
               <ExternalLink className="size-3.5" aria-hidden="true" />
             </a>
           </p>
-          <div className="mt-1 flex flex-col items-start gap-1">
-            <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <Verdict verdict={verdict} />
-              <span aria-hidden="true" className="font-semibold">
-                {verdict.reason}
-              </span>
-            </p>
-            {verdict.number && <p className="text-sm text-muted-foreground tabular-nums">{verdict.number}</p>}
-            {verdict.step && <p>{verdict.step}</p>}
-          </div>
+          {verdict ? (
+            <div className="mt-1 flex flex-col items-start gap-1">
+              <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <Verdict verdict={verdict} />
+                <span aria-hidden="true" className="font-semibold">
+                  {verdict.reason}
+                </span>
+              </p>
+              {verdict.number && <p className="text-sm text-muted-foreground tabular-nums">{verdict.number}</p>}
+              {verdict.step && <p>{verdict.step}</p>}
+            </div>
+          ) : (
+            <p className="mt-1 text-muted-foreground">Channel off</p>
+          )}
         </div>
       </div>
 

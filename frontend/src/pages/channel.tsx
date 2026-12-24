@@ -45,18 +45,23 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
   return (
     <div className="flex w-full flex-col gap-6">
       <Header card={card} act={act} />
+      {/* A channel that is off has its figures, and nothing to do or be advised. */}
       <PageTabs
         label="Channel sections"
         tabs={[
           { id: 'views', label: 'Views', content: <Figures card={card} period={period} /> },
           { id: 'growth', label: 'Growth', content: <ChannelGrowth key={id} id={id} period={period} /> },
-          { id: 'todo', label: 'To do', count: data.today.length, content: <Actions data={data} single /> },
-          {
-            id: 'advice',
-            label: 'Advice',
-            count: insight && adviceList(insight, shown).length,
-            content: insight && <Findings channel={insight} shown={shown} />,
-          },
+          ...(card.off
+            ? []
+            : [
+                { id: 'todo', label: 'To do', count: data.today.length, content: <Actions data={data} single /> },
+                {
+                  id: 'advice',
+                  label: 'Advice',
+                  count: insight && adviceList(insight, shown).length,
+                  content: insight && <Findings channel={insight} shown={shown} />,
+                },
+              ]),
         ]}
       />
       <Freshness data={data} />
@@ -91,14 +96,16 @@ function Figures({ card, period }: { card: ChannelSummary; period: number }) {
           views={card.views}
           period={period}
           points={card.daily_views}
-          aside={<Verdict verdict={card.verdict} />}
+          aside={card.verdict && <Verdict verdict={card.verdict} />}
           trend={
             // A rise that is ending is said in full, as on Overview, never as a green figure.
-            <Trend
-              value={card.verdict.word === 'Slowing lately' ? null : card.change}
-              period={period}
-              reason={card.verdict.reason}
-            />
+            card.verdict && (
+              <Trend
+                value={card.verdict.word === 'Slowing lately' ? null : card.change}
+                period={period}
+                reason={card.verdict.reason}
+              />
+            )
           }
         >
           {note}.{card.daily_views.length < 2 && ' The daily curve needs 2 days of history.'}
@@ -168,7 +175,10 @@ function Header({ card, act }: { card: ChannelSummary; act: Act }) {
           ) : (
             <>
               <h2 ref={name} tabIndex={-1} className="truncate font-heading text-3xl leading-none font-extrabold uppercase outline-none">{card.name}</h2>
-              <p className="text-sm text-muted-foreground tabular-nums">{subtitle}</p>
+              <p className="text-sm text-muted-foreground tabular-nums">
+                {card.off && <span className="font-semibold text-foreground">Channel off{subtitle && ' · '}</span>}
+                {subtitle}
+              </p>
             </>
           )}
         </div>

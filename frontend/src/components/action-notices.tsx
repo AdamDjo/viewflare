@@ -10,7 +10,7 @@ export function ActionNotices({ notice, failure }: { notice: string; failure: st
         role="status"
         className={cn(
           notice
-            ? 'fixed inset-x-4 bottom-4 z-50 mx-auto w-fit max-w-md rounded-md border border-border bg-popover px-4 py-2.5 text-sm text-popover-foreground shadow-md'
+            ? 'fixed inset-x-4 bottom-4 z-60 mx-auto w-fit max-w-md rounded-md border border-border bg-popover px-4 py-2.5 text-sm text-popover-foreground shadow-md'
             : 'sr-only',
         )}
       >

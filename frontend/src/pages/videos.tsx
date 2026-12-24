@@ -18,6 +18,7 @@ import {
 } from '@/lib/api'
 import { appHref, type Filter } from '@/lib/filter'
 import { dates, gains, numbers, percents, rate } from '@/lib/format'
+import { onSetupSignal } from '@/lib/setup-events'
 import { studioGap } from '@/lib/studio'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
@@ -56,6 +57,7 @@ export function VideosPage({ filter }: { filter: Filter }) {
   }, [filterKey, q, show, sort, order, page])
   const load = useCallback((signal: AbortSignal) => api.videos(query, signal), [query])
   const { state, reload, refresh } = useRequest(load, RELOAD_MS)
+  useEffect(() => onSetupSignal('channels', refresh), [refresh])
   const [refreshing, setRefreshing] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
 
@@ -334,7 +336,7 @@ const COLUMNS: Column[] = [
     cell: (v) => (
       <span className="flex flex-col items-end gap-0.5">
         <Verdict verdict={v.verdict} />
-        {v.verdict.number && <span className="hidden text-xs text-muted-foreground @min-[64rem]:block">{v.verdict.number}</span>}
+        {v.verdict?.number && <span className="hidden text-xs text-muted-foreground @min-[64rem]:block">{v.verdict.number}</span>}
       </span>
     ),
   },

@@ -1,4 +1,4 @@
-import { useCallback, type ReactNode } from 'react'
+import { useCallback, useEffect, type ReactNode } from 'react'
 
 import { AdviceBody } from '@/components/advice'
 import { ChannelAvatar } from '@/components/channel-avatar'
@@ -10,6 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { api, type ChannelSummary, type Funnel, type GrowthCell, type GrowthChannel, type GrowthFormat, type GrowthSources, type GrowthStep } from '@/lib/api'
 import { appHref, type Period } from '@/lib/filter'
 import { day, gains, numbers, percents, rate } from '@/lib/format'
+import { onSetupSignal } from '@/lib/setup-events'
 import { useRequest } from '@/lib/use-request'
 
 // The page reloads this often, so automatic refreshes show up without a click.
@@ -29,7 +30,10 @@ function useGrowth(id: number | undefined, period: Period) {
     async (signal: AbortSignal) => ({ period, channels: (await api.growth(id, period, signal)).channels }),
     [id, period],
   )
-  return useRequest(load, RELOAD_MS)
+  const request = useRequest(load, RELOAD_MS)
+  const { refresh } = request
+  useEffect(() => onSetupSignal('channels', refresh), [refresh])
+  return request
 }
 
 /** The Growth tab of a channel page: where it loses people, what to do, and where its views come from. */
@@ -45,13 +49,13 @@ export function ChannelGrowth({ id, period }: { id: number; period: Period }) {
         <Card offset="sm" className="min-w-0 self-start p-4 sm:p-5">
           <section aria-labelledby="funnel-title" className="flex flex-col gap-3">
             <h2 id="funnel-title" className="text-sm text-muted-foreground">
-              Last {period} days against your usual; rates against the {period} days before
+              {channel.off ? `Last ${period} days` : `Last ${period} days against your usual; rates against the ${period} days before`}
             </h2>
             <FunnelBody channel={channel} />
             {channel.funnel && <HowToRead funnel={channel.funnel} />}
           </section>
         </Card>
-        {channel.funnel && <NextSteps channel={channel} />}
+        {channel.funnel && !channel.off && <NextSteps channel={channel} />}
       </div>
       {channel.sources && <Sources sources={channel.sources} period={period} />}
     </div>
@@ -139,7 +143,7 @@ function FunnelBody({ channel }: { channel: GrowthChannel }) {
   const rows = STEPS.filter(({ step }) => formats.some((format) => steps[step][format].value !== null))
   return (
     <>
-      <p className="text-lg font-semibold text-balance">{funnel.summary}</p>
+      {funnel.summary && <p className="text-lg font-semibold text-balance">{funnel.summary}</p>}
       {channel.reconnect && (
         <p className="text-sm">
           Google no longer accepts this connection, so these figures have stopped.{' '}

@@ -71,6 +71,8 @@ export function Missing({ why }: { why?: string }) {
 
 /** The verdict in a word or two; its reason on hover, focus or tap. */
 export function Verdict({ verdict, className }: { verdict: Video['verdict']; className?: string }) {
+  // No verdict on a channel that is off.
+  if (!verdict) return <span className={cn('text-sm text-muted-foreground whitespace-nowrap', className)}>Off</span>
   return (
     <Hint
       text={verdict.reason}

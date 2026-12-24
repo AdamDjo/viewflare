@@ -23,7 +23,15 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from viewflare import __version__, features, history, launch_history, launches, overview
+from viewflare import (
+    __version__,
+    features,
+    history,
+    launch_history,
+    launches,
+    overview,
+    switch,
+)
 from viewflare.config import Settings
 
 FEATURE = "discord_summary"
@@ -124,7 +132,7 @@ class ChannelSummary:
 
 def build(conn: sqlite3.Connection, now: int) -> list[ChannelSummary]:
     """What the summary says, per active channel with the feature on. Reads the database only."""
-    off = features.disabled_channels(conn, FEATURE)
+    off = features.disabled_channels(conn, FEATURE) | switch.off_channels(conn)
     alerts = _launches(conn, now)
     no_comments = features.disabled_channels(conn, "comments_to_answer")
     no_emails = features.disabled_channels(conn, "unread_emails")
