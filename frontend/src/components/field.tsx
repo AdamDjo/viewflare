@@ -11,9 +11,10 @@ type FieldProps = {
   hint?: string
   error?: string
   type?: string
+  autoFocus?: boolean
 }
 
-export function Field({ name, label, value, onChange, placeholder, hint, error, type = 'url' }: FieldProps) {
+export function Field({ name, label, value, onChange, placeholder, hint, error, type = 'url', autoFocus }: FieldProps) {
   const id = useId()
   const hintId = `${id}-hint`
   const errorId = `${id}-error`
@@ -27,6 +28,7 @@ export function Field({ name, label, value, onChange, placeholder, hint, error, 
       <Input
         id={id}
         name={name}
+        autoFocus={autoFocus}
         type={type === 'url' ? 'text' : type}
         inputMode={type === 'url' ? 'url' : undefined}
         autoComplete="off"

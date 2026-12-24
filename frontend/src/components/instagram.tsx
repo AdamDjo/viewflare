@@ -1,11 +1,14 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type RefObject } from 'react'
 import { ExternalLink, KeyRound, LoaderCircle, Unplug } from 'lucide-react'
 
+import { ErrorLine } from '@/components/connections'
 import { Field } from '@/components/field'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
-import { api, type Account, type Channel } from '@/lib/api'
+import { api, type Account, type Channel, type InstagramChoice } from '@/lib/api'
+import { announceChannelsChanged } from '@/lib/setup-events'
+import { useReturnFocus } from '@/lib/use-return-focus'
 import type { Act } from '@/lib/use-channel-actions'
 
 const HELP_URL = 'https://github.com/AdamDjo/viewflare#connect-instagram'
@@ -24,10 +27,12 @@ export function InstagramMenuItems({ channel, act, onConnect }: { channel: Chann
   const connected = accounts.filter((a) => a.instagram)
   return (
     <>
-      <DropdownMenuItem onSelect={onConnect}>
-        <KeyRound aria-hidden="true" />
-        {connected.length > 0 ? 'Reconnect Instagram' : 'Connect Instagram'}
-      </DropdownMenuItem>
+      {accounts.length > 0 && (
+        <DropdownMenuItem onSelect={onConnect}>
+          <KeyRound aria-hidden="true" />
+          {connected.length > 0 ? 'Reconnect Instagram' : 'Connect Instagram'}
+        </DropdownMenuItem>
+      )}
       {connected.map((account) => (
         <DropdownMenuItem
           key={account.id}
@@ -41,59 +46,123 @@ export function InstagramMenuItems({ channel, act, onConnect }: { channel: Chann
   )
 }
 
-/** Paste the token generated in the user's own Meta app. */
-export function InstagramDialog({ channel, act, onClose }: { channel: Channel; act: Act; onClose: () => void }) {
+export const INSTAGRAM_HELP = 'In your Meta app: Use cases > Customize > API setup with Unified login > Generate token.'
+
+/** Paste the token generated in the user's own Meta app. Without a channel, one is created. */
+export function InstagramForm({
+  autoFocus,
+  channelId,
+  onBack,
+  onConnected,
+}: {
+  autoFocus?: boolean
+  channelId?: number
+  /** "Back" in the add dialog; without it the button cancels. */
+  onBack: () => void
+  onConnected: (channel: Channel) => void
+}) {
   const [token, setToken] = useState('')
+  const [choices, setChoices] = useState<InstagramChoice[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
-  async function submit(event: FormEvent) {
-    event.preventDefault()
+  async function connect(userId?: string) {
     setSaving(true)
     setError(null)
     try {
-      await api.connectInstagram(channel.id, token.trim())
+      const result = await api.connectInstagram(channelId, token.trim(), userId)
+      if (result.connected) return onConnected(result.channel)
+      setChoices(result.choose)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught))
-      setSaving(false)
-      return
     }
-    await act(() => Promise.resolve(), `Instagram connected to ${channel.name}.`)
-    onClose()
+    setSaving(false)
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    void connect()
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
-        <DialogHeader
-          title="Connect Instagram"
-          help="In your Meta app: Use cases > Customize > API setup with Unified login > Generate token."
-        />
-        <DialogBody asChild>
-          <form onSubmit={submit} noValidate>
+    <DialogBody asChild>
+      <form onSubmit={submit} noValidate>
+        {choices ? (
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-2 text-sm font-medium">This token covers several accounts. Which one?</legend>
+            {choices.map((choice, index) => (
+              <Button
+                key={choice.user_id}
+                type="button"
+                variant="outline"
+                size="lg"
+                className="justify-between"
+                autoFocus={index === choices.findIndex((item) => !item.channel)}
+                disabled={saving || choice.channel !== null}
+                onClick={() => void connect(choice.user_id)}
+              >
+                @{choice.username}
+                {choice.channel && <span className="font-normal text-muted-foreground">On {choice.channel}</span>}
+              </Button>
+            ))}
+            <ErrorLine message={error} />
+          </fieldset>
+        ) : (
+          <>
             <Field
               name="instagram_token"
               type="password"
               label="Access token"
+              autoFocus={autoFocus}
               value={token}
               onChange={setToken}
               error={error ?? undefined}
             />
-            <a href={HELP_URL} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-sm underline">
+            <a href={HELP_URL} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 self-start text-sm underline">
               All the steps
               <ExternalLink className="size-3.5" aria-hidden="true" />
             </a>
-            <DialogFooter>
-              <Button type="submit" disabled={saving || !token.trim()}>
-                {saving && <LoaderCircle className="animate-spin" aria-hidden="true" />}
-                Connect
-              </Button>
-              <Button type="button" variant="outline" onClick={onClose}>
-                Cancel
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogBody>
+          </>
+        )}
+        <DialogFooter>
+          {!choices && (
+            <Button type="submit" disabled={saving || !token.trim()}>
+              {saving && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+              Connect
+            </Button>
+          )}
+          <Button type="button" variant="outline" onClick={choices ? () => setChoices(null) : onBack}>
+            {choices || channelId === undefined ? 'Back' : 'Cancel'}
+          </Button>
+        </DialogFooter>
+      </form>
+    </DialogBody>
+  )
+}
+
+/** Connect or reconnect the Instagram account of a channel. */
+export function InstagramDialog({
+  channel,
+  returnTo,
+  onClose,
+}: {
+  channel: Channel
+  returnTo?: RefObject<HTMLButtonElement | null>
+  onClose: () => void
+}) {
+  const restoreFocus = useReturnFocus(returnTo)
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent onCloseAutoFocus={restoreFocus}>
+        <DialogHeader title="Connect Instagram" help={INSTAGRAM_HELP} />
+        <InstagramForm
+          channelId={channel.id}
+          onBack={onClose}
+          onConnected={() => {
+            announceChannelsChanged()
+            onClose()
+          }}
+        />
       </DialogContent>
     </Dialog>
   )
@@ -106,9 +175,7 @@ export function InstagramStatus({ account }: { account: Account }) {
   const posts = `${state.posts} ${state.posts === 1 ? 'post' : 'posts'}`
   return (
     <span className="text-muted-foreground">
-      {state.needs_reconnect ? (
-        <span className="text-destructive">· Reconnect Instagram</span>
-      ) : state.paused ? (
+      {state.paused ? (
         `· Connected · ${posts} · updates off`
       ) : !state.synced_at && !state.error ? (
         '· Connected · first refresh running'

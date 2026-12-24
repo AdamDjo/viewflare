@@ -70,14 +70,28 @@ def youtube_account(conn: sqlite3.Connection, channel_id: int) -> sqlite3.Row | 
     ).fetchone()
 
 
+# Never part of a state made by `google.new_state`.
+_INTO = "~"
+
+
 # --- Connecting --------------------------------------------------------------------------
 
 
 def _new_state(
-    conn: sqlite3.Connection, settings: Settings, account_id: int | None, intent: str
+    conn: sqlite3.Connection,
+    settings: Settings,
+    account_id: int | None,
+    intent: str,
+    into: int | None = None,
 ) -> str:
-    """Remember a one-time state (and PKCE verifier) and return Google's sign-in URL."""
+    """Remember a one-time state (and PKCE verifier) and return Google's sign-in URL.
+
+    `into` is the channel a "new" sign-in adds to. It travels at the end of the state, which
+    is only accepted exactly as it was stored.
+    """
     state, verifier = google.new_state()
+    if into is not None:
+        state = f"{state}{_INTO}{into}"
     now = int(_now().timestamp())
     with conn:
         conn.execute(
@@ -103,11 +117,17 @@ def _new_state(
 
 
 def begin_connect(conn: sqlite3.Connection, settings: Settings, channel_id: int) -> str:
-    """Sign-in URL to connect the channel's existing YouTube account."""
+    """Sign-in URL to connect the channel's YouTube account, or to add the one picked on
+    Google's screen to a channel that has none."""
     _require_configured(settings)
     account = youtube_account(conn, channel_id)
     if account is None:
-        raise StudioError("This channel has no YouTube account to connect.")
+        open_channel = conn.execute(
+            "SELECT 1 FROM channels WHERE id = ? AND archived_at IS NULL", (channel_id,)
+        ).fetchone()
+        if open_channel is None:
+            raise StudioError("Restore this channel first.")
+        return _new_state(conn, settings, None, "new", into=channel_id)
     return _new_state(conn, settings, account["id"], "account")
 
 
@@ -131,11 +151,15 @@ def begin_connect_new(conn: sqlite3.Connection, settings: Settings) -> str:
     return _new_state(conn, settings, None, "new")
 
 
-def finish_connect(conn: sqlite3.Connection, settings: Settings, state: str, code: str) -> str:
+def finish_connect(
+    conn: sqlite3.Connection, settings: Settings, state: str, code: str
+) -> tuple[str, int | None]:
     """Handle Google's reply: check the state, exchange the code, store the tokens.
 
-    Returns what happened, as a word for the page: `connected` (an existing account), `added`
-    (a new channel), or `archived` (connected, but its channel is archived).
+    Returns what happened, as a word for the page, and the channel it happened to when one was
+    added or given an account: `connected` (an existing account), `added` (a new channel),
+    `linked` (an account added to a channel), or `archived` (connected, but its channel is
+    archived).
     Raises StudioError whose `code` tells the page what to say.
     """
     vault = _require_configured(settings)
@@ -158,7 +182,7 @@ def finish_connect(conn: sqlite3.Connection, settings: Settings, state: str, cod
             raise StudioError("This account no longer exists.", "failed")
     if row["intent"] == "revenue":
         _finish_revenue(conn, settings, vault, account, code, row["code_verifier"])
-        return "connected"
+        return "connected", None
     picked = None
     try:
         tokens = google.exchange_code(
@@ -197,9 +221,17 @@ def finish_connect(conn: sqlite3.Connection, settings: Settings, state: str, cod
         google.revoke(tokens.refresh_token)
         raise StudioError("This Google account has no YouTube channel.", "no_channel")
     outcome = "connected"
+    into = state.partition(_INTO)[2]
+    channel_id = None
     with conn:  # the channel (if new) and its connection are saved together
-        if account is None:
+        if account is None and into:
+            channel_id = int(into)
+            account_id, outcome = _account_into(conn, channel_id, youtube.channel_from_item(picked))
+        elif account is None:
             account_id, outcome = _account_for_pick(conn, youtube.channel_from_item(picked))
+            channel_id = conn.execute(
+                "SELECT channel_id FROM accounts WHERE id = ?", (account_id,)
+            ).fetchone()["channel_id"]
         else:
             account_id = account["id"]
         conn.execute(
@@ -220,7 +252,7 @@ def finish_connect(conn: sqlite3.Connection, settings: Settings, state: str, cod
         )
         # A new connection reads the reports again, like the overall ones above.
         conn.execute("DELETE FROM reach_source_jobs WHERE account_id = ?", (account_id,))
-    return outcome
+    return outcome, channel_id
 
 
 def _finish_revenue(
@@ -317,6 +349,62 @@ def _account_for_pick(conn: sqlite3.Connection, picked: youtube.YouTubeChannel) 
         (channel_id, picked.channel_id, picked.handle, url),
     ).lastrowid
     return account_id, "added"
+
+
+def _account_into(
+    conn: sqlite3.Connection, channel_id: int, picked: youtube.YouTubeChannel
+) -> tuple[int, str]:
+    """The account for a channel picked on Google, added to an existing channel.
+
+    Refusals do not revoke the sign-in: Google would drop the whole grant, and with it the
+    connection the other channel may be using. Returns (account ID, outcome word).
+    """
+    channel = conn.execute(
+        "SELECT 1 FROM channels WHERE id = ? AND archived_at IS NULL", (channel_id,)
+    ).fetchone()
+    if channel is None:
+        raise StudioError("This channel no longer exists.", "failed")
+    existing = conn.execute(
+        "SELECT id, channel_id, archived_at FROM accounts "
+        "WHERE platform = 'youtube' AND platform_id = ?",
+        (picked.channel_id,),
+    ).fetchone()
+    if existing is not None and existing["channel_id"] == channel_id:
+        return existing["id"], "archived" if existing["archived_at"] else "linked"
+    if existing is not None and existing["channel_id"] is not None:
+        raise StudioError("This YouTube channel already belongs to another channel.", "taken")
+    if youtube_account(conn, channel_id) is not None:
+        raise StudioError("This channel already has a YouTube account.", "has_youtube")
+    handle = picked.handle
+    url = (
+        f"https://www.youtube.com/{handle}"
+        if handle
+        else f"https://www.youtube.com/channel/{picked.channel_id}"
+    )
+    fill_channel(conn, channel_id, picked)
+    if existing is not None:  # a known account that belongs to no channel: take it back
+        conn.execute(
+            "UPDATE accounts SET channel_id = ?, handle = ?, url = ?, archived_at = NULL "
+            "WHERE id = ?",
+            (channel_id, handle, url, existing["id"]),
+        )
+        return existing["id"], "linked"
+    account_id = conn.execute(
+        "INSERT INTO accounts (channel_id, platform, platform_id, handle, url) "
+        "VALUES (?, 'youtube', ?, ?, ?)",
+        (channel_id, picked.channel_id, handle, url),
+    ).lastrowid
+    return account_id, "linked"
+
+
+def fill_channel(conn: sqlite3.Connection, channel_id: int, found: youtube.YouTubeChannel) -> None:
+    """Give a channel the description and pictures YouTube has, where it has none."""
+    conn.execute(
+        "UPDATE channels SET description = coalesce(description, ?), "
+        "avatar_url = coalesce(avatar_url, ?), banner_url = coalesce(banner_url, ?) "
+        "WHERE id = ?",
+        (found.description, found.avatar_url, found.banner_url, channel_id),
+    )
 
 
 def disconnect(conn: sqlite3.Connection, settings: Settings, channel_id: int) -> None:

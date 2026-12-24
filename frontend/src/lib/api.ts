@@ -27,6 +27,11 @@ export type InstagramState = {
   error: string | null
 }
 
+/** One account a token covers, and the channel that already holds it. */
+export type InstagramChoice = { user_id: string; username: string; channel: string | null }
+
+export type InstagramResult = { connected: true; channel: Channel } | { connected: false; choose: InstagramChoice[] }
+
 export type Account = {
   id: number
   /** Google sign-in for Studio metrics; null for platforms other than YouTube. */
@@ -758,8 +763,14 @@ export const api = {
   /** Start Google sign-in to add a channel: the address to send the browser to. */
   connectGoogleNew: () => sendJson<{ url: string }>('POST', '/google/connect', {}),
   disconnectGoogle: (channelId: number) => sendJson<{ connected: false }>('DELETE', `/channels/${channelId}/google`, {}),
-  connectInstagram: (channelId: number, token: string) =>
-    sendJson<{ connected: true }>('POST', `/channels/${channelId}/instagram`, { token }),
+  /** Without a `channelId`, the channel is created with the account. */
+  connectInstagram: (channelId: number | undefined, token: string, user_id?: string) => {
+    const path = channelId === undefined ? '/channels/instagram' : `/channels/${channelId}/instagram`
+    return sendJson<InstagramResult>('POST', path, { token, user_id })
+  },
+  /** Add a YouTube account to a channel from its link (public stats only). */
+  addYouTube: (channelId: number, youtube_url: string) =>
+    sendJson<Channel>('POST', `/channels/${channelId}/youtube`, { youtube_url }),
   /** Forget an Instagram token; the posts and their history stay. */
   disconnectInstagram: (accountId: number) =>
     sendJson<{ connected: false }>('DELETE', `/accounts/${accountId}/instagram`, {}),

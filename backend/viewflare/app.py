@@ -167,6 +167,12 @@ class DiscordTest(BaseModel):
 class InstagramToken(BaseModel):
     # Checked by `instagram.connect`, so a refusal never repeats it.
     token: str
+    # The account picked when the token covers several.
+    user_id: str | None = Field(None, max_length=64)
+
+
+class YouTubeLink(BaseModel):
+    youtube_url: str = Field(max_length=2048)
 
 
 class AccountUpdate(BaseModel):
@@ -251,11 +257,19 @@ def _link_account(
     else:
         key = "platform_id IS NULL AND handle = ?", handle
     existing = conn.execute(
-        "SELECT accounts.id, channels.name, channels.archived_at FROM accounts "
+        "SELECT accounts.id, accounts.channel_id, channels.name, channels.archived_at "
+        "FROM accounts "
         "LEFT JOIN channels ON channels.id = accounts.channel_id "
         f"WHERE platform = ? AND {key[0]}",
         (platform, key[1]),
     ).fetchone()
+    if existing is not None and existing["channel_id"] == channel_id:
+        raise _bad_request(
+            f"{platform}_url",
+            f"This {PLATFORM_LABELS[platform]} account is archived on this channel. "
+            "Restore it from the channel's menu.",
+            status=409,
+        )
     if existing is not None and existing["name"] is not None:
         archived = "archived " if existing["archived_at"] else ""
         raise _bad_request(
@@ -276,6 +290,17 @@ def _link_account(
             "VALUES (?, ?, ?, ?, ?)",
             (channel_id, platform, platform_id, handle, url),
         )
+
+
+def _link_youtube(conn: sqlite3.Connection, channel_id: int, found: youtube.YouTubeChannel) -> None:
+    url = (
+        f"https://www.youtube.com/{found.handle}"
+        if found.handle
+        else f"https://www.youtube.com/channel/{found.channel_id}"
+    )
+    _link_account(
+        conn, channel_id, "youtube", platform_id=found.channel_id, handle=found.handle, url=url
+    )
 
 
 VIDEOS_PER_PAGE = 50
@@ -808,6 +833,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         """Where Google sends the browser back. Always ends on Settings with a fixed outcome
         word, so no text from the address ever reaches the page."""
         conn = connect(settings.db_path)
+        added_to = None
         try:
             revenue = conn.execute(
                 "SELECT accounts.id, accounts.channel_id FROM google_oauth_states s "
@@ -825,7 +851,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 outcome = "blocked" if error == "access_denied" else "denied"
             else:
                 try:
-                    outcome = studio.finish_connect(conn, current(conn), state, code)
+                    outcome, added_to = studio.finish_connect(conn, current(conn), state, code)
                     # Connected all the same if this fails; the next refresh retries.
                     with contextlib.suppress(Exception):
                         if revenue is None:
@@ -843,7 +869,9 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 f"/#/channels/{revenue['channel_id']}?tab=money&revenue={outcome}",
                 status_code=303,
             )
-        return RedirectResponse(f"/#/settings?google={outcome}", status_code=303)
+        # The page goes on with the channel just added, or given its YouTube account.
+        channel = f"&channel={added_to}" if outcome in ("added", "linked") else ""
+        return RedirectResponse(f"/#/settings?google={outcome}{channel}", status_code=303)
 
     # --- Settings > Connections ----------------------------------------------------------
 
@@ -862,23 +890,39 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 None, "Set this up on the computer running ViewFlare, or in .env.", status=403
             )
 
+    @api.post("/channels/instagram", dependencies=[Depends(local_changes_only)])
+    def instagram_create(body: InstagramToken, background: BackgroundTasks) -> dict:
+        """Create a channel from a token of the user's Meta app, connected in one go."""
+        return _connect_instagram(None, body, background)
+
     @api.post("/channels/{channel_id}/instagram", dependencies=[Depends(local_changes_only)])
     def instagram_connect(
         channel_id: int, body: InstagramToken, background: BackgroundTasks
-    ) -> dict[str, bool]:
+    ) -> dict:
         """Connect a channel's Instagram account with a token from the user's Meta app."""
+        return _connect_instagram(channel_id, body, background)
+
+    def _connect_instagram(
+        channel_id: int | None, body: InstagramToken, background: BackgroundTasks
+    ) -> dict:
         conn = connect(settings.db_path)
         try:
-            _need_channel(conn, channel_id)
+            if channel_id is not None:
+                _need_channel(conn, channel_id)
             try:
-                account_ids = instagram.connect(conn, current(conn), channel_id, body.token)
+                channel_id, account_ids = instagram.connect(
+                    conn, current(conn), channel_id, body.token, body.user_id
+                )
+            except instagram.SeveralAccounts as several:
+                return {"connected": False, "choose": several.accounts}
             except instagram.ConnectError as exc:
                 raise _bad_request("token", str(exc)) from exc
+            channel = _list_channels(conn, channel_id)
         finally:
             conn.close()
         for account_id in account_ids:
             background.add_task(_first_instagram_sync, account_id)
-        return {"connected": True}
+        return {"connected": True, "channel": channel[0] if channel else None}
 
     def _first_instagram_sync(account_id: int) -> None:
         conn = connect(settings.db_path)
@@ -1143,6 +1187,59 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         finally:
             conn.close()
 
+    def _fetch_youtube(ref) -> youtube.YouTubeChannel:
+        conn = connect(settings.db_path)
+        try:
+            api_key = current(conn).youtube_api_key
+            if not api_key:
+                raise _bad_request(
+                    "youtube_url",
+                    "Add your YouTube key in Settings, under Connections.",
+                    status=400,
+                )
+            videos.record_usage(conn, 1)
+        finally:
+            conn.close()
+        try:
+            found = youtube.fetch_channel(ref, api_key)
+        except youtube.YouTubeError as exc:
+            raise _bad_request("youtube_url", str(exc), status=502) from exc
+        if found is None:
+            raise _bad_request("youtube_url", "No YouTube channel found at this link.")
+        return found
+
+    @api.post("/channels/{channel_id}/youtube", dependencies=[Depends(same_site_only)])
+    def add_youtube(channel_id: int, link: YouTubeLink) -> dict:
+        """Add a YouTube account to a channel that has none, from its link (public stats)."""
+        try:
+            ref = parse_youtube(link.youtube_url)
+        except LinkError as exc:
+            raise _bad_request("youtube_url", str(exc)) from exc
+        conn = connect(settings.db_path)
+        try:
+            _need_channel(conn, channel_id)
+        finally:
+            conn.close()
+        found = _fetch_youtube(ref)
+        conn = connect(settings.db_path)
+        try:
+            with conn:
+                if studio.youtube_account(conn, channel_id) is not None:
+                    raise _bad_request(
+                        "youtube_url", "This channel already has a YouTube account.", status=409
+                    )
+                _link_youtube(conn, channel_id, found)
+                studio.fill_channel(conn, channel_id, found)
+            return _list_channels(conn, channel_id, include_archived=True)[0]
+        except sqlite3.IntegrityError as exc:
+            raise _bad_request(
+                "youtube_url",
+                "This account was just added to another channel.",
+                status=409,
+            ) from exc
+        finally:
+            conn.close()
+
     @api.post("/channels", status_code=201)
     def create_channel(new: NewChannel) -> dict:
         """Create a channel from its links. YouTube details are fetched from the YouTube API."""
@@ -1166,26 +1263,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         if new.email_alias and not _is_email(new.email_alias):
             raise _bad_request("email_alias", "This is not an email address.")
 
-        yt = None
-        if yt_ref:
-            conn = connect(settings.db_path)
-            try:
-                api_key = current(conn).youtube_api_key
-                if not api_key:
-                    raise _bad_request(
-                        "youtube_url",
-                        "Add your YouTube key in Settings, under Connections.",
-                        status=400,
-                    )
-                videos.record_usage(conn, 1)
-            finally:
-                conn.close()
-            try:
-                yt = youtube.fetch_channel(yt_ref, api_key)
-            except youtube.YouTubeError as exc:
-                raise _bad_request("youtube_url", str(exc), status=502) from exc
-            if yt is None:
-                raise _bad_request("youtube_url", "No YouTube channel found at this link.")
+        yt = _fetch_youtube(yt_ref) if yt_ref else None
 
         name = new.name or (yt.title if yt else None)
         if not name:
@@ -1208,19 +1286,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                     ),
                 ).lastrowid
                 if yt:
-                    url = (
-                        f"https://www.youtube.com/{yt.handle}"
-                        if yt.handle
-                        else f"https://www.youtube.com/channel/{yt.channel_id}"
-                    )
-                    _link_account(
-                        conn,
-                        channel_id,
-                        "youtube",
-                        platform_id=yt.channel_id,
-                        handle=yt.handle,
-                        url=url,
-                    )
+                    _link_youtube(conn, channel_id, yt)
                 if tiktok:
                     _link_account(
                         conn,
