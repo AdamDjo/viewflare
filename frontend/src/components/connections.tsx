@@ -234,7 +234,7 @@ function ConnectionRow({
             </span>
           )}
         </p>
-        <p className="truncate text-sm text-muted-foreground">{detail}</p>
+        <p className="text-sm break-words text-muted-foreground">{detail}</p>
         {info.error && <p className="text-sm text-destructive">{info.error}</p>}
       </div>
       {info.state === 'not_set_up' ? (

@@ -99,9 +99,12 @@ export function ChannelMoney({ id, period, act }: { id: number; period: Period; 
               <h2 id="money-title" className="text-sm text-muted-foreground">
                 <Span channel={channel} period={period} />
               </h2>
-              <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
-                Set RPM
-              </Button>
+              {/* Without any RPM the table asks for it itself. */}
+              {!needsRpm(channel) && (
+                <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+                  Set RPM
+                </Button>
+              )}
             </div>
             <Revenue channel={channel} setRpm={() => setEditing(true)} />
             {channel.access === 'off' && (
@@ -169,6 +172,9 @@ export function OverviewMoney({ period, channels }: { period: Period; channels: 
   )
 }
 
+const needsRpm = ({ state, lines }: MoneyChannel) =>
+  state === 'ok' && lines.length > 0 && lines.every((line) => line.currency === null)
+
 function Span({ channel, period }: { channel: MoneyChannel; period: number }) {
   return (
     <>
@@ -213,6 +219,9 @@ function Revenue({ channel, setRpm }: { channel: MoneyChannel; setRpm?: () => vo
     </a>
   )
   const real = lines.some((line) => line.revenue !== null)
+  const unset = needsRpm(channel)
+  // A row of dashes says nothing: RPM shows once a format has one, or Google explains why not.
+  const hasRpm = lines.some((line) => line.rpm_low !== null || line.source === 'google')
   return (
     <>
       {total && (
@@ -237,34 +246,47 @@ function Revenue({ channel, setRpm }: { channel: MoneyChannel; setRpm?: () => vo
           </tr>
         </thead>
         <tbody>
-          <Row label={real ? 'Revenue' : total ? 'Estimate' : estimateLabel(channel)} lines={lines}>
-            {(line) =>
-              line.currency === null ? (
-                askRpm
-              ) : (
-                <span className="font-semibold">
-                  {line.revenue !== null ? amount(line.revenue, line.currency) : range(line.low!, line.high!, line.currency)}
-                </span>
-              )
-            }
-          </Row>
+          {unset ? (
+            <tr className="border-b">
+              <th scope="row" className="py-2.5 pr-2 text-left font-semibold">
+                {estimateLabel(channel)}
+              </th>
+              <td colSpan={lines.length} className="py-2.5 pl-2">
+                {askRpm}
+              </td>
+            </tr>
+          ) : (
+            <Row label={real ? 'Revenue' : total ? 'Estimate' : estimateLabel(channel)} lines={lines}>
+              {(line) =>
+                line.currency === null ? (
+                  askRpm
+                ) : (
+                  <span className="font-semibold">
+                    {line.revenue !== null ? amount(line.revenue, line.currency) : range(line.low!, line.high!, line.currency)}
+                  </span>
+                )
+              }
+            </Row>
+          )}
           <Row label="Views" lines={lines}>
             {(line) => numbers.format(line.views)}
           </Row>
-          <Row label="RPM" lines={lines}>
-            {(line) =>
-              line.rpm_low === null ? (
-                <span className="text-muted-foreground">{line.source === 'google' ? 'Under 1,000 views' : '—'}</span>
-              ) : (
-                <span className="flex flex-col">
-                  <span>{range(line.rpm_low, line.rpm_high!, line.currency!)}</span>
-                  <span className="break-words text-muted-foreground">
-                    {line.source === 'google' ? 'Google' : line.source === 'channel' ? `From ${line.source_name}` : 'Your RPM'}
+          {hasRpm && (
+            <Row label="RPM" lines={lines}>
+              {(line) =>
+                line.rpm_low === null ? (
+                  <span className="text-muted-foreground">{line.source === 'google' ? 'Under 1,000 views' : 'Not set'}</span>
+                ) : (
+                  <span className="flex flex-col">
+                    <span>{range(line.rpm_low, line.rpm_high!, line.currency!)}</span>
+                    <span className="break-words text-muted-foreground">
+                      {line.source === 'google' ? 'Google' : line.source === 'channel' ? `From ${line.source_name}` : 'Your RPM'}
+                    </span>
                   </span>
-                </span>
-              )
-            }
-          </Row>
+                )
+              }
+            </Row>
+          )}
         </tbody>
       </table>
     </>

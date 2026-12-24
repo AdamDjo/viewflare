@@ -97,7 +97,8 @@ function Figures({ card, period }: { card: ChannelSummary; period: number }) {
           views={card.views}
           period={period}
           points={card.daily_views}
-          aside={card.verdict && <Verdict verdict={card.verdict} />}
+          // No chip when the reason beside the figure already starts with its words.
+          aside={card.verdict && !card.verdict.reason.startsWith(card.verdict.word) && <Verdict verdict={card.verdict} />}
           trend={
             // A rise that is ending is said in full, as on Overview, never as a green figure.
             card.verdict && (

@@ -192,7 +192,7 @@ function NoChannel() {
         No channel yet
       </h2>
       <Button asChild size="lg">
-        <a href={appHref('#/settings')}>
+        <a href={appHref('#/settings?add=channel')}>
           <Plus />
           Add a channel
         </a>

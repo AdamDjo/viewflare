@@ -6,7 +6,6 @@ export const percents = new Intl.NumberFormat('en', { style: 'percent', maximumF
 /** A click-through rate: 0.084 → "8.4%". */
 export const rate = (ratio: number) =>
   new Intl.NumberFormat('en', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(ratio)
-export const scores = new Intl.NumberFormat('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 export const dates = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' })
 const shortDays = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 /** "2026-03-02" → "Mar 2". */
@@ -16,9 +15,6 @@ export const PLATFORM_LABELS: Record<Platform, string> = {
   tiktok: 'TikTok',
   instagram: 'Instagram',
 }
-// Same threshold as the API: a score compares with at least this many videos.
-export const SCORE_MIN_PEERS = 3
-
 /** A count, or a muted word when the platform does not share it. */
 export function count(value: number | null, missing: string) {
   return value === null ? <span className="text-muted-foreground">{missing}</span> : numbers.format(value)
