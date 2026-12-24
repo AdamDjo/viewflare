@@ -65,8 +65,9 @@ def record_snapshots(conn: sqlite3.Connection, account_id: int, taken_at: int) -
     """Store the current counters of an account's listed videos. Runs in the caller's
     transaction."""
     conn.execute(
-        "INSERT OR REPLACE INTO video_snapshots (video_id, taken_at, views, likes, comments) "
-        "SELECT id, ?, views, likes, comments FROM videos "
+        "INSERT OR REPLACE INTO video_snapshots "
+        "(video_id, taken_at, views, likes, comments, reach, shares, saves, avg_watch_seconds) "
+        "SELECT id, ?, views, likes, comments, reach, shares, saves, avg_watch_seconds FROM videos "
         "WHERE account_id = ? AND removed_at IS NULL",
         (taken_at, account_id),
     )

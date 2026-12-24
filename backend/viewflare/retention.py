@@ -243,6 +243,7 @@ def list_curves(conn: sqlite3.Connection, video_ids: list[int]) -> list[dict]:
         "LEFT JOIN retention_curves r ON r.account_id = videos.account_id "
         "AND r.video_platform_id = videos.platform_id "
         f"WHERE videos.id IN ({marks}) AND videos.removed_at IS NULL "
+        "AND accounts.platform = 'youtube' "
         "ORDER BY channels.created_at, channels.id, videos.id",
         video_ids,
     ).fetchall()

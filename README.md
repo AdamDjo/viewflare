@@ -130,6 +130,21 @@ Open **Settings > Connections > Mailbox > Set up** and enter the email address a
 
 For servers, set `IMAP_HOST`, `IMAP_USER` and `IMAP_PASSWORD` in `.env` (and `IMAP_PORT` if it is not 993). They win over what is saved in Settings.
 
+### Connect Instagram
+
+Read-only, with your own Meta app, so no app review is needed for your own accounts. The account must be a **professional** account (Business or Creator) and public; no Facebook Page is needed.
+
+1. In the [Meta App Dashboard](https://developers.facebook.com/apps), create an app: use case **Other**, app type **Business**.
+2. On the **Instagram** product, choose **Set up**. **API setup with Instagram login** is added.
+3. In **Instagram > API setup with Instagram business login**, under **Generate access tokens**, add your Instagram account and log in to it.
+4. Check that the app has `instagram_business_basic` and `instagram_business_manage_insights`. ViewFlare needs no other permission; do not add the comment, message or publishing ones.
+5. Choose **Generate token** next to the account and copy it.
+6. In ViewFlare, open **Settings**, then the channel's **…** menu and **Connect Instagram**. Paste the token.
+
+Connect from the computer running ViewFlare: tokens are not accepted over the network. Posts, reels and their figures are then fetched every hour. ViewFlare renews the token by itself; if it stops working, generate a new one and choose **Reconnect Instagram**. To withdraw access, remove the app in your Instagram settings.
+
+Instagram figures are stored but not shown on the other pages yet: a line in Settings says how many posts were read.
+
 ### Built interface
 
 In `frontend/`, `npm run build` writes the interface into `backend/viewflare/web/`, and the backend then serves it at http://127.0.0.1:8000. Releases will ship this built interface, so people who install ViewFlare will never need Node.
