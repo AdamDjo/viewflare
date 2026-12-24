@@ -11,6 +11,7 @@ import {
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
@@ -31,26 +32,41 @@ export function AppSidebar({
   current,
   channels,
   channel,
+  waiting,
 }: {
   current: Route
   channels: FilterChannel[]
   /** The channel whose page is open. */
   channel?: number
+  /** Comments to answer and unread emails; 0 shows nothing. */
+  waiting: number
 }) {
   const { isMobile, setOpenMobile } = useSidebar()
   const closeOnMobile = () => isMobile && setOpenMobile(false)
   const [overview, ...others] = ROUTES
 
-  const item = (route: Route) => (
-    <SidebarMenuItem key={route.id}>
-      <SidebarMenuButton asChild isActive={route.id === current.id} tooltip={route.label} className={ENTRY}>
-        <a href={appHref(route.path)} aria-current={route.id === current.id ? 'page' : undefined} onClick={closeOnMobile}>
-          <route.icon />
-          <span>{route.label}</span>
-        </a>
-      </SidebarMenuButton>
-    </SidebarMenuItem>
-  )
+  const item = (route: Route) => {
+    const count = route.id === 'inbox' ? waiting : 0
+    return (
+      <SidebarMenuItem key={route.id}>
+        <SidebarMenuButton asChild isActive={route.id === current.id} tooltip={count ? `${route.label} (${count} waiting)` : route.label} className={ENTRY}>
+          <a href={appHref(route.path)} aria-current={route.id === current.id ? 'page' : undefined} onClick={closeOnMobile}>
+            <route.icon />
+            <span>{route.label}</span>
+            {count > 0 && <span className="sr-only">, {count} waiting</span>}
+          </a>
+        </SidebarMenuButton>
+        {count > 0 && (
+          <SidebarMenuBadge
+            aria-hidden="true"
+            className="right-2 text-muted-foreground peer-hover/menu-button:text-sidebar-accent-foreground peer-data-active/menu-button:text-card-foreground dark:peer-data-active/menu-button:text-primary-foreground"
+          >
+            {count}
+          </SidebarMenuBadge>
+        )}
+      </SidebarMenuItem>
+    )
+  }
 
   return (
     <Sidebar collapsible="icon" className="border-foreground! border-r-2!">

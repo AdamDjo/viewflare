@@ -38,13 +38,18 @@ export function ChannelBreadcrumb({ channel, title }: { channel?: FilterChannel;
   return <Trail title={title} crumbs={[{ label: 'Overview', href: appHref('#/') }]} current={channel?.name ?? 'Channel'} />
 }
 
-/** Back to the list the video was opened from, Videos or Overview, and to its channel. */
+/** Back to the page the video was opened from (Videos, Inbox or Overview), and to its channel. */
 export function VideoBreadcrumb({ id, title }: { id: number; title: Ref<HTMLHeadingElement> }) {
   const load = useCallback((signal: AbortSignal) => api.videos({ video_id: id }, signal), [id])
   const { state } = useRequest(load)
   const video = state.status === 'success' ? state.data.videos[0] : undefined
-  const fromVideos = /^#\/videos(\?|$)/.test(cameFrom())
-  const first = fromVideos ? { label: 'Videos', href: appHref('#/videos') } : { label: 'Overview', href: appHref('#/') }
+  const from = cameFrom().split('?')[0]
+  const first =
+    from === '#/videos'
+      ? { label: 'Videos', href: appHref('#/videos') }
+      : from === '#/inbox'
+        ? { label: 'Inbox', href: appHref('#/inbox') }
+        : { label: 'Overview', href: appHref('#/') }
   const channel = video && { label: video.channel_name, href: appHref(`#/channels/${video.channel_id}`) }
   return <Trail title={title} crumbs={channel ? [first, channel] : [first]} current="Video" />
 }

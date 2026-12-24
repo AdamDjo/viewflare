@@ -384,8 +384,8 @@ def _comments_item(total: int, questions: int) -> dict:
         "channel": None,
         "channel_id": None,
         "thumbnail_url": None,
-        "href": "#/comments",
-        "action": {"label": "See the comments", "href": "#/comments"},
+        "href": "#/inbox",
+        "action": {"label": "See the comments", "href": "#/inbox"},
     }
 
 

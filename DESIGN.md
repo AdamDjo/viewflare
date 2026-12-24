@@ -223,7 +223,7 @@ Flat by design. No shadows mark rest, hover or focus on any custom surface; dept
 **The family.** Header, menu and containers share the cards' ink: 2px `border-foreground`, the 0.375rem radius, the condensed uppercase face for titles.
 - Header: the page title (or the last breadcrumb step) in the display face, large, over a 2px ink rule. The channel button and period control have the ink frame and one height; the selected period is ink fill, never yellow. No offset behind the header.
 - Menu: a 2px ink rule on its edge; channel pictures in a thin ink ring. Only the current entry is framed, with a 3px offset: paper on the light rail, `--pop` in dark. Its frame is reserved on every entry so nothing moves. Hover stays light.
-- Tabs, primary buttons and the main containers of Comments, Inbox and Settings (`frame` in `index.css`) take the same border, never the offset. If yellow competes with the figures, take it off the frame first, never off the cards.
+- Tabs, primary buttons and the main containers of the Inbox and Settings (`frame` in `index.css`) take the same border, never the offset. If yellow competes with the figures, take it off the frame first, never off the cards.
 
 ## Shapes
 
@@ -243,7 +243,7 @@ All controls are shadcn/ui primitives used close to stock, re-coloured by the th
 The empty Overview: 2px ink border, 0.225rem corners, a display headline, the primary action and the read-only promise. Only there.
 
 ### Channels and Networks
-Channel first, network second. A channel is the brand and groups its YouTube, TikTok and Instagram accounts: there is no page or menu per network. Network is a filter of the channel page, Videos and Comments, beside the period (`network=` in the address is reserved for it); it ships with the first second network. Views of different networks are never added into one figure, "usual" values stay per network, and advice compares a video with the same channel on the same network. A view figure names its network; advice and actions name it once a channel has two with data.
+Channel first, network second. A channel is the brand and groups its YouTube, TikTok and Instagram accounts: there is no page or menu per network. Network is a filter of the channel page, Videos and the Inbox, beside the period (`network=` in the address is reserved for it); it ships with the first second network. Views of different networks are never added into one figure, "usual" values stay per network, and advice compares a video with the same channel on the same network. A view figure names its network; advice and actions name it once a channel has two with data.
 
 ### Overview
 It answers in order: what works, what to fix, why. On top, three cards, never a sum of channels: "What works" (the clearest reliable rise), "Fix first" (the clearest reliable problem, linking the video when one video explains it) and the video of the moment. A card with nothing reliable says so in a few words; the two never contradict each other. Then pill tabs: "Channels" (open first; one card per channel, the whole card opening it, as many columns as fit), "Growth", "To do" (at most three action cards, one primary button) and "Advice" (one per channel, what to fix before what works).
@@ -259,14 +259,17 @@ Picture, name in the page-title face and "…" menu, then tabs: "Views" (views w
 ### Growth
 From thumbnail shown to subscriber, a count against what the channel usually does and a rate against its previous period, long videos and Shorts in their own column, the weakest step said in one sentence and marked "Weakest" in ink. A click rate is compared only on enough clicks in both periods; the click rate of Shorts is shown and never judged; a fall that one video explains names that video, not the channel. The steps are never drawn or worked out as a subtraction: they come from reports with different days. On a channel page it sits beside at most three next steps (shaped like Advice, about the channel as a whole), above views and click rate by traffic source. On Overview, one card per channel in the channel list's order, never by size.
 
+### Inbox
+Who is waiting for an answer. Two tabs, Comments and Emails, each with its count; one list per tab across channels, newest first, each row naming its channel when all are shown. One empty state per tab, never one per channel. What keeps a list short of complete (off, not set up, no address, an error, a cut list) is one quiet line above it, with the link to Settings. Rows are on 1px rules; "Reply in Studio" is the only link that leaves the app.
+
 ### Filter and Breadcrumb
-The header is one row in the content's own column: the title or breadcrumb on the left, the filter on the right, ending on the cards' edge, sticky. The app has one width, 80rem, owned by `App.tsx`; pages set none. The filter has no band and no words: a channel button (avatar, name, chevron; a cross beside it returns to all channels) and a 7d / 28d / 90d segmented control with a quiet selected state (no period on Comments). Network will sit between them. No filter on Settings, Inbox or a video. On a phone it takes one line under the title.
+The header is one row in the content's own column: the title or breadcrumb on the left, the filter on the right, ending on the cards' edge, sticky. The app has one width, 80rem, owned by `App.tsx`; pages set none. The filter has no band and no words: a channel button (avatar, name, chevron; a cross beside it returns to all channels) and a 7d / 28d / 90d segmented control with a quiet selected state (no period on the Inbox). Network will sit between them. No filter on Settings or a video. On a phone it takes one line under the title.
 
 ### Plain Panels
 Messages and placeholder pages: 1px rule, 0.375rem corners, sheet ground, 1.5rem to 2rem padding, a Title and Body. Error panels swap to a vermilion rule at 40% over a 5% vermilion wash with a warning icon and a retry button.
 
 ### Navigation
-The rail holds the brand mark and wordmark, then Overview, a "Channels" group (one item per channel, its picture and name), Videos, Comments, Inbox and Settings, with 16px line icons and Label type, and the theme menu at the foot. Active and hover items fill with marigold deep in light, or night marigold with marigold-lit text in dark; the active item is semibold and carries aria-current. Collapsed, items show tooltips. The current entry's frame is described under Elevation.
+The rail holds the brand mark and wordmark, then Overview, a "Channels" group (one item per channel, its picture and name), Videos, Inbox (with a quiet count of what waits) and Settings, with 16px line icons and Label type, and the theme menu at the foot. Active and hover items fill with marigold deep in light, or night marigold with marigold-lit text in dark; the active item is semibold and carries aria-current. Collapsed, items show tooltips. The current entry's frame is described under Elevation.
 
 ### Status Line
 Silent while the API answers. When it does not, a vermilion dot and "API offline" at the right of the header, re-checked every 30 seconds. The version sits in small muted type at the foot of the sidebar.

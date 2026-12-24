@@ -12,12 +12,11 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { useFilter, useHash, type Filter } from '@/lib/filter'
 import { channelId, useRoute, videoId, type RouteId } from '@/lib/routes'
-import { announceChannelsChanged, onSetupSignal } from '@/lib/setup-events'
+import { announceChannelsChanged, onInboxRead, onSetupSignal } from '@/lib/setup-events'
 import { useChannelActions } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
 import { ChannelPage } from '@/pages/channel'
-import { CommentsPage } from '@/pages/comments'
-import { ComingSoonPage } from '@/pages/coming-soon'
+import { InboxPage } from '@/pages/inbox'
 import { OverviewPage } from '@/pages/overview'
 import { SettingsPage } from '@/pages/settings'
 import { VideoPage } from '@/pages/video'
@@ -28,7 +27,7 @@ const FILTERS: Partial<Record<RouteId, { periods: boolean }>> = {
   overview: { periods: true },
   channel: { periods: true },
   videos: { periods: true },
-  comments: { periods: false },
+  inbox: { periods: false },
 }
 
 export default function App() {
@@ -45,6 +44,11 @@ export default function App() {
   useEffect(() => reloadChannels(), [route, reloadChannels])
   useEffect(() => onSetupSignal('channels', reloadChannels), [reloadChannels])
   const channels = channelList.status === 'success' ? channelList.data : null
+  const loadCounts = useCallback((signal: AbortSignal) => api.inboxCounts(signal), [])
+  const { state: counts, refresh: reloadCounts } = useRequest(loadCounts, 60_000)
+  useEffect(() => reloadCounts(), [route, reloadCounts])
+  useEffect(() => onInboxRead(reloadCounts), [reloadCounts])
+  const waiting = counts.status === 'success' ? (counts.data.comments ?? 0) + (counts.data.emails ?? 0) : 0
   // An unknown or archived channel means all channels, without an error.
   const filter: Filter = {
     period: requested.period,
@@ -89,7 +93,7 @@ export default function App() {
       </a>
       <SetupAssistant />
       <SidebarProvider>
-        <AppSidebar current={route} channels={channels ?? []} channel={page} />
+        <AppSidebar current={route} channels={channels ?? []} channel={page} waiting={waiting} />
         <SidebarInset>
           <header className="sticky top-0 z-10 shrink-0 border-b-2 border-foreground bg-background px-4 sm:px-6 lg:px-10">
             {/* The same column as the content below: their edges line up at every width. */}
@@ -129,10 +133,8 @@ export default function App() {
               <ChannelPage key={page} id={page} period={filter.period} act={act} />
             ) : route.id === 'videos' ? (
               <VideosPage filter={filter} />
-            ) : route.id === 'comments' ? (
-              <CommentsPage channel={filter.channel} />
             ) : (
-              <ComingSoonPage route={route} />
+              <InboxPage channel={filter.channel} />
             )}
             <ActionNotices notice={notice} failure={failure} />
             </div>

@@ -16,8 +16,6 @@ from viewflare import features, videos, youtube
 FEATURE = "comments_to_answer"
 # The newest videos whose comments are read; older ones are mostly settled.
 RECENT_VIDEOS = 10
-# Most comments the page lists per channel; questions come first.
-LIST_LIMIT = 100
 
 # A comment is a question if it holds a question mark, or opens with a question word.
 _QUESTION_MARKS = ("?", "？", "¿", "؟")
@@ -189,6 +187,20 @@ def counts(conn: sqlite3.Connection, channel_id: int | None = None) -> tuple[int
     return row["total"], row["questions"]
 
 
+def waiting(conn: sqlite3.Connection) -> int | None:
+    """Comments to answer for the menu; None while no counted channel has been read."""
+    off = features.disabled_channels(conn, FEATURE)
+    read = conn.execute(
+        "SELECT DISTINCT accounts.channel_id FROM accounts "
+        "JOIN channels ON channels.id = accounts.channel_id "
+        "WHERE accounts.comments_synced_at IS NOT NULL "
+        "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL"
+    )
+    if all(row["channel_id"] in off for row in read):
+        return None
+    return counts(conn)[0]
+
+
 def list_by_channel(conn: sqlite3.Connection, video_id: int | None = None) -> list[dict]:
     """Every active channel with its comments to answer: questions first, then newest. With
     `video_id`, only the comments of that video are counted and listed."""
@@ -238,20 +250,20 @@ def list_by_channel(conn: sqlite3.Connection, video_id: int | None = None) -> li
         ):
             channel["total"] += 1
             channel["questions"] += found["is_question"]
-            if len(channel["comments"]) < LIST_LIMIT:
-                channel["comments"].append(
-                    {
-                        "id": found["comment_id"],
-                        "author": found["author"],
-                        "text": found["text"],
-                        "published_at": found["published_at"],
-                        "likes": found["likes"],
-                        "is_question": bool(found["is_question"]),
-                        "video_id": found["video_id"],
-                        "video_title": found["video_title"] or "",
-                        "url": comment_url(found["video_platform_id"]),
-                    }
-                )
+            channel["comments"].append(
+                {
+                    "id": found["comment_id"],
+                    "network": "youtube",
+                    "author": found["author"],
+                    "text": found["text"],
+                    "published_at": found["published_at"],
+                    "likes": found["likes"],
+                    "is_question": bool(found["is_question"]),
+                    "video_id": found["video_id"],
+                    "video_title": found["video_title"] or "",
+                    "url": comment_url(found["video_platform_id"]),
+                }
+            )
     for channel in channels.values():  # accounts of one channel are merged: re-sort
         channel["comments"].sort(key=lambda c: c["published_at"], reverse=True)
         channel["comments"].sort(key=lambda c: not c["is_question"])  # stable: newest stay first

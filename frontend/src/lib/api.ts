@@ -319,6 +319,8 @@ export type CommentToAnswer = {
   likes: number
   /** Looks like a question: a question mark, or a question word first. */
   is_question: boolean
+  /** The network it was written on. */
+  network: Platform
   /** Null when the video is not stored (any more). */
   video_id: number | null
   video_title: string
@@ -337,11 +339,34 @@ export type CommentChannel = {
   error: string | null
   total: number
   questions: number
-  /** The first of them; `total` counts all. */
   comments: CommentToAnswer[]
 }
 
 export type CommentList = { channels: CommentChannel[] }
+
+/** A channel on the Emails tab: why its emails are not read, and how many are unread. */
+export type InboxChannel = {
+  id: number
+  name: string
+  avatar_url: string | null
+  state: 'ok' | 'no_address' | 'off'
+  /** Null when unknown. */
+  unread: number | null
+}
+
+/** An unread email: its headers only. The text comes from a stranger. */
+export type Email = { channel_id: number; sender: string; subject: string; date: string | null }
+
+export type Inbox = {
+  state: 'ok' | 'not_set_up' | 'error'
+  error: string | null
+  channels: InboxChannel[]
+  /** The newest of each channel, newest first. */
+  emails: Email[]
+}
+
+/** What waits for an answer; null when not known. */
+export type InboxCounts = { comments: number | null; emails: number | null }
 
 /** One YouTube search that brought viewers, with the views it brought. */
 export type SearchTerm = { term: string; views: number }
@@ -657,6 +682,9 @@ export const api = {
   /** Comments to answer; reading them spends no API quota. */
   comments: (signal?: AbortSignal, videoId?: number) =>
     getJson<CommentList>(videoId ? `/comments?video_id=${videoId}` : '/comments', signal),
+  /** Unread emails, read from the mailbox without marking anything. */
+  emails: (signal?: AbortSignal) => getJson<Inbox>('/emails', signal),
+  inboxCounts: (signal?: AbortSignal) => getJson<InboxCounts>('/inbox-counts', signal),
   /** Latest title and thumbnail changes; reading them spends no API quota. */
   changes: (signal?: AbortSignal, videoId?: number) =>
     getJson<ChangeList>(videoId ? `/changes?video_id=${videoId}` : '/changes', signal),

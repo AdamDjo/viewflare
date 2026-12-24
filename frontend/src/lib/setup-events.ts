@@ -10,6 +10,16 @@ export const announceConnectionsChanged = () => window.dispatchEvent(new Event(C
 /** A channel was renamed, archived or otherwise changed: the filter's list is out of date. */
 export const announceChannelsChanged = () => window.dispatchEvent(new Event(CHANNELS))
 
+const INBOX = 'viewflare:inbox-read'
+
+/** The mailbox was just read: the menu's count may be out of date. */
+export const announceInboxRead = () => window.dispatchEvent(new Event(INBOX))
+
+export function onInboxRead(listener: () => void): () => void {
+  window.addEventListener(INBOX, listener)
+  return () => window.removeEventListener(INBOX, listener)
+}
+
 /** Listen to one signal; returns what removes the listener. */
 export function onSetupSignal(signal: 'open' | 'changed' | 'channels', listener: () => void): () => void {
   const name = { open: OPEN, changed: CHANGED, channels: CHANNELS }[signal]
