@@ -1,18 +1,28 @@
-import type { ReactNode } from 'react'
+import { useCallback, useEffect, type ReactNode } from 'react'
 
+import { AccountLine } from '@/components/account-line'
 import { ChannelAvatar } from '@/components/channel-avatar'
 import { Missing, NetSubscribers, Trend } from '@/components/channel-figures'
 import { Sparkline } from '@/components/sparkline'
 import { Card } from '@/components/ui/card'
-import type { ChannelSummary } from '@/lib/api'
+import { api, type Channel, type ChannelSummary } from '@/lib/api'
 import { appHref } from '@/lib/filter'
 import { day, NETWORK, numbers } from '@/lib/format'
+import { usePendingInstagram } from '@/lib/networks'
+import { onSetupSignal } from '@/lib/setup-events'
+import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
 import { verdictTone } from '@/lib/verdict'
 
 /** One card per channel, those needing attention first; a card opens its channel's page. */
 export function ChannelList({ channels, period }: { channels: ChannelSummary[]; period: number }) {
   const noSubscribers = channels.some((channel) => channel.source === 'public')
+  // A card without YouTube shows its accounts instead of figures.
+  const load = useCallback((signal: AbortSignal) => api.channels(signal), [])
+  const { state, refresh } = useRequest(load, 60_000)
+  useEffect(() => onSetupSignal('channels', refresh), [refresh])
+  const all = state.status === 'success' ? state.data : []
+  usePendingInstagram(all, refresh)
   return (
     <section aria-labelledby="channels-title" className="flex flex-col gap-3">
       <h2 id="channels-title" className="sr-only">
@@ -46,21 +56,27 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
                   </p>
                 </div>
               </div>
-              {channel.verdict && <VerdictLine verdict={channel.verdict} />}
-              <dl className="mt-auto grid grid-cols-2 gap-3">
-                <Figure label={`${NETWORK} views`}>{channel.views === null ? <Missing /> : numbers.format(channel.views)}</Figure>
-                <Figure label="Net subscribers">
-                  <NetSubscribers value={channel.net_subscribers} reason={channel.source === 'public' ? 'Needs Google' : undefined} />
-                </Figure>
-              </dl>
-              {/* The verdict's reason already says why there is no change. */}
-              <div className="flex min-h-6 items-center">
-                {/* A rise that is ending gets no green chip. */}
-                {channel.change !== null && channel.verdict?.word !== 'Slowing lately' && (
-                  <Trend value={channel.change} period={period} reason="" />
-                )}
-              </div>
-              <Sparkline points={channel.daily_views} />
+              {channel.source === null ? (
+                <Accounts channel={all.find((item) => item.id === channel.id)} />
+              ) : (
+                <>
+                  {channel.verdict && <VerdictLine verdict={channel.verdict} />}
+                  <dl className="mt-auto grid grid-cols-2 gap-3">
+                    <Figure label={`${NETWORK} views`}>{channel.views === null ? <Missing /> : numbers.format(channel.views)}</Figure>
+                    <Figure label="Net subscribers">
+                      <NetSubscribers value={channel.net_subscribers} reason={channel.source === 'public' ? 'Needs Google' : undefined} />
+                    </Figure>
+                  </dl>
+                  {/* The verdict's reason already says why there is no change. */}
+                  <div className="flex min-h-6 items-center">
+                    {/* A rise that is ending gets no green chip. */}
+                    {channel.change !== null && channel.verdict?.word !== 'Slowing lately' && (
+                      <Trend value={channel.change} period={period} reason="" />
+                    )}
+                  </div>
+                  <Sparkline points={channel.daily_views} />
+                </>
+              )}
             </Card>
           </li>
         ))}
@@ -75,6 +91,19 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
         </p>
       )}
     </section>
+  )
+}
+
+function Accounts({ channel }: { channel: Channel | undefined }) {
+  if (!channel) return null
+  const accounts = channel.accounts.filter((account) => !account.archived_at)
+  return (
+    <ul className="flex flex-col gap-2 text-sm">
+      {accounts.map((account) => (
+        <AccountLine key={account.id} account={account} channel={channel} />
+      ))}
+      {accounts.length === 0 && <li className="text-muted-foreground">No account</li>}
+    </ul>
   )
 }
 

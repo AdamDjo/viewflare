@@ -140,7 +140,7 @@ export function OverviewMoney({ period, channels }: { period: Period; channels: 
   if (state.status === 'loading' || state.data.period !== period) return <Skeleton className="h-64 w-full" />
   // The order of the channel list, never by size.
   const rank = (channel: MoneyChannel) => channels.findIndex((item) => item.id === channel.id)
-  const found = [...state.data.channels].sort((a, b) => rank(a) - rank(b))
+  const found = state.data.channels.filter((channel) => channel.state !== 'no_youtube').sort((a, b) => rank(a) - rank(b))
   if (found.length === 0) return <p className="text-muted-foreground">Money is off for every channel.</p>
   return (
     <ul className="grid items-start gap-6 lg:grid-cols-2 [&>li:only-child]:col-span-full">

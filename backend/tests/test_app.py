@@ -410,3 +410,23 @@ def test_a_root_path_does_not_skip_the_host_check(tmp_path):
         assert client.get("/app/api/channels").status_code == 200
         response = client.get("/app/api/channels", headers={"host": "evil.example"})
     assert response.status_code == 403
+
+
+def test_a_youtube_link_adds_an_account_to_a_channel(tmp_path, youtube_calls):
+    with make_client(tmp_path, api_key="test-key") as api:
+        channel = api.post(
+            "/api/channels", json={"name": "A", "tiktok_url": "tiktok.com/@a"}
+        ).json()
+        response = api.post(f"/api/channels/{channel['id']}/youtube", json={"youtube_url": "@lore"})
+        assert response.status_code == 200
+        found = response.json()
+        assert [a["platform"] for a in found["accounts"]] == ["tiktok", "youtube"]
+        assert found["name"] == "A" and found["avatar_url"]
+
+        again = api.post(f"/api/channels/{channel['id']}/youtube", json={"youtube_url": "@lore"})
+        assert again.status_code == 409
+
+        other = api.post("/api/channels", json={"name": "B", "tiktok_url": "tiktok.com/@b"}).json()
+        taken = api.post(f"/api/channels/{other['id']}/youtube", json={"youtube_url": "@lore"})
+        assert taken.status_code == 409
+        assert "already belongs to the channel A" in taken.json()["detail"]["message"]

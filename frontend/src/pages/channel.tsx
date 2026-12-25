@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Plus } from 'lucide-react'
 
+import { AccountLine } from '@/components/account-line'
+import { ChannelDialog } from '@/components/add-channel'
 import { ChannelAvatar } from '@/components/channel-avatar'
 import { Trend, Verdict } from '@/components/channel-figures'
 import { ChannelMenu, EmailDialog, RenameForm } from '@/components/channel-menu'
@@ -11,10 +14,11 @@ import { FigureGrid, MomentCard, NetCard, ViewsCard } from '@/components/figure-
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { api, type ChannelSummary, type PublishingTime } from '@/lib/api'
+import { api, type Channel, type ChannelSummary, type PublishingTime } from '@/lib/api'
 import { appHref, type Period } from '@/lib/filter'
 import { day, numbers } from '@/lib/format'
 import { adviceList } from '@/lib/findings'
+import { hasYouTube, instagramConnected, usePendingInstagram } from '@/lib/networks'
 import { onSetupSignal } from '@/lib/setup-events'
 import type { Act } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
@@ -34,6 +38,8 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
   )
   const { state, reload, refresh } = useRequest(load, RELOAD_MS)
   useEffect(() => onSetupSignal('channels', refresh), [refresh])
+  // Held here: adding YouTube replaces the panel that opened the dialog.
+  const [adding, setAdding] = useState<Channel | null>(null)
 
   if (state.status === 'error') return <ApiError onRetry={reload} />
   // Never show the figures of the previous period under the new one.
@@ -46,43 +52,40 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
   return (
     <div className="flex w-full flex-col gap-6">
       <Header card={card} act={act} />
-      {/* A channel that is off has its figures, and nothing to do or be advised. */}
-      <PageTabs
-        label="Channel sections"
-        tabs={[
-          { id: 'views', label: 'Views', content: <Figures card={card} period={period} /> },
-          { id: 'growth', label: 'Growth', content: <ChannelGrowth key={id} id={id} period={period} /> },
-          { id: 'money', label: 'Money', content: <ChannelMoney key={id} id={id} period={period} act={act} /> },
-          ...(card.off
-            ? []
-            : [
-                { id: 'todo', label: 'To do', count: data.today.length, content: <Actions data={data} single /> },
-                {
-                  id: 'advice',
-                  label: 'Advice',
-                  count: insight && adviceList(insight, shown).length,
-                  content: insight && <Findings channel={insight} shown={shown} />,
-                },
-              ]),
-        ]}
-      />
-      <Freshness data={data} />
+      {adding && <ChannelDialog channel={adding} onClose={() => setAdding(null)} />}
+      {card.source === null ? (
+        <Networks id={id} onAdd={setAdding} />
+      ) : (
+        <>
+          {/* A channel that is off has its figures, and nothing to do or be advised. */}
+          <PageTabs
+            label="Channel sections"
+            tabs={[
+              { id: 'views', label: 'Views', content: <Figures card={card} period={period} /> },
+              { id: 'growth', label: 'Growth', content: <ChannelGrowth key={id} id={id} period={period} /> },
+              { id: 'money', label: 'Money', content: <ChannelMoney key={id} id={id} period={period} act={act} /> },
+              ...(card.off
+                ? []
+                : [
+                    { id: 'todo', label: 'To do', count: data.today.length, content: <Actions data={data} single /> },
+                    {
+                      id: 'advice',
+                      label: 'Advice',
+                      count: insight && adviceList(insight, shown).length,
+                      content: insight && <Findings channel={insight} shown={shown} />,
+                    },
+                  ]),
+            ]}
+          />
+          <Freshness data={data} />
+        </>
+      )}
     </div>
   )
 }
 
 /** The views and their curve, and beside them subscribers, the video of the moment and the best time. */
 function Figures({ card, period }: { card: ChannelSummary; period: number }) {
-  if (card.source === null) {
-    return (
-      <p className="text-muted-foreground">
-        Figures need a YouTube account.{' '}
-        <a href={appHref('#/settings')} className="underline underline-offset-2 hover:text-foreground">
-          Settings
-        </a>
-      </p>
-    )
-  }
   const note = [
     card.through ? `Google figures up to ${day(card.through)}` : 'Public view counts',
     !card.views_complete && 'partial history',
@@ -135,6 +138,35 @@ function Figures({ card, period }: { card: ChannelSummary; period: number }) {
   )
 }
 
+/** A channel without YouTube: its accounts and their state, nothing empty. */
+function Networks({ id, onAdd }: { id: number; onAdd: (channel: Channel) => void }) {
+  const load = useCallback((signal: AbortSignal) => api.channels(signal), [])
+  const { state, refresh } = useRequest(load, RELOAD_MS)
+  useEffect(() => onSetupSignal('channels', refresh), [refresh])
+  const channels = state.status === 'success' ? state.data : []
+  usePendingInstagram(channels, refresh)
+  const channel = channels.find((item) => item.id === id)
+  if (!channel) return null
+  const accounts = channel.accounts.filter((account) => !account.archived_at)
+  return (
+    <div className="flex flex-col items-start gap-4">
+      {accounts.length > 0 && (
+        <ul className="frame flex w-full flex-col gap-3 p-4">
+          {accounts.map((account) => (
+            <AccountLine key={account.id} account={account} channel={channel} />
+          ))}
+        </ul>
+      )}
+      {(!instagramConnected(channel) || !hasYouTube(channel)) && (
+        <Button variant="outline" onClick={() => onAdd(channel)}>
+          <Plus aria-hidden="true" />
+          Add a network
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function NoSuchChannel() {
   return (
     <p className="w-full border-y py-4 text-muted-foreground">
@@ -184,11 +216,13 @@ function Header({ card, act }: { card: ChannelSummary; act: Act }) {
             </>
           )}
         </div>
-        <Button asChild variant="outline" className="order-last w-full shrink-0 sm:order-none sm:w-auto">
-          <a href={appHref('#/videos')} aria-label={`All videos of ${card.name}`}>
-            All videos
-          </a>
-        </Button>
+        {card.source !== null && (
+          <Button asChild variant="outline" className="order-last w-full shrink-0 sm:order-none sm:w-auto">
+            <a href={appHref('#/videos')} aria-label={`All videos of ${card.name}`}>
+              All videos
+            </a>
+          </Button>
+        )}
         {channel && (
           <ChannelMenu
             channel={channel}

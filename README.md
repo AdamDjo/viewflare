@@ -6,7 +6,7 @@
 
 ## What it does (planned)
 
-- **Group by channel**: each channel is a group with its YouTube, TikTok, Instagram accounts and a contact email. Paste a link and ViewFlare fetches the name, avatar, banner and videos. Rename, move or archive anytime without losing history.
+- **Group by channel**: each channel is a group with its YouTube, TikTok, Instagram accounts and a contact email. Pick a network and connect it: ViewFlare takes the name, and for YouTube the avatar, banner and videos. Rename, move or archive anytime without losing history.
 - **Every video, every number**: release date, views, likes, comments, plus YouTube Studio metrics (click-through rate, watch time, subscribers gained).
 - **Comments to answer**: the comments of your recent videos that you have not replied to, questions first, each with a link to reply on YouTube. ViewFlare never replies itself.
 - **History**: hourly snapshots, so you can see what is growing and compare video launches.
@@ -115,7 +115,7 @@ Open **Settings > Connections > Google > Set up**. The window lists the steps wi
 2. In **Google Auth Platform > Branding**, click Get started and fill the short form, picking **External** as the audience (Internal only exists for Google Workspace). Then open **Audience** and click **Publish app**, so the status is "In production" (do not skip it: in *Testing*, Google blocks the sign-in with "Access blocked", error 403, and drops connections after 7 days). When you connect a channel, Google shows "Google hasn't verified this app": click **Advanced**, then **Go to** your project name. This is expected for your own project.
 3. In **Clients**, create a client of type *Web application* and add the redirect address shown in the window (with a Copy button) as an **authorized redirect URI**.
 4. Download the JSON file Google offers and drop it in the window (or paste the client ID and secret).
-This is done once for the whole Google project. Then, to add a channel, click **Add a channel > Connect with Google**, sign in and pick the channel on Google's screen: it is added (name, avatar, banner, description) and connected in one go. A channel already in ViewFlare is recognised by its YouTube ID and just gets connected, with its history kept; an archived one is connected but not restored. To connect a channel added earlier by link, open its "..." menu and choose **Connect Google**. For a brand channel, pick it on Google's account screen.
+This is done once for the whole Google project. Then, to add a channel, click **Add a channel > YouTube > Connect with Google**, sign in and pick the channel on Google's screen: it is added (name, avatar, banner, description) and connected in one go. A channel already in ViewFlare is recognised by its YouTube ID and just gets connected, with its history kept; an archived one is connected but not restored. To connect a channel added earlier by link, choose **Connect Google** beside its account in Settings. A channel without YouTube gets it from its "..." menu, **Add a network**. For a brand channel, pick it on Google's account screen.
 
 The client secret and the Google tokens are stored encrypted in the database. The encryption key is created on first start in `data/secret.key` (outside Git, private to your user): back it up, because without it channels have to be connected again (it sits next to the database, so a backup of `data/` holds both). On Windows the file inherits the folder permissions. A `VIEWFLARE_SECRET_KEY` in `.env` replaces that file.
 
@@ -139,9 +139,9 @@ Read-only, with your own Meta app. You need an Instagram **professional** accoun
 3. **Create new configuration**. In **Edit permissions**, keep only `instagram_basic` and `instagram_manage_insights`: ViewFlare needs nothing that can write. For the token expiration, choose **Never** if offered, else the longest. **Save**. ViewFlare does not use the redirect or login URL.
 4. **Add account** to invite your Instagram account as an Instagram Tester. Accept the invite on instagram.com: **Settings > Website permissions > Apps and websites > Tester invites**.
 5. **Generate token** and copy it. Meta shows it only once.
-6. In ViewFlare, open **Settings**, then the channel's **…** menu and **Connect Instagram**. Paste the token.
+6. In ViewFlare, click **Add a channel > Instagram** and paste the token. For an existing channel, use **Add a network** in its **…** menu, or **Connect Instagram** beside its account in Settings.
 
-The token's account must be the one whose link is on the channel. A channel with no Instagram link takes the token's account, if the token covers only one.
+A new channel is named after the account. When the token covers several accounts, ViewFlare asks which one. On a channel that already has an Instagram account, the token must cover that account.
 
 Connect from the computer running ViewFlare: tokens are not accepted over the network. Posts, reels and their figures are then fetched every hour. ViewFlare cannot renew this token: when it stops working, Settings says **Reconnect Instagram**; generate a new one. To withdraw access, remove the app from your business portfolio.
 
