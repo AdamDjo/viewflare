@@ -88,10 +88,14 @@ export type Video = {
   channel_id: number
   channel_name: string
   platform_id: string
+  platform: Platform
+  /** Instagram: reel, carousel, post or video. Null on YouTube. */
+  media_type: string | null
   title: string
   published_at: string
   thumbnail_url: string | null
-  url: string
+  /** The post on its network; null when its address is not known. */
+  url: string | null
   /** Null until the next refresh. */
   duration_seconds: number | null
   /** Three minutes or less: the API has no Shorts flag, so length decides. */
@@ -101,6 +105,12 @@ export type Video = {
   likes: number | null
   /** Null when comments are turned off. */
   comments: number | null
+  /** Null on a network that does not give them; YouTube gives none of the three. */
+  shares: number | null
+  saves: number | null
+  reach: number | null
+  /** Instagram reels only, in seconds. */
+  avg_watch_seconds: number | null
   /** Views gained in the 24 hours before the last refresh; null until the history reaches back. */
   views_24h: number | null
   /** The last 24 hours brought at least twice the video's usual daily views. */
@@ -170,6 +180,7 @@ export type AutoRefresh = {
 /** A YouTube account and the outcome of its last video refresh. */
 export type VideoAccount = {
   id: number
+  platform: Platform
   handle: string | null
   url: string | null
   video_count: number
@@ -236,6 +247,23 @@ export type ChannelSummary = {
   subscribers: number | null
   /** Unread emails sent to the channel's alias; null when unknown or turned off. */
   unread_emails: number | null
+  /** Instagram and TikTok, each on its own; only those with posts. */
+  networks: NetworkSummary[]
+}
+
+export type Metric = 'views' | 'likes' | 'comments' | 'shares' | 'saves'
+
+/** What the posts of one network gained over the period. */
+export type NetworkSummary = {
+  network: Exclude<Platform, 'youtube'>
+  /** Published in the period. */
+  posts: number
+  /** A metric the network never gave is missing; null when the history is too short. */
+  figures: Partial<Record<Metric, number | null>>
+  /** The history starts inside the period. */
+  partial: boolean
+  daily_views: [string, number][]
+  updated_at: string
 }
 
 /** The one video to look at, and why. */
@@ -268,6 +296,8 @@ export type FilterChannel = {
   /** The Today list has something to do for it. */
   needs_look: boolean
   off: boolean
+  /** The networks with something to show, YouTube first. */
+  networks: Platform[]
 }
 
 export type Overview = {
@@ -473,7 +503,17 @@ export type TrafficChannel = {
 
 export type TrafficList = { channels: TrafficChannel[] }
 
-export type VideoSort = 'published' | 'views' | 'views_24h' | 'ctr' | 'watched' | 'likes' | 'comments' | 'subs'
+export type VideoSort =
+  | 'published'
+  | 'views'
+  | 'views_24h'
+  | 'ctr'
+  | 'watched'
+  | 'likes'
+  | 'comments'
+  | 'shares'
+  | 'saves'
+  | 'subs'
 
 /** The chips above the table; `all` is none pressed. */
 export type VideoShow = 'all' | 'look' | 'rising' | 'short' | 'long'
@@ -488,6 +528,8 @@ export type VideoReach = Record<'long' | 'shorts' | 'unknown', Reach & { sources
 export type VideoQuery = {
   channel_id?: number
   video_id?: number
+  /** Left out, every network, listed by date only. */
+  network?: Platform
   q?: string
   period?: 'all' | '7d' | '28d' | '90d'
   show?: VideoShow
@@ -500,8 +542,10 @@ export type VideoList = {
   /** YouTube API quota units spent today (Pacific time) out of the daily limit. */
   quota: { used: number; limit: number }
   auto_refresh: AutoRefresh
-  /** Every channel with a YouTube account, whatever the filters. */
+  /** Every channel with something to list, whatever the filters. */
   channels: VideoChannel[]
+  /** The networks of the posts listed, before the search, period and chips. */
+  networks: Platform[]
   /** One page of videos matching the filters. */
   videos: Video[]
   total: number
