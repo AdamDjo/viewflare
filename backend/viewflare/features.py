@@ -27,7 +27,7 @@ REGISTRY: dict[str, Feature] = {
         Feature(
             "video_stats",
             "Update video numbers",
-            "Get views, likes and comments from YouTube and Instagram every hour.",
+            "Get views, likes and comments from YouTube, Instagram and TikTok every hour.",
         ),
         Feature(
             "stats_history",

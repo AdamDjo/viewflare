@@ -35,6 +35,10 @@ class Settings:
     google_client_id: str = ""
     google_client_secret: str = field(default="", repr=False)
     google_redirect_uri: str = ""
+    # The user's own TikTok app, to read their public videos. The secret stays out of logs.
+    tiktok_client_key: str = ""
+    tiktok_client_secret: str = field(default="", repr=False)
+    tiktok_redirect_uri: str = ""
     # Fernet key that encrypts the Google tokens stored in the database.
     secret_key: str = field(default="", repr=False)
 
@@ -127,6 +131,11 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
         google_client_secret=_get(env, "GOOGLE_CLIENT_SECRET", ""),
         google_redirect_uri=_get(
             env, "GOOGLE_REDIRECT_URI", f"http://localhost:{port}/api/google/callback"
+        ),
+        tiktok_client_key=_get(env, "TIKTOK_CLIENT_KEY", ""),
+        tiktok_client_secret=_get(env, "TIKTOK_CLIENT_SECRET", ""),
+        tiktok_redirect_uri=_get(
+            env, "TIKTOK_REDIRECT_URI", f"http://localhost:{port}/api/tiktok/callback"
         ),
         secret_key=secret_key,
         imap_host=_get(env, "IMAP_HOST", ""),

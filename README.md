@@ -147,6 +147,20 @@ Connect from the computer running ViewFlare: tokens are not accepted over the ne
 
 Instagram figures are stored but not shown on the other pages yet: a line in Settings says how many posts were read.
 
+### Connect TikTok
+
+**Not yet tried with a real TikTok account.** Only the server side exists: there is no button in the interface yet.
+
+Read-only, with your own TikTok app used in **sandbox** mode. TikTok does not approve apps for personal use, so do not submit yours for review; a sandbox needs none and takes up to 10 accounts.
+
+1. At [developers.tiktok.com](https://developers.tiktok.com), create an app, then create a **sandbox** for it (**Sandbox** tab).
+2. In the sandbox, add the **Login Kit** product for **Desktop**, with the redirect URI `http://localhost:8000/api/tiktok/callback` (your port, if you changed it).
+3. In **Scopes**, keep `user.info.basic`, `user.info.profile` and `video.list`. ViewFlare needs nothing that can post.
+4. Under **Sandbox settings > Target users**, add each of your TikTok accounts and sign in with it. TikTok says this can take up to an hour.
+5. Put the sandbox's client key and client secret in `.env` as `TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET`, then restart ViewFlare.
+
+Sign in from the computer running ViewFlare: TikTok sends you back to `localhost`. Public videos, with their views, likes, comments and shares, are then fetched every hour. Tokens are stored encrypted and renewed automatically. TikTok gives no watch time and no comment text.
+
 ### Built interface
 
 In `frontend/`, `npm run build` writes the interface into `backend/viewflare/web/`, and the backend then serves it at http://127.0.0.1:8000. Releases will ship this built interface, so people who install ViewFlare will never need Node.

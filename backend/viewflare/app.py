@@ -49,6 +49,7 @@ from viewflare import (
 from viewflare.config import LOOPBACK_HOSTS, Settings, load_settings
 from viewflare.db import connect, init_db
 from viewflare.links import LinkError, parse_instagram, parse_tiktok, parse_youtube
+from viewflare.tiktok_routes import tiktok_router
 from viewflare.vault import VaultError, load_or_create_key
 
 KEY_TEST_COOLDOWN_SECONDS = 3
@@ -251,7 +252,7 @@ def _link_account(
     """
     if platform_id is not None:
         key = "platform_id = ?", platform_id
-    elif platform == "instagram":
+    elif platform in ("instagram", "tiktok"):
         # A connected account has its ID by now: a pasted link still has to find it.
         key = "lower(handle) = lower(?)", handle
     else:
@@ -1502,6 +1503,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     def unknown_api_path(path: str) -> None:
         raise HTTPException(status_code=404, detail=f"No API endpoint at /api/{path}")
 
+    app.include_router(tiktok_router(settings, local_changes_only, same_site_only))
     app.include_router(api)
     if (web_dir / "index.html").is_file():
         app.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
