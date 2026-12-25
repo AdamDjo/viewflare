@@ -232,12 +232,44 @@ def test_connect_without_setup_says_what_to_add(tmp_path):
     assert "Settings" in response.json()["detail"]["message"]
 
 
-def test_connect_needs_a_youtube_account(client, tmp_path):
+def empty_channel(tmp_path, name: str = "Empty") -> int:
     conn = connect(tmp_path / "viewflare.db")
     with conn:
-        conn.execute("INSERT INTO channels (name) VALUES ('Empty')")
+        channel = conn.execute("INSERT INTO channels (name) VALUES (?)", (name,)).lastrowid
     conn.close()
-    assert client.post("/api/channels/1/google/connect").status_code == 400
+    return channel
+
+
+def test_google_adds_a_youtube_account_to_a_channel_without_one(client, fake_google, tmp_path):
+    channel = empty_channel(tmp_path)
+    fake_google.owned = "UCpicked"
+    fake_google.details = PICKED
+    assert sign_in(client, channel) == f"/#/settings?google=linked&channel={channel}"
+    (found,) = rows(tmp_path, "SELECT * FROM channels")
+    assert (found["name"], found["avatar_url"]) == ("Empty", "https://img.example/a.jpg")
+    (account,) = rows(tmp_path, "SELECT * FROM accounts")
+    assert (account["channel_id"], account["platform_id"]) == (channel, "UCpicked")
+    assert rows(tmp_path, "SELECT account_id FROM google_connections")[0][0] == account["id"]
+
+
+def test_google_will_not_take_an_account_from_another_channel(client, fake_google, tmp_path):
+    seed(tmp_path)
+    channel = empty_channel(tmp_path)
+    fake_google.owned = CHANNEL
+    assert sign_in(client, channel) == "/#/settings?google=taken"
+    assert rows(tmp_path, "SELECT COUNT(*) FROM accounts")[0][0] == 1
+    assert rows(tmp_path, "SELECT * FROM google_connections") == []
+
+
+def test_a_changed_state_cannot_pick_another_channel(client, fake_google, tmp_path):
+    channel = empty_channel(tmp_path)
+    other = empty_channel(tmp_path, "Other")
+    url = client.post(f"/api/channels/{channel}/google/connect").json()["url"]
+    state = parse_qs(urlparse(url).query)["state"][0]
+    forged = state.rsplit("~", 1)[0] + f"~{other}"
+    response = client.get("/api/google/callback", params={"state": forged, "code": "good-code"})
+    assert response.headers["location"] == "/#/settings?google=expired"
+    assert rows(tmp_path, "SELECT * FROM accounts") == []
 
 
 def test_callback_stores_encrypted_tokens_and_fetches_studio_metrics(client, fake_google, tmp_path):
@@ -556,7 +588,7 @@ def test_the_new_channel_state_remembers_its_intent(client, tmp_path):
 def test_google_pick_creates_the_channel_account_and_connection(client, fake_google, tmp_path):
     fake_google.owned = "UCpicked"
     fake_google.details = PICKED
-    assert sign_in_new(client) == "/#/settings?google=added"
+    assert sign_in_new(client).startswith("/#/settings?google=added&channel=")
     channel = rows(tmp_path, "SELECT * FROM channels")[0]
     assert (channel["name"], channel["description"]) == ("Picked Channel", "About it")
     assert channel["avatar_url"] == "https://img.example/a.jpg"
@@ -604,7 +636,7 @@ def test_google_pick_reuses_an_account_without_a_channel(client, fake_google, tm
         conn.execute("DELETE FROM channels")
     conn.close()
     fake_google.details = PICKED
-    assert sign_in_new(client) == "/#/settings?google=added"
+    assert sign_in_new(client).startswith("/#/settings?google=added&channel=")
     assert len(rows(tmp_path, "SELECT * FROM accounts")) == 1
     assert rows(tmp_path, "SELECT COUNT(*) FROM videos")[0][0] == 2
 

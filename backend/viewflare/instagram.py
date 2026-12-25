@@ -42,6 +42,14 @@ class ConnectError(ValueError):
     """Why an account could not be connected. Safe to show."""
 
 
+class SeveralAccounts(Exception):
+    """The token covers several accounts and the channel does not say which: ask."""
+
+    def __init__(self, accounts: list[dict]):
+        super().__init__("This token covers several accounts.")
+        self.accounts = accounts
+
+
 def _iso(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -55,12 +63,22 @@ def _vault(settings: Settings) -> Vault:
 # --- Connect and disconnect --------------------------------------------------------------
 
 
-def connect(conn: sqlite3.Connection, settings: Settings, channel_id: int, token: str) -> list[int]:
-    """Store the token on the channel's Instagram account; returns the IDs connected.
+def connect(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    channel_id: int | None,
+    token: str,
+    user_id: str | None = None,
+) -> tuple[int, list[int]]:
+    """Store the token on the channel's Instagram account; returns the channel and account IDs.
+
+    Without a `channel_id` a channel named after the account is created with it, in one
+    transaction: a refused token leaves nothing behind.
 
     A token may cover several accounts. Only the one linked to the channel is taken: by
     platform ID once known, else by the username of the pasted link. A channel without a link
-    takes the token's account when there is just one. Nothing is ever guessed.
+    takes the token's account when there is just one, or the one picked (`user_id`).
+    Nothing is ever guessed.
     """
     token = token.strip()
     if (
@@ -78,25 +96,63 @@ def connect(conn: sqlite3.Connection, settings: Settings, channel_id: int, token
             raise ConnectError("Instagram refused this token. Generate a new one.") from None
         raise ConnectError(str(exc)) from None
     now = _iso(datetime.now(UTC))
-    with conn:
-        connected = []
-        for account_id, profile in _accounts_for(conn, channel_id, covered):
-            conn.execute(
-                "UPDATE accounts SET platform_id = ?, handle = ?, url = ? WHERE id = ?",
-                (
-                    profile.user_id,
-                    f"@{profile.username}",
-                    f"https://www.instagram.com/{profile.username}",
-                    account_id,
-                ),
+    try:
+        with conn:
+            linked = (
+                []
+                if channel_id is None
+                else conn.execute(
+                    "SELECT id, platform_id, handle FROM accounts WHERE channel_id = ? "
+                    "AND platform = 'instagram' AND archived_at IS NULL ORDER BY id",
+                    (channel_id,),
+                ).fetchall()
             )
-            conn.execute(
-                "INSERT OR REPLACE INTO instagram_connections "
-                "(account_id, access_token, connected_at) VALUES (?, ?, ?)",
-                (account_id, vault.encrypt(token), now),
-            )
-            connected.append(account_id)
-    return connected
+            if not linked and user_id is not None:
+                covered = [profile for profile in covered if profile.user_id == user_id]
+            if not covered:
+                raise ConnectError("This token covers no Instagram account.")
+            if not linked and len(covered) > 1:
+                raise SeveralAccounts([_choice(conn, profile) for profile in covered])
+            if channel_id is None:
+                channel_id = conn.execute(
+                    "INSERT INTO channels (name) VALUES (?)", (covered[0].username[:100],)
+                ).lastrowid
+            connected = []
+            for account_id, profile in _accounts_for(conn, channel_id, linked, covered):
+                conn.execute(
+                    "UPDATE accounts SET platform_id = ?, handle = ?, url = ? WHERE id = ?",
+                    (
+                        profile.user_id,
+                        f"@{profile.username}",
+                        f"https://www.instagram.com/{profile.username}",
+                        account_id,
+                    ),
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO instagram_connections "
+                    "(account_id, access_token, connected_at) VALUES (?, ?, ?)",
+                    (account_id, vault.encrypt(token), now),
+                )
+                connected.append(account_id)
+    except sqlite3.IntegrityError:
+        # Another request linked the same account between our check and our insert.
+        raise ConnectError("This account was just added to another channel.") from None
+    return channel_id, connected
+
+
+def _choice(conn: sqlite3.Connection, profile: instagram_api.Profile) -> dict:
+    """One account to pick from, with the channel that already holds it, if any."""
+    holder = conn.execute(
+        "SELECT c.name FROM accounts a JOIN channels c ON c.id = a.channel_id "
+        "WHERE a.platform = 'instagram' AND (a.platform_id = ? "
+        "OR (a.platform_id IS NULL AND lower(a.handle) = ?))",
+        (profile.user_id, f"@{profile.username}".lower()),
+    ).fetchone()
+    return {
+        "user_id": profile.user_id,
+        "username": profile.username,
+        "channel": holder["name"] if holder else None,
+    }
 
 
 def _names(profiles: list[instagram_api.Profile]) -> str:
@@ -104,16 +160,12 @@ def _names(profiles: list[instagram_api.Profile]) -> str:
 
 
 def _accounts_for(
-    conn: sqlite3.Connection, channel_id: int, covered: list[instagram_api.Profile]
+    conn: sqlite3.Connection,
+    channel_id: int,
+    linked: list[sqlite3.Row],
+    covered: list[instagram_api.Profile],
 ) -> list[tuple[int, instagram_api.Profile]]:
     """The channel's accounts the token covers, with what Instagram says of each."""
-    if not covered:
-        raise ConnectError("This token covers no Instagram account.")
-    linked = conn.execute(
-        "SELECT id, platform_id, handle FROM accounts WHERE channel_id = ? "
-        "AND platform = 'instagram' AND archived_at IS NULL ORDER BY id",
-        (channel_id,),
-    ).fetchall()
     if linked:
         found = []
         for row in linked:
@@ -129,11 +181,6 @@ def _accounts_for(
             others = ", ".join(row["handle"] or "another account" for row in linked)
             raise ConnectError(f"This token is for {_names(covered)}, not {others}.")
         return found
-    if len(covered) > 1:
-        raise ConnectError(
-            f"This token covers several accounts ({_names(covered)}). "
-            "Make one for this channel's account only."
-        )
     profile = covered[0]
     known = _check_free(conn, channel_id, profile)
     if known is not None:  # an account left without a channel: take it back, with its history

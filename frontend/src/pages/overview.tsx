@@ -38,9 +38,12 @@ export function OverviewPage({ period }: { period: Period }) {
   if (state.status === 'loading' || state.data.period !== period) return <SummarySkeleton label="Loading Overview" />
   const { data } = state.data
   if (data.channels.length === 0) return data.channels_off > 0 ? <AllOff /> : <NoChannel />
+  // What only YouTube can fill is left out for the other channels, or altogether.
+  const youtube = data.channels.filter((channel) => channel.source !== null)
+  if (youtube.length === 0) return <ChannelList channels={data.channels} period={period} />
   const found = insights.state.status === 'success' ? insights.state.data.channels : []
   const shown = [data.moment?.video_id, data.highlights?.works?.video_id].filter((id) => id != null)
-  const advised = found.filter((channel) => adviceList(channel, shown).length > 0).length
+  const advised = found.filter((channel) => youtube.some((item) => item.id === channel.id) && adviceList(channel, shown).length > 0).length
   return (
     <div className="flex w-full flex-col gap-6">
       <Highlighted data={data} period={period} />
@@ -56,7 +59,7 @@ export function OverviewPage({ period }: { period: Period }) {
             label: 'Advice',
             count: advised,
             content: (
-              <AdviceList shown={shown} channels={data.channels} insights={found} status={insights.state.status} onRetry={insights.reload} />
+              <AdviceList shown={shown} channels={youtube} insights={found} status={insights.state.status} onRetry={insights.reload} />
             ),
           },
         ]}

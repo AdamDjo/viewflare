@@ -231,12 +231,62 @@ def test_of_several_accounts_the_linked_one_is_taken(client, conn, fake):
     assert len(rows(conn, "SELECT * FROM instagram_connections")) == 1
 
 
-def test_several_accounts_and_no_link_is_refused(client, conn, fake):
+def test_several_accounts_and_no_link_asks_which_one(client, conn, fake):
     fake.users[TOKEN] = TWO
-    response = link(client, channel_with(conn, handle=None))
-    assert response.status_code == 422
-    assert "@kitchen, @studio" in response.json()["detail"]["message"]
+    channel = channel_with(conn, handle=None)
+    response = link(client, channel)
+    assert response.status_code == 200
+    assert response.json()["connected"] is False
+    assert [a["username"] for a in response.json()["choose"]] == ["kitchen", "studio"]
     assert rows(conn, "SELECT * FROM accounts") == []
+
+    picked = client.post(
+        f"/api/channels/{channel}/instagram", json={"token": TOKEN, "user_id": "111"}
+    )
+    assert picked.json()["connected"] is True
+    assert account_of(client, channel)["handle"] == "@studio"
+
+
+def add(client, **body):
+    return client.post("/api/channels/instagram", json={"token": TOKEN, **body})
+
+
+def test_a_channel_is_created_from_instagram_in_one_go(client, conn, fake):
+    response = add(client)
+    assert response.status_code == 200
+    channel = response.json()["channel"]
+    assert channel["name"] == "studio"
+    assert account_of(client, channel["id"])["instagram"]["posts"] == 2
+
+
+def test_a_refused_token_leaves_no_channel(client, conn, fake):
+    response = client.post("/api/channels/instagram", json={"token": "IGAAwrong"})
+    assert response.status_code == 422
+    assert response.json()["detail"]["field"] == "token"
+    assert rows(conn, "SELECT * FROM channels") == []
+
+
+def test_a_new_channel_from_a_token_with_several_accounts(client, conn, fake):
+    fake.users[TOKEN] = TWO
+    channel_with(conn, name="Old", handle="@kitchen")
+    found = add(client).json()["choose"]
+    assert [(a["username"], a["channel"]) for a in found] == [("kitchen", "Old"), ("studio", None)]
+    assert len(rows(conn, "SELECT * FROM channels")) == 1
+
+    taken = add(client, user_id=found[0]["user_id"])
+    assert "belongs to the channel Old" in taken.json()["detail"]["message"]
+    assert len(rows(conn, "SELECT * FROM channels")) == 1
+
+    assert add(client, user_id="111").json()["channel"]["name"] == "studio"
+    assert len(rows(conn, "SELECT * FROM channels")) == 2
+
+
+def test_an_account_already_used_creates_no_channel(client, conn, fake):
+    add(client)
+    response = add(client)
+    assert response.status_code == 422
+    assert "belongs to the channel studio" in response.json()["detail"]["message"]
+    assert len(rows(conn, "SELECT * FROM channels")) == 1
 
 
 def test_a_token_that_covers_no_account_is_refused(client, conn, fake):

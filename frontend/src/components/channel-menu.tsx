@@ -1,6 +1,7 @@
-import { useId, useState, type FormEvent } from 'react'
-import { Archive, ArchiveRestore, ArrowRightLeft, Check, CircleDollarSign, Ellipsis, KeyRound, LoaderCircle, Mail, Pencil, Unplug } from 'lucide-react'
+import { useId, useRef, useState, type FormEvent } from 'react'
+import { Archive, ArchiveRestore, ArrowRightLeft, Check, CircleDollarSign, Ellipsis, KeyRound, LoaderCircle, Mail, Pencil, Plus, Unplug } from 'lucide-react'
 
+import { ChannelDialog } from '@/components/add-channel'
 import { Field } from '@/components/field'
 import { InstagramDialog, InstagramMenuItems } from '@/components/instagram'
 import { RpmDialog } from '@/components/rpm-dialog'
@@ -21,6 +22,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { api, type Account, type Channel, type Feature } from '@/lib/api'
 import { PLATFORM_LABELS } from '@/lib/format'
+import { hasYouTube } from '@/lib/networks'
 import type { Act } from '@/lib/use-channel-actions'
 
 function accountName(account: Account) {
@@ -47,18 +49,29 @@ export function ChannelMenu({
 }) {
   const [editingRpm, setEditingRpm] = useState(false)
   const [connectingInstagram, setConnectingInstagram] = useState(false)
+  const [addingNetwork, setAddingNetwork] = useState(false)
+  // A dialog opened from the menu gives focus back to its button.
+  const trigger = useRef<HTMLButtonElement>(null)
+  const missing = !hasYouTube(channel) || !channel.accounts.some((a) => a.platform === 'instagram' && !a.archived_at)
   const money = (channel.features.money ?? true) && channel.accounts.some((a) => a.platform === 'youtube' && !a.archived_at)
   return (
     <>
     {editingRpm && <RpmDialog channelId={channel.id} name={channel.name} act={act} onClose={() => setEditingRpm(false)} />}
-    {connectingInstagram && <InstagramDialog channel={channel} act={act} onClose={() => setConnectingInstagram(false)} />}
+    {connectingInstagram && <InstagramDialog channel={channel} returnTo={trigger} onClose={() => setConnectingInstagram(false)} />}
+    {addingNetwork && <ChannelDialog channel={channel} returnTo={trigger} onClose={() => setAddingNetwork(false)} />}
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="-my-1 size-8" aria-label={`Actions for ${channel.name}`}>
+        <Button ref={trigger} variant="ghost" size="icon" className="-my-1 size-8" aria-label={`Actions for ${channel.name}`}>
           <Ellipsis aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72">
+        {missing && (
+          <DropdownMenuItem onSelect={() => setAddingNetwork(true)}>
+            <Plus aria-hidden="true" />
+            Add a network
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={onRename}>
           <Pencil aria-hidden="true" />
           Rename

@@ -1,38 +1,28 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArchiveRestore, KeyRound, LoaderCircle, Plus, RotateCw, TriangleAlert } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArchiveRestore, Plus, RotateCw, TriangleAlert } from 'lucide-react'
 
+import { AccountLine } from '@/components/account-line'
 import { ActionNotices } from '@/components/action-notices'
+import { ChannelDialog } from '@/components/add-channel'
 import { ChannelAvatar } from '@/components/channel-avatar'
 import { ChannelLink } from '@/components/channel-link'
 import { ChannelMenu, EmailDialog, RenameForm } from '@/components/channel-menu'
-import { InstagramStatus } from '@/components/instagram'
-import { ConnectionsSection, ErrorLine } from '@/components/connections'
-import { Field } from '@/components/field'
+import { ConnectionsSection } from '@/components/connections'
 import { TabBar } from '@/components/tab-bar'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTrigger } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { PLATFORM_LABELS } from '@/lib/format'
-import { onSetupSignal, openSetupAssistant } from '@/lib/setup-events'
-import { api, ApiError, type Account, type Channel, type Feature, type NewChannel } from '@/lib/api'
+import { api, type Channel, type Feature } from '@/lib/api'
+import { usePendingInstagram } from '@/lib/networks'
+import { onSetupSignal } from '@/lib/setup-events'
 import { useChannelActions, type Act } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
-import { cn } from '@/lib/utils'
-
-const EMPTY_FORM: NewChannel = { youtube_url: '', tiktok_url: '', instagram_url: '', email_alias: '', name: '' }
 
 export function SettingsPage() {
   const load = useCallback((signal: AbortSignal) => api.channels(signal, true), [])
   const { state, reload, refresh } = useRequest(load)
   const { state: featureState } = useRequest(useCallback((signal: AbortSignal) => api.features(signal), []))
   const featureList = featureState.status === 'success' ? featureState.data : []
-  // Whether the Google client is ready: then a channel without a sign-in gets a badge.
-  const { state: connectionState, refresh: refreshConnections } = useRequest(
-    useCallback((signal: AbortSignal) => api.connections(signal), []),
-  )
-  useEffect(() => onSetupSignal('changed', refreshConnections), [refreshConnections])
-  const googleReady = connectionState.status === 'success' && connectionState.data.google.state === 'ready'
+  useEffect(() => onSetupSignal('channels', refresh), [refresh])
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [tab, setTab] = useState<Tab>('channels')
   // The menu or form that started the change may be gone: keep focus on the list.
@@ -58,23 +48,15 @@ export function SettingsPage() {
     const outcome = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('google')
     if (!outcome) return
     history.replaceState(null, '', '#/settings')
-    if (outcome === 'connected' || outcome === 'added' || outcome === 'archived') {
+    if (outcome === 'connected' || outcome === 'archived') {
       say(GOOGLE_OK[outcome], 6000)
-    } else {
+    } else if (outcome !== 'added' && outcome !== 'linked') {
       fail(GOOGLE_OUTCOMES[outcome] ?? GOOGLE_OUTCOMES.failed)
     }
   }, [say, fail])
 
   const channels = state.status === 'success' ? state.data : []
-  // Look again while a newly connected Instagram account fetches its first posts.
-  const pending = channels.some((c) =>
-    c.accounts.some((a) => a.instagram && !a.instagram.synced_at && !a.instagram.error && !a.instagram.needs_reconnect && !a.instagram.paused),
-  )
-  useEffect(() => {
-    if (!pending) return
-    const timer = setInterval(refresh, 5000)
-    return () => clearInterval(timer)
-  }, [pending, refresh])
+  usePendingInstagram(channels, refresh)
   const active = channels.filter((channel) => channel.archived_at === null)
   const archived = channels.filter((channel) => channel.archived_at !== null)
 
@@ -93,11 +75,10 @@ export function SettingsPage() {
         ) : (
           <h2 className="font-heading text-2xl leading-none font-extrabold uppercase">Channels</h2>
         )}
-        <AddChannelDialog
-          googleSetUp={connectionState.status === 'success' && connectionState.data.google.state !== 'not_set_up'}
+        <AddChannel
           onAdded={(name) => {
             reload()
-            say(`${name} added.`, 4000)
+            say(`${name} saved.`, 4000)
           }}
         />
       </div>
@@ -121,7 +102,6 @@ export function SettingsPage() {
                   others={active.filter((c) => c.id !== channel.id)}
                   featureList={featureList}
                   act={act}
-                  googleReady={googleReady}
                 />
               ))}
             </ul>
@@ -146,14 +126,9 @@ export function SettingsPage() {
   )
 }
 
-/** Why a channel without Google has no Studio figures. */
-const STUDIO_MISSING =
-  'Studio stats are missing for this channel: click-through rate, watch time and subscribers gained per video.'
-
 /** What the good outcome words of the Google callback say. */
 const GOOGLE_OK: Record<string, string> = {
   connected: "Google connected. Studio metrics arrive with Google's 1 to 2 day delay.",
-  added: "Channel added and connected to Google. Studio metrics arrive with Google's 1 to 2 day delay.",
   archived: 'Google connected, but this channel is archived in ViewFlare. Restore it from the Archived tab to see it.',
 }
 
@@ -163,6 +138,8 @@ const GOOGLE_OUTCOMES: Record<string, string> = {
     'Google blocked the sign-in: your Google project is still in Testing. Open Google Auth Platform > Audience and click Publish app, then try again.',
   no_channel: 'This Google account has no YouTube channel. Pick the account that owns your channel, then try again.',
   denied: 'Google was not connected: both read-only permissions are needed.',
+  taken: 'That YouTube channel already belongs to another channel here. Nothing was changed.',
+  has_youtube: 'This channel already has a YouTube account.',
   wrong_channel: 'That Google account does not own this YouTube channel. Pick the right account, then connect again.',
   expired: 'The sign-in link expired. Choose Connect Google again.',
   failed: 'Google could not be connected. Try again.',
@@ -170,188 +147,43 @@ const GOOGLE_OUTCOMES: Record<string, string> = {
 
 type Tab = 'channels' | 'archived'
 
-const asksToAdd = () => new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('add') === 'channel'
+const hashQuery = () => new URLSearchParams(window.location.hash.split('?')[1] ?? '')
 
-function AddChannelDialog({ onAdded, googleSetUp }: { onAdded: (name: string) => void; googleSetUp: boolean }) {
-  // `#/settings?add=channel`, from the channel menu of any page, opens it at once.
-  const [open, setOpen] = useState(asksToAdd)
-  const [mode, setMode] = useState<'choose' | 'link'>('choose')
-  const [error, setError] = useState<string | null>(null)
-  const [starting, setStarting] = useState(false)
+/** The "Add a channel" button and its dialog, which also opens by itself from the address. */
+function AddChannel({ onAdded }: { onAdded: (name: string) => void }) {
+  // `#/settings?add=channel`, from the channel menu of any page, opens it at once; Google sends
+  // the browser back with the channel it added, to go on with it.
+  const [open, setOpen] = useState<{ addedId?: number } | null>(() => {
+    const query = hashQuery()
+    const added = Number(query.get('channel'))
+    if (['added', 'linked'].includes(query.get('google') ?? '') && added > 0) return { addedId: added }
+    return query.get('add') === 'channel' ? {} : null
+  })
 
   // Asked once: a reload or Back must not open it again.
   useEffect(() => {
-    if (!asksToAdd()) return
-    const [path, query] = window.location.hash.split('?')
-    const params = new URLSearchParams(query)
+    if (hashQuery().get('add') !== 'channel') return
+    const [path] = window.location.hash.split('?')
+    const params = hashQuery()
     params.delete('add')
     history.replaceState(history.state, '', params.size > 0 ? `${path}?${params}` : path)
   }, [])
 
-  async function connectWithGoogle() {
-    if (!googleSetUp) {
-      // Google needs its keys first: the assistant takes the user through them.
-      setOpen(false)
-      openSetupAssistant()
-      return
-    }
-    setStarting(true)
-    setError(null)
-    try {
-      const { url } = await api.connectGoogleNew()
-      window.location.assign(url)
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught))
-      setStarting(false)
-    }
-  }
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (next) {
-          setMode('choose')
-          setError(null)
-        }
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button>
-          <Plus aria-hidden="true" />
-          Add a channel
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
-        {mode === 'link' ? (
-          <AddChannelForm
-            onAdded={(name) => {
-              setOpen(false)
-              onAdded(name)
-            }}
-          />
-        ) : (
-          <>
-            <DialogHeader
-              title="Add a channel"
-              help="Sign in with Google and pick your YouTube channel: it is added and connected in one go, with all its stats."
-            />
-            <DialogBody className="items-start gap-3">
-              <Button size="lg" onClick={() => void connectWithGoogle()} disabled={starting}>
-                {starting ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <KeyRound aria-hidden="true" />}
-                Connect with Google
-              </Button>
-              <ErrorLine message={error} />
-              <button
-                type="button"
-                onClick={() => setMode('link')}
-                className="text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground"
-              >
-                Or paste a link (public stats only)
-              </button>
-            </DialogBody>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function AddChannelForm({ onAdded }: { onAdded: (name: string) => void }) {
-  const [form, setForm] = useState<NewChannel>(EMPTY_FORM)
-  const [error, setError] = useState<ApiError | null>(null)
-  const [saving, setSaving] = useState(false)
-  const formRef = useRef<HTMLFormElement>(null)
-
-  const update = (field: keyof NewChannel) => (value: string) => setForm((current) => ({ ...current, [field]: value }))
-  const fieldError = (field: keyof NewChannel) => (error?.field === field ? error.message : undefined)
-
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    setSaving(true)
-    setError(null)
-    try {
-      const channel = await api.createChannel(form)
-      setForm(EMPTY_FORM)
-      onAdded(channel.name)
-    } catch (caught) {
-      const failure = caught instanceof ApiError ? caught : new ApiError(String(caught))
-      setError(failure)
-      // Send keyboard and screen reader users to the field that needs fixing.
-      if (failure.field) formRef.current?.querySelector<HTMLInputElement>(`[name="${failure.field}"]`)?.focus()
-    } finally {
-      setSaving(false)
-    }
-  }
-
   return (
     <>
-      <DialogHeader
-        title="Add a channel"
-        help="Paste the links of the accounts you publish under. ViewFlare reads the name, avatar, banner and description from YouTube. TikTok and Instagram links are kept and shown until those platforms are connected."
-      />
-
-      <DialogBody asChild>
-        <form ref={formRef} onSubmit={submit} noValidate>
-          <Field
-            name="youtube_url"
-            label="YouTube link"
-            placeholder="https://www.youtube.com/@yourchannel"
-            hint="The @handle link or the /channel/UC… link."
-            value={form.youtube_url}
-            onChange={update('youtube_url')}
-            error={fieldError('youtube_url')}
-          />
-          <div className="grid gap-5 sm:grid-cols-2">
-            <Field
-              name="tiktok_url"
-              label="TikTok link"
-              placeholder="https://www.tiktok.com/@yourname"
-              value={form.tiktok_url}
-              onChange={update('tiktok_url')}
-              error={fieldError('tiktok_url')}
-            />
-            <Field
-              name="instagram_url"
-              label="Instagram link"
-              placeholder="https://www.instagram.com/yourname"
-              value={form.instagram_url}
-              onChange={update('instagram_url')}
-              error={fieldError('instagram_url')}
-            />
-          </div>
-          <div className="grid gap-5 sm:grid-cols-2">
-            <Field
-              name="email_alias"
-              label="Contact email"
-              type="email"
-              placeholder="channel@example.com"
-              hint="Optional. Unread emails to this address are counted later."
-              value={form.email_alias}
-              onChange={update('email_alias')}
-              error={fieldError('email_alias')}
-            />
-            <Field
-              name="name"
-              label="Name"
-              hint="Optional with a YouTube link: its name is used."
-              value={form.name}
-              onChange={update('name')}
-              error={fieldError('name')}
-            />
-          </div>
-
-          <ErrorLine message={error && !error.field ? error.message : null} />
-
-          <DialogFooter>
-            <Button type="submit" size="lg" disabled={saving}>
-              {saving ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Plus aria-hidden="true" />}
-              {saving ? 'Adding…' : 'Add channel'}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogBody>
+      <Button onClick={() => setOpen({})}>
+        <Plus aria-hidden="true" />
+        Add a channel
+      </Button>
+      {open && (
+        <ChannelDialog
+          addedId={open.addedId}
+          onClose={(changed) => {
+            setOpen(null)
+            if (changed) onAdded(changed.name)
+          }}
+        />
+      )}
     </>
   )
 }
@@ -361,13 +193,11 @@ function ChannelRow({
   others,
   featureList,
   act,
-  googleReady,
 }: {
   channel: Channel
   others: Channel[]
   featureList: Feature[]
   act: Act
-  googleReady: boolean
 }) {
   const [renaming, setRenaming] = useState(false)
   const [editingEmail, setEditingEmail] = useState(false)
@@ -400,13 +230,7 @@ function ChannelRow({
         )}
         <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
           {channel.accounts.map((account) => (
-            <AccountLine
-              key={account.id}
-              account={account}
-              channel={channel}
-              act={act}
-              googleReady={googleReady}
-            />
+            <AccountLine key={account.id} account={account} channel={channel} />
           ))}
         </ul>
         {off.length > 0 && (
@@ -419,74 +243,6 @@ function ChannelRow({
           </ul>
         )}
       </div>
-    </li>
-  )
-}
-
-function AccountLine({
-  account,
-  channel,
-  act,
-  googleReady,
-}: {
-  account: Account
-  channel: Channel
-  act: Act
-  googleReady: boolean
-}) {
-  const label = account.handle ?? account.platform_id ?? account.url ?? ''
-  const platform = PLATFORM_LABELS[account.platform]
-  const isArchived = account.archived_at !== null
-  const muted = isArchived || account.platform_id === null
-  const connect = () =>
-    act(async () => {
-      const { url } = await api.connectGoogle(channel.id)
-      window.location.assign(url)
-    }, 'Opening Google…')
-
-  return (
-    <li className="flex flex-wrap items-center gap-x-1.5">
-      <span className="font-medium">{platform}</span>
-      <span className={cn(muted && 'text-muted-foreground')}>{label}</span>
-      {googleReady && account.platform === 'youtube' && account.platform_id !== null && account.google?.connected === false && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              onClick={connect}
-              className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              Google not connected
-            </button>
-          </TooltipTrigger>
-          <TooltipContent className="flex-col items-start">
-            <span>{STUDIO_MISSING}</span>
-            <span>Click to connect Google.</span>
-          </TooltipContent>
-        </Tooltip>
-      )}
-      {account.google?.connected &&
-        (account.google.needs_reconnect ? (
-          <button
-            type="button"
-            onClick={connect}
-            className="min-h-6 rounded-sm font-semibold text-destructive underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            Reconnect Google
-          </button>
-        ) : (
-          <span className="text-muted-foreground">
-            {/* On a phone it takes its own line, where a leading dot reads as a stray mark. */}
-            <span className="max-sm:hidden">· </span>Google connected
-          </span>
-        ))}
-      {isArchived ? (
-        <span className="text-muted-foreground">· Archived</span>
-      ) : account.platform === 'instagram' ? (
-        <InstagramStatus account={account} />
-      ) : (
-        account.platform_id === null && <span className="text-muted-foreground">· Not connected</span>
-      )}
     </li>
   )
 }
