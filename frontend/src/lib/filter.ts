@@ -1,11 +1,14 @@
 import { useMemo, useSyncExternalStore } from 'react'
 
+import type { Platform } from '@/lib/api'
+import { PLATFORM_LABELS } from '@/lib/format'
+
 export const PERIODS = [7, 28, 90] as const
 export type Period = (typeof PERIODS)[number]
 export const DEFAULT_PERIOD: Period = 28
 
-/** The channel and period shared by every page. No channel means all of them. */
-export type Filter = { channel?: number; period: Period }
+/** The channel, network and period shared by every page. No channel or network means all. */
+export type Filter = { channel?: number; network?: Platform; period: Period }
 
 function read(hash: string) {
   const [path, query] = (hash || '#/').split('?')
@@ -19,16 +22,20 @@ const CHANNEL_PATH = /^#\/channels\/(\d+)/
 function parse(path: string, params: URLSearchParams): Filter {
   const channel = Number(CHANNEL_PATH.exec(path)?.[1] ?? params.get('channel'))
   const period = Number(params.get('period'))
+  const network = params.get('network')
   return {
+    network: network !== null && Object.hasOwn(PLATFORM_LABELS, network) ? (network as Platform) : undefined,
     channel: Number.isInteger(channel) && channel > 0 ? channel : undefined,
     period: PERIODS.find((value) => value === period) ?? DEFAULT_PERIOD,
   }
 }
 
-function write(path: string, params: URLSearchParams, { channel, period }: Filter) {
+function write(path: string, params: URLSearchParams, { channel, network, period }: Filter) {
   // Overview is always about all channels, and a channel page already names its own.
   if (channel === undefined || path === '#/' || CHANNEL_PATH.test(path)) params.delete('channel')
   else params.set('channel', String(channel))
+  if (network === undefined) params.delete('network')
+  else params.set('network', network)
   if (period === DEFAULT_PERIOD) params.delete('period')
   else params.set('period', String(period))
   const query = params.toString()

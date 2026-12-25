@@ -508,7 +508,7 @@ def test_tiktok_videos_change_nothing_on_the_existing_pages(client, conn, fake, 
     last = conn.execute("SELECT max(id) FROM videos").fetchone()[0]
     ids = [1, last + 1, last + 2]
     before = pages(ids)
-    assert before["/api/videos"]["total"] > 0
+    assert before["/api/videos?network=youtube"]["total"] > 0
 
     fake.videos = [video("t1", 0, view_count=10_000_000), video("t2", 3)]
     sign_in(client, channel)
