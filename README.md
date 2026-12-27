@@ -8,6 +8,7 @@
 
 - **Group by channel**: each channel is a group with its YouTube, TikTok, Instagram accounts and a contact email. Pick a network and connect it: ViewFlare takes the name, and for YouTube the avatar, banner and videos. Rename, move or archive anytime without losing history.
 - **Every video, every number**: release date, views, likes, comments, plus YouTube Studio metrics (click-through rate, watch time, subscribers gained).
+- **Release calendar**: one month of what every channel published and, for YouTube channels connected to Google, scheduled, with a mark where two channels release close together. A view of Videos; nothing can be moved or edited.
 - **Comments to answer**: the comments of your recent videos that you have not replied to, questions first, each with a link to reply on YouTube. ViewFlare never replies itself.
 - **History**: hourly snapshots, so you can see what is growing and compare video launches.
 - **Inbox**: who is waiting for an answer, in one page: comments to answer, and the unread emails of each channel alias (IMAP, sender, subject and date only).
@@ -123,6 +124,8 @@ The client secret and the Google tokens are stored encrypted in the database. Th
 
 Google delivers these figures with a delay of one to two days. The click-through rate only exists from the day of the connection: Google builds its daily reach reports from then on. 
 ViewFlare has no login yet: keep `VIEWFLARE_HOST` on `127.0.0.1` unless a password-protected proxy sits in front of it.
+
+The same sign-in reads each channel's **scheduled videos** for the release calendar (private videos with a publishing time, nothing else is stored). It costs one or two quota units per channel and refresh. Instagram and TikTok have no official way to read scheduled posts, so only their published ones are shown.
 
 ### Unread emails (IMAP)
 

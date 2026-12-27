@@ -223,6 +223,36 @@ def own_channel(token: str) -> dict | None:
     return items[0] if items and items[0].get("id") else None
 
 
+# --- YouTube Data API: the owner's own uploads, for scheduled videos (1 unit per call) --
+
+PLAYLIST_ITEMS_URL = "https://www.googleapis.com/youtube/v3/playlistItems"
+VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
+
+
+def uploads_playlist(token: str) -> str | None:
+    """The playlist that holds every upload of the signed-in channel."""
+    params = {"part": "contentDetails", "mine": "true"}
+    data = _json("GET", f"{CHANNELS_URL}?{urlencode(params)}", token=token)
+    items = data.get("items") or []
+    if not items:
+        return None
+    return items[0].get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads")
+
+
+def uploads_page(token: str, playlist_id: str, page_token: str | None = None) -> dict:
+    """Up to 50 uploads with their privacy, private ones included for the owner."""
+    params = {"part": "contentDetails,status", "playlistId": playlist_id, "maxResults": 50}
+    if page_token:
+        params["pageToken"] = page_token
+    return _json("GET", f"{PLAYLIST_ITEMS_URL}?{urlencode(params)}", token=token)
+
+
+def own_videos(token: str, video_ids: list[str]) -> list[dict]:
+    """Up to 50 videos with their title, privacy and scheduled time (`status.publishAt`)."""
+    params = {"part": "snippet,status,contentDetails", "id": ",".join(video_ids)}
+    return _json("GET", f"{VIDEOS_URL}?{urlencode(params)}", token=token).get("items") or []
+
+
 # --- YouTube Analytics API: average view duration and percentage, subscribers gained -----
 
 ANALYTICS_BATCH = 200  # the API's page limit for the video dimension

@@ -12,10 +12,11 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { useFilter, useHash, type Filter } from '@/lib/filter'
 import { networksOf, OffNetworks } from '@/lib/networks'
-import { channelId, useRoute, videoId, type RouteId } from '@/lib/routes'
+import { channelId, isCalendar, useRoute, videoId, type RouteId } from '@/lib/routes'
 import { announceChannelsChanged, onInboxRead, onSetupSignal } from '@/lib/setup-events'
 import { useChannelActions } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
+import { CalendarPage } from '@/pages/calendar'
 import { ChannelPage } from '@/pages/channel'
 import { InboxPage } from '@/pages/inbox'
 import { OverviewPage } from '@/pages/overview'
@@ -38,6 +39,7 @@ export default function App() {
   const hash = useHash()
   const video = videoId(hash)
   const page = channelId(hash)
+  const calendar = isCalendar(hash)
   const requested = useFilter()
   const loadChannels = useCallback((signal: AbortSignal) => api.filterChannels(signal), [])
   const { state: channelList, refresh: reloadChannels } = useRequest(loadChannels, 60_000)
@@ -129,7 +131,8 @@ export default function App() {
               {bar && channels && channels.length > 0 && (
                 <div className="w-full md:w-auto">
                   {/* With no network connected, the period would change nothing. */}
-                  <FilterBar channels={channels} networks={networks} filter={filter} periods={bar.periods && networks.length > 0} />
+                  {/* The calendar shows months, so the period would change nothing there either. */}
+                  <FilterBar channels={channels} networks={networks} filter={filter} periods={bar.periods && !calendar && networks.length > 0} />
                 </div>
               )}
             </div>
@@ -146,6 +149,8 @@ export default function App() {
               <OverviewPage period={filter.period} network={filter.network} />
             ) : page !== undefined ? (
               <ChannelPage key={page} id={page} period={filter.period} network={filter.network} act={act} />
+            ) : calendar ? (
+              <CalendarPage filter={filter} />
             ) : route.id === 'videos' ? (
               <VideosPage filter={filter} />
             ) : (

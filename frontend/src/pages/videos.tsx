@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clapperboard, LoaderCirc
 
 import { ChannelLink } from '@/components/channel-link'
 import { NetworksOff } from '@/components/networks-off'
+import { VideosViews } from '@/components/videos-views'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -99,6 +100,7 @@ export function VideosPage({ filter }: { filter: Filter }) {
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
+      <VideosViews current="list" />
       <RefreshBar list={list} channel={channel} network={network} failure={failure} refreshing={refreshing} onRefresh={refreshVideos} />
       <Filters query={query} chips={list.chips} has24h={list.has_24h} formats={list.networks.includes('youtube')} onChange={update} />
       <VideoTable list={list} query={query} onSort={(sort, order) => update({ sort, order })} />

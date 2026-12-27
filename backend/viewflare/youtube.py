@@ -158,7 +158,7 @@ def parse_duration(text: str | None) -> int | None:
     return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
 
 
-def _thumbnail(snippet: dict) -> str | None:
+def thumbnail(snippet: dict) -> str | None:
     thumbnails = snippet.get("thumbnails", {})
     return next(
         (thumbnails[size]["url"] for size in ("medium", "high", "default") if size in thumbnails),
@@ -228,7 +228,7 @@ def fetch_videos(
                         video_id=item["id"],
                         title=snippet.get("title", ""),
                         published_at=snippet.get("publishedAt", ""),
-                        thumbnail_url=_thumbnail(snippet),
+                        thumbnail_url=thumbnail(snippet),
                         duration_seconds=parse_duration(
                             item.get("contentDetails", {}).get("duration")
                         ),

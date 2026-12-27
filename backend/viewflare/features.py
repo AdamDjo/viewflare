@@ -93,6 +93,12 @@ REGISTRY: dict[str, Feature] = {
         Feature("insights_watch", "Insights: what gets watched", "Compare how much people watch."),
         Feature("insights_best", "Insights: best videos", "Show what the strongest videos share."),
         Feature(
+            "release_calendar",
+            "Release calendar",
+            "Show this channel's releases on the calendar, with its scheduled YouTube videos "
+            "via Google.",
+        ),
+        Feature(
             "change_log",
             "Title and thumbnail changes",
             "Note each change of a video's title or thumbnail, with the click-through rate "
@@ -102,7 +108,13 @@ REGISTRY: dict[str, Feature] = {
 }
 
 # What still means something without YouTube; every other feature works on its data alone.
-ANY_NETWORK = {"video_stats", "stats_history", "unread_emails", "discord_summary"}
+ANY_NETWORK = {
+    "video_stats",
+    "stats_history",
+    "unread_emails",
+    "discord_summary",
+    "release_calendar",
+}
 
 
 def enabled_for(conn: sqlite3.Connection, channel_id: int) -> dict[str, bool]:

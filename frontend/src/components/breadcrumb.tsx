@@ -4,6 +4,7 @@ import { ChevronRight } from 'lucide-react'
 
 import { api, type FilterChannel } from '@/lib/api'
 import { appHref, cameFrom } from '@/lib/filter'
+import { CALENDAR } from '@/lib/routes'
 import { useRequest } from '@/lib/use-request'
 
 type Crumb = { label: string; href: string }
@@ -45,7 +46,9 @@ export function VideoBreadcrumb({ id, title }: { id: number; title: Ref<HTMLHead
   const video = state.status === 'success' ? state.data.videos[0] : undefined
   const from = cameFrom().split('?')[0]
   const first =
-    from === '#/videos'
+    from === CALENDAR
+      ? { label: 'Calendar', href: appHref(cameFrom()) }
+      : from === '#/videos'
       ? { label: 'Videos', href: appHref('#/videos') }
       : from === '#/inbox'
         ? { label: 'Inbox', href: appHref('#/inbox') }
