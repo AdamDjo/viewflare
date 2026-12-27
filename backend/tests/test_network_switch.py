@@ -225,10 +225,12 @@ def test_connecting_a_network_that_is_off_is_refused(app, calls, network):
         response = client.post(f"/api/channels/{lore}/instagram", json={"token": "IGAAtoken"})
         assert response.status_code == 422
     else:
-        assert client.post(f"/api/channels/{lore}/tiktok/connect").status_code == 400
+        response = client.post(f"/api/channels/{lore}/tiktok/connect")
+        assert response.status_code == 400
         account = client.get("/api/channels").json()[0]["accounts"]
         tiktok = next(a["id"] for a in account if a["platform"] == "tiktok")
-        assert client.delete(f"/api/accounts/{tiktok}/tiktok").status_code == 409
+        response = client.delete(f"/api/accounts/{tiktok}/tiktok")
+        assert response.status_code == 409
         client.get("/api/tiktok/callback?state=s&code=c", follow_redirects=False)
     assert calls == []
 
