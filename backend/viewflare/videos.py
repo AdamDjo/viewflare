@@ -141,8 +141,19 @@ def refresh_cost(conn: sqlite3.Connection) -> int:
         "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL"
     ).fetchall()
     off = features.disabled_channels(conn, "video_stats")
+    # Scheduled videos of a connected account: its latest uploads, then the private ones.
+    scheduled = sum(
+        row["channel_id"] not in features.disabled_channels(conn, "release_calendar")
+        for row in conn.execute(
+            "SELECT accounts.channel_id FROM google_connections g "
+            "JOIN accounts ON accounts.id = g.account_id "
+            "JOIN channels ON channels.id = accounts.channel_id "
+            "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+            "AND g.needs_reconnect = 0"
+        )
+    )
     # The uploads playlist, then a page and its stats for every 50 videos.
-    return sum(
+    return 2 * scheduled + sum(
         1 + 2 * max(1, -(-row["videos"] // youtube.PAGE_SIZE))
         for row in rows
         if row["channel_id"] not in off

@@ -9,7 +9,7 @@ import sqlite3
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlparse
@@ -19,7 +19,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
 from viewflare import (
     __version__,
@@ -37,7 +37,9 @@ from viewflare import (
     money,
     networks,
     overview,
+    releases,
     retention,
+    schedule,
     scheduler,
     search_terms,
     studio,
@@ -966,6 +968,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                     with contextlib.suppress(Exception):
                         if revenue is None:
                             studio.sync_all(conn, current(conn), force=True)
+                            schedule.sync_all(conn, current(conn))
                         else:
                             money.sync_all(
                                 conn, current(conn), force=True, account_id=revenue["id"]
@@ -1567,6 +1570,25 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         finally:
             conn.close()
 
+    @api.get("/calendar")
+    def calendar(
+        start: AwareDatetime,
+        end: AwareDatetime,
+        channel_id: int | None = None,
+        network: Literal["youtube", "instagram", "tiktok"] | None = None,
+    ) -> dict:
+        """Published and scheduled releases from `start` up to `end`, at most two months.
+
+        Reads the database only: it never spends API quota.
+        """
+        if not timedelta(0) < end - start <= timedelta(days=62):
+            raise _bad_request("end", "Ask for two months at most.")
+        conn = connect(settings.db_path)
+        try:
+            return releases.build(conn, start, end, channel_id, network)
+        finally:
+            conn.close()
+
     @api.post("/videos/refresh")
     def refresh_videos() -> dict:
         """Fetch every video's public stats from YouTube now, then list the newest."""
@@ -1582,6 +1604,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                     videos.refresh_youtube_videos(conn, api_key)
                 except videos.RefreshRunning as exc:
                     raise _bad_request(None, str(exc), status=409) from exc
+                schedule.sync_all(conn, current(conn))  # errors are kept per account
                 studio.sync_all(conn, current(conn), force=True)  # errors: see the connection
                 traffic.sync_all(conn, current(conn), force=True)  # errors are kept per account
                 channel_analytics.sync_all(conn, current(conn), force=True)  # same

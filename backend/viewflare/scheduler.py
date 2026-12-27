@@ -183,6 +183,18 @@ def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None =
         if money_errors:
             ok = False
             message += f" Money failed: {money_errors[0]}"
+    if settings is not None and settings.google_configured:
+        # Imported here so this job does not edit the shared import line above.
+        from viewflare import schedule
+
+        try:
+            schedule_errors = schedule.sync_all(conn, settings)
+        except Exception as exc:  # the schedule must survive anything
+            log.error("Scheduled videos sync failed (%s)", type(exc).__name__)
+            schedule_errors = [f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."]
+        if schedule_errors:
+            ok = False
+            message += f" Scheduled videos failed: {schedule_errors[0]}"
     with conn:
         conn.execute(
             "UPDATE job_runs SET finished_at = ?, ok = ?, message = ? WHERE job = ?",

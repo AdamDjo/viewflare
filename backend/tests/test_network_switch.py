@@ -199,7 +199,13 @@ def test_without_youtube_nothing_of_it_is_left(app, calls):
     assert client.get("/api/inbox-counts").json()["comments"] is None
     assert client.get("/api/connections").json()["setup"]["nothing_set_up"] is False
     offered = {f["key"] for f in client.get("/api/features").json()}
-    assert offered == {"video_stats", "stats_history", "unread_emails", "discord_summary"}
+    assert offered == {
+        "video_stats",
+        "stats_history",
+        "unread_emails",
+        "discord_summary",
+        "release_calendar",
+    }
     summary = client.get("/api/summary").json()["text"]
     assert "youtube.com" not in summary and "comment" not in summary
 

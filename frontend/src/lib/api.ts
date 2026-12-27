@@ -560,7 +560,36 @@ export type VideoList = {
   per_page: number
 }
 
-function videoParams(query: VideoQuery): string {
+/** One video published or scheduled, on the release calendar. */
+export type Release = {
+  /** The video's page; null while it is scheduled. */
+  id: number | null
+  channel_id: number
+  channel_name: string
+  network: Platform
+  title: string
+  /** When it was or will be published. */
+  at: string
+  thumbnail_url: string | null
+  duration_seconds: number | null
+  /** Views so far; null while it is scheduled, or when the network gave none. */
+  views: number | null
+  scheduled: boolean
+  /** Other channels releasing close to it on the same network. */
+  close_to: string[]
+}
+
+export type Calendar = {
+  releases: Release[]
+  /** The networks of the accounts on the calendar. */
+  networks: Platform[]
+  /** Channels whose scheduled videos need Google. */
+  not_connected: string[]
+  /** Channels whose last refresh failed. */
+  failed: string[]
+}
+
+function videoParams(query: object): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined && value !== '') params.set(key, String(value))
@@ -843,6 +872,11 @@ export const api = {
   traffic: (signal?: AbortSignal) => getJson<TrafficList>('/traffic', signal),
   /** Stored videos; reading them spends no API quota. */
   videos: (query: VideoQuery, signal?: AbortSignal) => getJson<VideoList>(`/videos${videoParams(query)}`, signal),
+  /** Releases between two moments; reading them spends no API quota. */
+  calendar: (
+    query: { start: string; end: string; channel_id?: number; network?: Platform },
+    signal?: AbortSignal,
+  ) => getJson<Calendar>(`/calendar${videoParams(query)}`, signal),
   connections: (signal?: AbortSignal) => getJson<Connections>('/connections', signal),
   /** Save the Google OAuth client from its two values. */
   saveGoogleClient: (client_id: string, client_secret: string) =>

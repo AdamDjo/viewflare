@@ -21,6 +21,10 @@ export function videoId(hash: string): number | undefined {
   return found ? Number(found[1]) : undefined
 }
 
+/** The calendar view of Videos. */
+export const CALENDAR = '#/videos/calendar'
+export const isCalendar = (hash: string) => /^#\/videos\/calendar\/?(\?|$)/.test(hash)
+
 /** The channel a `#/channels/<id>` address asks for. */
 export function channelId(hash: string): number | undefined {
   const found = /^#\/channels\/(\d+)\/?(\?|$)/.exec(hash)
@@ -31,7 +35,7 @@ function currentRoute(): Route {
   // Ignore a query and a trailing slash: `#/videos/?x=1` is the Videos page.
   const path = (window.location.hash || '#/').split('?')[0].replace(/(.)\/$/, '$1')
   // `#/videos/12` is the page of one video, under Videos.
-  if (videoId(path) !== undefined) return ROUTES.find((route) => route.id === 'videos')!
+  if (videoId(path) !== undefined || isCalendar(path)) return ROUTES.find((route) => route.id === 'videos')!
   if (channelId(path) !== undefined) return CHANNEL
   return ROUTES.find((route) => route.path === path) ?? ROUTES[0]
 }

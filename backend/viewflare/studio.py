@@ -430,7 +430,13 @@ def disconnect(conn: sqlite3.Connection, settings: Settings, channel_id: int) ->
             (account["id"],),
         )
         conn.execute("UPDATE videos SET format = NULL WHERE account_id = ?", (account["id"],))
-        for table in ("revenue_access", "revenue_days", "money_syncs"):
+        for table in (
+            "revenue_access",
+            "revenue_days",
+            "money_syncs",
+            "scheduled_videos",
+            "schedule_syncs",
+        ):
             conn.execute(f"DELETE FROM {table} WHERE account_id = ?", (account["id"],))
 
 
