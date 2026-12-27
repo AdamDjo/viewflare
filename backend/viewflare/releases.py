@@ -35,7 +35,7 @@ def _releases(conn: sqlite3.Connection, start: str, end: str, now: datetime) -> 
     published = conn.execute(
         "SELECT videos.id, accounts.channel_id, channels.name AS channel_name, "
         "accounts.platform AS network, videos.title, videos.published_at AS at, "
-        "videos.thumbnail_url, videos.duration_seconds, 0 AS scheduled "
+        "videos.thumbnail_url, videos.duration_seconds, videos.views, 0 AS scheduled "
         "FROM videos JOIN accounts ON accounts.id = videos.account_id "
         f"{_ACCOUNTS} AND videos.removed_at IS NULL "
         "AND videos.published_at >= ? AND videos.published_at < ?",
@@ -44,7 +44,7 @@ def _releases(conn: sqlite3.Connection, start: str, end: str, now: datetime) -> 
     scheduled = conn.execute(
         "SELECT NULL AS id, accounts.channel_id, channels.name AS channel_name, "
         "accounts.platform AS network, s.title, s.publish_at AS at, s.thumbnail_url, "
-        "s.duration_seconds, 1 AS scheduled "
+        "s.duration_seconds, NULL AS views, 1 AS scheduled "
         "FROM scheduled_videos s JOIN accounts ON accounts.id = s.account_id "
         f"{_ACCOUNTS} AND s.publish_at >= ? AND s.publish_at < ? AND s.publish_at >= ? "
         # Once out, the video is in the list of published ones: never both.

@@ -33,6 +33,7 @@ const moments = new Intl.DateTimeFormat('en', {
   hourCycle: 'h23',
 })
 const names = new Intl.ListFormat('en')
+const compactViews = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 
 /** The calendar view of Videos: one month of releases, published and scheduled. Read-only. */
 export function CalendarPage({ filter }: { filter: Filter }) {
@@ -269,8 +270,9 @@ function DayList({ dates, days, pictures, onOpen }: Shared & { dates: Date[] }) 
 }
 
 /**
- * One release: time, network, channel and title. A scheduled one has a dashed edge and a
- * clock, and opens its details; a published one has a solid edge and opens its page.
+ * One release: time, network, channel and title. A scheduled one has a dashed orange edge and
+ * a clock, and opens its details; a published one has a solid green edge and its views, and
+ * opens its page.
  */
 function Entry({
   release,
@@ -286,7 +288,7 @@ function Entry({
   const close = release.close_to.length > 0 ? `Within 3 h of ${names.format(release.close_to)}` : undefined
   const style = cn(
     'flex w-full min-w-0 flex-col gap-0.5 rounded-md border px-1.5 py-1 text-left text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring',
-    release.scheduled ? 'border-dashed border-foreground' : 'border-border bg-card',
+    release.scheduled ? 'border-dashed border-scheduled' : 'border-published bg-card',
     wide && 'px-3 py-2 text-sm',
   )
   const body: ReactNode = (
@@ -306,6 +308,11 @@ function Entry({
         <span className="truncate text-muted-foreground">{release.channel_name}</span>
       </span>
       <span className={cn('font-medium break-words', 'line-clamp-2')}>{release.title}</span>
+      {release.views !== null && (
+        <span className="text-muted-foreground tabular-nums">
+          {compactViews.format(release.views)} {release.views === 1 ? 'view' : 'views'}
+        </span>
+      )}
       {close && <span className={cn(wide ? 'text-xs text-muted-foreground' : 'sr-only')}>{close}</span>}
     </>
   )
@@ -325,11 +332,11 @@ function Legend() {
   return (
     <ul className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
       <li className="flex items-center gap-1.5">
-        <span aria-hidden="true" className="h-3.5 w-5 rounded-sm border border-border bg-card" />
+        <span aria-hidden="true" className="h-3.5 w-5 rounded-sm border border-published bg-card" />
         Published
       </li>
       <li className="flex items-center gap-1.5">
-        <span aria-hidden="true" className="grid h-3.5 w-5 place-items-center rounded-sm border border-dashed border-foreground">
+        <span aria-hidden="true" className="grid h-3.5 w-5 place-items-center rounded-sm border border-dashed border-scheduled">
           <Clock className="size-2.5" />
         </span>
         Scheduled

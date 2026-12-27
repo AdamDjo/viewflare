@@ -414,6 +414,22 @@ def test_filters_keep_the_names_of_the_others_and_closeness_crosses_the_month(li
     assert month(library.conn, 0, network="tiktok") == []
 
 
+def test_a_published_release_has_its_views_and_a_scheduled_one_has_none(library):
+    library("Lore", "2026-12-10T10:00:00Z")
+    library("Raid", "2026-12-11T10:00:00Z")
+    with library.conn:
+        library.conn.execute("UPDATE videos SET views = 1234 WHERE title LIKE 'Lore%'")
+        library.conn.execute(
+            "INSERT INTO scheduled_videos (account_id, platform_id, title, publish_at) "
+            "VALUES (?, 'soon', 'Soon', '2026-12-12T10:00:00Z')",
+            (library.accounts["Cast", "youtube"],),
+        )
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    listed = releases.build(library.conn, start, start + timedelta(days=31), now=now)["releases"]
+    assert [release["views"] for release in listed] == [1234, None, None]
+
+
 def test_a_channel_that_is_off_is_listed_but_not_compared(library):
     library("Lore", "2026-12-10T10:00:00Z")
     library("Raid", "2026-12-10T11:00:00Z")

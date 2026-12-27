@@ -33,6 +33,10 @@ colors:
   amber-night: "oklch(0.8 0.13 70)"
   teal: "oklch(0.52 0.1 185)"
   teal-night: "oklch(0.76 0.11 185)"
+  published: "oklch(0.55 0.15 148)"
+  published-night: "oklch(0.7 0.16 148)"
+  scheduled: "oklch(0.62 0.18 48)"
+  scheduled-night: "oklch(0.73 0.17 50)"
 typography:
   display:
     fontFamily: "Big Shoulders Display Variable, Arial Narrow, sans-serif"
@@ -164,6 +168,7 @@ Printed poster stock: cool paper, poster ink and a single marigold, with three r
 - **Vermilion** (vermilion / vermilion-night): errors and an offline API. Nothing else.
 - **Amber** (amber / amber-night): late data only, such as Studio metrics that arrive one to two days behind.
 - **Teal** (teal / teal-night): rising, and an online API.
+- **Published** green and **Scheduled** orange: the edge of a release on the calendar, and nothing else.
 
 ### Neutral
 - **Cool Paper** (cool-paper): the light ground. **Paper Sheet** lifts cards and popovers one step; **Paper Wash** and **Paper Muted** fill secondary and hover surfaces.
@@ -270,7 +275,7 @@ What the views earn or would earn, long videos and Shorts in their own column: a
 Who is waiting for an answer. Two tabs, Comments and Emails, each with its count (no tabs when only emails apply); one list per tab across channels, newest first, each row naming its channel when all are shown. One empty state per tab, never one per channel. What keeps a list short of complete (off, not set up, no address, an error, a cut list) is one quiet line above it, with the link to Settings. Rows are on 1px rules; "Reply in Studio" is the only link that leaves the app.
 
 ### Release Calendar
-A view of Videos, beside the list (two links, "List" and "Calendar"), not a menu entry. One month, Monday first, in an ink frame; under 52rem of room, the same month as a list by day. Previous, Today, Next; no period control. Each release: time, network, channel, title. Published has a solid 1px edge and opens its page; scheduled has a dashed ink edge, a clock and the word (spoken in the grid), and opens its details, never a dead link. "Close" marks a day where two channels release within 3 hours on one network: a fact, in ink, with no advice. Read-only: nothing is dragged or edited. What is missing is one short line each above the month.
+A view of Videos, beside the list (two links, "List" and "Calendar"), not a menu entry. One month, Monday first, in an ink frame; under 52rem of room, the same month as a list by day. Previous, Today, Next; no period control. Each release: time, network, channel, title, and its views once published (short: "1.2K views"). Published has a solid green 1px edge and opens its page; scheduled has a dashed orange edge, a clock and the word (spoken in the grid), and opens its details, never a dead link. "Close" marks a day where two channels release within 3 hours on one network: a fact, in ink, with no advice. Read-only: nothing is dragged or edited. What is missing is one short line each above the month.
 
 ### Filter and Breadcrumb
 The header is one row in the content's own column: the title or breadcrumb on the left, the filter on the right, ending on the cards' edge, sticky. The app has one width, 80rem, owned by `App.tsx`; pages set none. The filter has no band and no words: a channel button (avatar, name, chevron; a cross beside it returns to all channels) and a 7d / 28d / 90d segmented control with a quiet selected state (no period on the Inbox). The network menu sits between them. No filter on Settings or a video. On a phone it takes one line under the title.

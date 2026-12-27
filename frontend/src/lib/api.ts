@@ -572,6 +572,8 @@ export type Release = {
   at: string
   thumbnail_url: string | null
   duration_seconds: number | null
+  /** Views so far; null while it is scheduled, or when the network gave none. */
+  views: number | null
   scheduled: boolean
   /** Other channels releasing close to it on the same network. */
   close_to: string[]
