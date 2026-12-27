@@ -81,7 +81,7 @@ export function AccountLine({ account, channel }: { account: Account; channel: C
             <span className="max-sm:hidden">· </span>Google connected
           </span>
         ))}
-      {isArchived && <span className="text-muted-foreground">· Archived</span>}
+      {isArchived && <span className="text-muted-foreground"><span className="max-sm:hidden">· </span>Archived</span>}
       {instagram &&
         (!account.instagram ? (
           connectButton('Instagram', () => setConnectingInstagram(true))
@@ -92,7 +92,7 @@ export function AccountLine({ account, channel }: { account: Account; channel: C
         ) : (
           <InstagramStatus account={account} />
         ))}
-      {account.platform === 'tiktok' && !isArchived && <span className="text-muted-foreground">· Coming soon</span>}
+      {account.platform === 'tiktok' && !isArchived && <span className="text-muted-foreground"><span className="max-sm:hidden">· </span>Coming soon</span>}
       {error && <span className="text-destructive">{error}</span>}
       {connectingInstagram && <InstagramDialog channel={channel} onClose={() => setConnectingInstagram(false)} />}
     </li>

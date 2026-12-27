@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, type ReactNode } from 'react'
 import { Flame, MessageSquareText, Plus, Rocket, RotateCw, ShieldCheck, Sparkles, TrendingDown, TriangleAlert, type LucideIcon } from 'lucide-react'
 
 import { ChannelLink } from '@/components/channel-link'
@@ -8,7 +8,7 @@ import { PageTabs } from '@/components/page-tabs'
 import { FigureGrid, HighlightCard, MomentCard } from '@/components/figure-cards'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, type Overview, type TodayItem } from '@/lib/api'
+import { api, type Overview, type Platform, type TodayItem } from '@/lib/api'
 import { appHref, type Period } from '@/lib/filter'
 import { adviceList } from '@/lib/findings'
 import { onSetupSignal } from '@/lib/setup-events'
@@ -22,7 +22,7 @@ const RELOAD_MS = 60_000
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto', style: 'short' })
 
 /** All the channels at once: what works and what to fix, then the channels, what to do, and advice. */
-export function OverviewPage({ period }: { period: Period }) {
+export function OverviewPage({ period, network }: { period: Period; network?: Platform }) {
   const load = useCallback(
     async (signal: AbortSignal) => ({ period, data: await api.overview(undefined, period, signal) }),
     [period],
@@ -40,26 +40,33 @@ export function OverviewPage({ period }: { period: Period }) {
   if (data.channels.length === 0) return data.channels_off > 0 ? <AllOff /> : <NoChannel />
   // What only YouTube can fill is left out for the other channels, or altogether.
   const youtube = data.channels.filter((channel) => channel.source !== null)
-  if (youtube.length === 0) return <ChannelList channels={data.channels} period={period} />
+  // Highlights, growth, money, to do and advice all come from YouTube.
+  if (youtube.length === 0 || (network && network !== 'youtube')) {
+    return <ChannelList channels={data.channels} period={period} network={network} />
+  }
+  const mixed = !network && data.channels.some((channel) => channel.networks.length > 0)
+  const listed = network ? youtube : data.channels
   const found = insights.state.status === 'success' ? insights.state.data.channels : []
   const shown = [data.moment?.video_id, data.highlights?.works?.video_id].filter((id) => id != null)
   const advised = found.filter((channel) => youtube.some((item) => item.id === channel.id) && adviceList(channel, shown).length > 0).length
   return (
     <div className="flex w-full flex-col gap-6">
-      <Highlighted data={data} period={period} />
+      <Highlighted data={data} period={period} named={mixed} />
       <PageTabs
         label="Overview sections"
         tabs={[
-          { id: 'channels', label: 'Channels', content: <ChannelList channels={data.channels} period={period} /> },
-          { id: 'growth', label: 'Growth', content: <OverviewGrowth period={period} channels={data.channels} /> },
-          { id: 'money', label: 'Money', content: <OverviewMoney period={period} channels={data.channels} /> },
+          { id: 'channels', label: 'Channels', content: <ChannelList channels={data.channels} period={period} network={network} /> },
+          { id: 'growth', label: 'Growth', content: <YouTubeOnly named={mixed}><OverviewGrowth period={period} channels={listed} /></YouTubeOnly> },
+          { id: 'money', label: 'Money', content: <YouTubeOnly named={mixed}><OverviewMoney period={period} channels={listed} /></YouTubeOnly> },
           { id: 'todo', label: 'To do', count: data.today.length, content: <Actions data={data} /> },
           {
             id: 'advice',
             label: 'Advice',
             count: advised,
             content: (
-              <AdviceList shown={shown} channels={youtube} insights={found} status={insights.state.status} onRetry={insights.reload} />
+              <YouTubeOnly named={mixed}>
+                <AdviceList shown={shown} channels={youtube} insights={found} status={insights.state.status} onRetry={insights.reload} />
+              </YouTubeOnly>
             ),
           },
         ]}
@@ -69,11 +76,23 @@ export function OverviewPage({ period }: { period: Period }) {
   )
 }
 
+/** Says a block is about YouTube, where another network's figures are on the page too. */
+export function YouTubeOnly({ named, children }: { named: boolean; children: ReactNode }) {
+  if (!named) return children
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="font-semibold">YouTube</p>
+      {children}
+    </div>
+  )
+}
+
 /** What works, what to fix first, and the video of the moment: one channel each, never a sum. */
-function Highlighted({ data, period }: { data: Overview; period: number }) {
+function Highlighted({ data, period, named }: { data: Overview; period: number; named: boolean }) {
   const { highlights, moment } = data
   if (!highlights) return null
   const quiet = (nothing: string) => (highlights.compared ? nothing : 'Not enough to compare yet.')
+  const of = named ? ' · YouTube' : ''
   return (
     <section aria-labelledby="highlights-title">
       <h2 id="highlights-title" className="sr-only">
@@ -83,18 +102,24 @@ function Highlighted({ data, period }: { data: Overview; period: number }) {
         curve={false}
         views={
           <HighlightCard
-            label="What works"
+            label={`What works${of}`}
             found={highlights.works}
             quiet={quiet('No clear rise.')}
           />
         }
       >
         <HighlightCard
-          label="Fix first"
+          label={`Fix first${of}`}
           found={highlights.fix}
           quiet={quiet('No clear problem.')}
         />
-        {moment && <MomentCard video={moment} channel={data.channels.find((channel) => channel.id === moment.channel_id)?.name} />}
+        {moment && (
+          <MomentCard
+            video={moment}
+            channel={data.channels.find((channel) => channel.id === moment.channel_id)?.name}
+            network={named ? 'YouTube' : undefined}
+          />
+        )}
       </FigureGrid>
     </section>
   )

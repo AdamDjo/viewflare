@@ -113,12 +113,12 @@ export function HighlightCard({
   )
 }
 
-export function MomentCard({ video, channel }: { video: MomentVideo; channel?: string }) {
+export function MomentCard({ video, channel, network }: { video: MomentVideo; channel?: string; network?: string }) {
   return (
     <Card offset="sm" className="min-w-0 p-4 sm:p-5">
       <section aria-labelledby="moment-title" className="flex flex-col gap-2">
         <h2 id="moment-title" className="text-sm text-muted-foreground">
-          Video of the moment
+          Video of the moment{network && ` · ${network}`}
         </h2>
         <a href={appHref(`#/videos/${video.video_id}`)} className="group grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-sm">
           {video.thumbnail_url ? (

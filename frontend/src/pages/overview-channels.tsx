@@ -3,20 +3,28 @@ import { useCallback, useEffect, type ReactNode } from 'react'
 import { AccountLine } from '@/components/account-line'
 import { ChannelAvatar } from '@/components/channel-avatar'
 import { Missing, NetSubscribers, Trend } from '@/components/channel-figures'
+import { Figure, NetworkFigures } from '@/components/network-figures'
 import { Sparkline } from '@/components/sparkline'
 import { Card } from '@/components/ui/card'
-import { api, type Channel, type ChannelSummary } from '@/lib/api'
+import { api, type Channel, type ChannelSummary, type Platform } from '@/lib/api'
 import { appHref } from '@/lib/filter'
-import { day, NETWORK, numbers } from '@/lib/format'
+import { day, NETWORK, numbers, PLATFORM_LABELS } from '@/lib/format'
 import { usePendingInstagram } from '@/lib/networks'
 import { onSetupSignal } from '@/lib/setup-events'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
 import { verdictTone } from '@/lib/verdict'
 
-/** One card per channel, those needing attention first; a card opens its channel's page. */
-export function ChannelList({ channels, period }: { channels: ChannelSummary[]; period: number }) {
-  const noSubscribers = channels.some((channel) => channel.source === 'public')
+/**
+ * One card per channel, those needing attention first; a card opens its channel's page. With
+ * `network`, the channels that have it, and its figures only.
+ */
+export function ChannelList({ channels, period, network }: { channels: ChannelSummary[]; period: number; network?: Platform }) {
+  const shown = channels.filter(
+    (channel) =>
+      !network || (network === 'youtube' ? channel.source !== null : channel.networks.some((item) => item.network === network)),
+  )
+  const noSubscribers = (!network || network === 'youtube') && shown.some((channel) => channel.source === 'public')
   // A card without YouTube shows its accounts instead of figures.
   const load = useCallback((signal: AbortSignal) => api.channels(signal), [])
   const { state, refresh } = useRequest(load, 60_000)
@@ -30,8 +38,13 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
       </h2>
       {/* Up to three columns; one or two channels share the whole width. */}
       <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(18rem,calc((100%_-_3rem)/3))),1fr))] gap-6">
-        {channels.map((channel) => (
-          <li key={channel.id} className="min-w-0">
+        {shown.map((channel) => {
+          const youtube = channel.source !== null && (!network || network === 'youtube')
+          const others = channel.networks.filter((item) => !network || item.network === network)
+          const several = others.length + Number(youtube) > 1
+          return (
+          // Several networks need the whole row to stand side by side.
+          <li key={channel.id} className={cn('min-w-0', several && 'col-span-full')}>
             {/* Hover and focus press the card 2px into its offset. */}
             <Card
               offset="lg"
@@ -46,8 +59,8 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
                   </a>
                   <p className="truncate text-sm text-muted-foreground">
                     {[
-                      channel.through && `To ${day(channel.through)}`,
-                      !channel.views_complete && channel.views !== null && 'Partial history',
+                      youtube && channel.through && `To ${day(channel.through)}`,
+                      youtube && !channel.views_complete && channel.views !== null && 'Partial history',
                       !!channel.unread_emails &&
                         `${channel.unread_emails} unread ${channel.unread_emails === 1 ? 'email' : 'emails'}`,
                     ]
@@ -56,10 +69,13 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
                   </p>
                 </div>
               </div>
-              {channel.source === null ? (
+              {!youtube && others.length === 0 ? (
                 <Accounts channel={all.find((item) => item.id === channel.id)} />
               ) : (
-                <>
+                <div className={cn('flex flex-1 flex-col', several && 'grid gap-6 sm:grid-cols-2 lg:grid-cols-3')}>
+                {youtube && (
+                <div className="flex flex-1 flex-col gap-3">
+                  {several && <NetworkName>{PLATFORM_LABELS.youtube}</NetworkName>}
                   {channel.verdict && <VerdictLine verdict={channel.verdict} />}
                   <dl className="mt-auto grid grid-cols-2 gap-3">
                     <Figure label={`${NETWORK} views`}>{channel.views === null ? <Missing /> : numbers.format(channel.views)}</Figure>
@@ -75,11 +91,20 @@ export function ChannelList({ channels, period }: { channels: ChannelSummary[]; 
                     )}
                   </div>
                   <Sparkline points={channel.daily_views} />
-                </>
+                </div>
+                )}
+                {others.map((summary) => (
+                  <div key={summary.network} className="flex flex-1 flex-col gap-3">
+                    {(several || !network) && <NetworkName>{PLATFORM_LABELS[summary.network]}</NetworkName>}
+                    <NetworkFigures summary={summary} />
+                  </div>
+                ))}
+                </div>
               )}
             </Card>
           </li>
-        ))}
+          )
+        })}
       </ul>
       {noSubscribers && (
         <p className="text-sm text-muted-foreground">
@@ -107,6 +132,10 @@ function Accounts({ channel }: { channel: Channel | undefined }) {
   )
 }
 
+function NetworkName({ children }: { children: ReactNode }) {
+  return <p className="font-semibold">{children}</p>
+}
+
 function VerdictLine({ verdict }: { verdict: NonNullable<ChannelSummary['verdict']> }) {
   // "No new video since Dec 7" and "Mostly one video: …" say their word themselves.
   const said = verdict.word === 'No new video' || verdict.word === 'Mostly one video'
@@ -120,11 +149,3 @@ function VerdictLine({ verdict }: { verdict: NonNullable<ChannelSummary['verdict
   )
 }
 
-function Figure({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="text-2xl font-semibold">{children}</dd>
-    </div>
-  )
-}

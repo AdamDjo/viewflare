@@ -15,6 +15,14 @@ export const PLATFORM_LABELS: Record<Platform, string> = {
   tiktok: 'TikTok',
   instagram: 'Instagram',
 }
+const MEDIA: Record<string, string> = { reel: 'Reel', carousel: 'Carousel', video: 'Video', post: 'Post' }
+
+/** "Instagram Reel", "TikTok": what a post is, where it is not a YouTube video. */
+export function postKind({ platform, media_type }: { platform: Platform; media_type: string | null }) {
+  const media = platform === 'instagram' && media_type ? MEDIA[media_type] : undefined
+  return media ? `${PLATFORM_LABELS[platform]} ${media}` : PLATFORM_LABELS[platform]
+}
+
 /** A count, or a muted word when the platform does not share it. */
 export function count(value: number | null, missing: string) {
   return value === null ? <span className="text-muted-foreground">{missing}</span> : numbers.format(value)

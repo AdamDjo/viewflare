@@ -13,7 +13,7 @@ import { Missing, Thumbnail, Verdict } from '@/components/video-figures'
 import { api, type Video } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { appHref } from '@/lib/filter'
-import { count, dates, duration, gains, percents, rate } from '@/lib/format'
+import { count, dates, duration, gains, numbers, percents, PLATFORM_LABELS, postKind, rate } from '@/lib/format'
 import { videoId } from '@/lib/routes'
 import { onSetupSignal } from '@/lib/setup-events'
 import { studioGap } from '@/lib/studio'
@@ -77,6 +77,7 @@ function Details({ data }: { data: Loaded }) {
   if (!video) {
     return <p className="frame p-5 text-muted-foreground">This video is not in ViewFlare.</p>
   }
+  if (video.platform !== 'youtube') return <Post video={video} />
   const channel = video.channel_id
   const google = data.list.channels.flatMap((item) => item.accounts).find((account) => account.id === video.account_id)?.google
   const retention = data.retention?.channels.find((item) => item.id === channel)
@@ -176,41 +177,7 @@ function Details({ data }: { data: Loaded }) {
 
   return (
     <article aria-labelledby="video-title" className="flex flex-col gap-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-        <div className="w-full max-w-sm shrink-0 sm:w-64">
-          <Thumbnail video={video} />
-        </div>
-        <div className="flex min-w-0 flex-col items-start gap-2">
-          <h2 id="video-title" className="text-lg font-semibold break-words text-balance">
-            {video.title}
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            <ChannelLink id={video.channel_id} name={video.channel_name} className="font-semibold text-foreground" />
-            {' · '}
-            <time dateTime={video.published_at}>{dates.format(new Date(video.published_at))}</time>
-            {video.is_short && ' · Short'}
-            {' · '}
-            <a href={video.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline-offset-2 hover:underline">
-              YouTube
-              <ExternalLink className="size-3.5" aria-hidden="true" />
-            </a>
-          </p>
-          {verdict ? (
-            <div className="mt-1 flex flex-col items-start gap-1">
-              <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <Verdict verdict={verdict} />
-                <span aria-hidden="true" className="font-semibold">
-                  {verdict.reason}
-                </span>
-              </p>
-              {verdict.number && <p className="text-sm text-muted-foreground tabular-nums">{verdict.number}</p>}
-              {verdict.step && <p>{verdict.step}</p>}
-            </div>
-          ) : (
-            <p className="mt-1 text-muted-foreground">Channel off</p>
-          )}
-        </div>
-      </div>
+      <Heading video={video} />
 
       <dl
         className={cn(
@@ -247,6 +214,83 @@ function Details({ data }: { data: Loaded }) {
           ]}
         />
       </div>
+    </article>
+  )
+}
+
+/** The thumbnail, the title, where it was published and how it does. */
+function Heading({ video }: { video: Video }) {
+  const { verdict } = video
+  const link = PLATFORM_LABELS[video.platform]
+  return (
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+      <div className="w-full max-w-sm shrink-0 sm:w-64">
+        <Thumbnail video={video} />
+      </div>
+      <div className="flex min-w-0 flex-col items-start gap-2">
+        <h2 id="video-title" className="text-lg font-semibold break-words text-balance">
+          {video.title}
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          <ChannelLink id={video.channel_id} name={video.channel_name} className="font-semibold text-foreground" />
+          {' · '}
+          <time dateTime={video.published_at}>{dates.format(new Date(video.published_at))}</time>
+          {video.platform === 'youtube' ? video.is_short && ' · Short' : ` · ${postKind(video)}`}
+          {video.url && (
+            <>
+              {' · '}
+              <a href={video.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline-offset-2 hover:underline">
+                {video.platform === 'youtube' ? link : `Open on ${link}`}
+                <ExternalLink className="size-3.5" aria-hidden="true" />
+              </a>
+            </>
+          )}
+        </p>
+        {verdict ? (
+          <div className="mt-1 flex flex-col items-start gap-1">
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Verdict verdict={verdict} />
+              <span aria-hidden="true" className="font-semibold">
+                {verdict.reason}
+              </span>
+            </p>
+            {verdict.number && <p className="text-sm text-muted-foreground tabular-nums">{verdict.number}</p>}
+            {verdict.step && <p>{verdict.step}</p>}
+          </div>
+        ) : (
+          <p className="mt-1 text-muted-foreground">Channel off</p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** An Instagram or TikTok post: the figures its network gives, over its whole life. */
+function Post({ video }: { video: Video }) {
+  const figures = [
+    ['Views', video.views],
+    ['Reach', video.reach],
+    ['Likes', video.likes],
+    ['Comments', video.comments],
+    ['Shares', video.shares],
+    ['Saves', video.saves],
+  ] as const
+  return (
+    <article aria-labelledby="video-title" className="flex flex-col gap-6">
+      <Heading video={video} />
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 frame px-5 py-4 tabular-nums shadow-[4px_4px_0_var(--pop)] sm:grid-cols-4 lg:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]">
+        {figures.map(
+          ([label, value]) =>
+            value !== null && (
+              <Figure key={label} label={label}>
+                {numbers.format(value)}
+              </Figure>
+            ),
+        )}
+        {video.avg_watch_seconds !== null && (
+          <Figure label="Average watch">{duration(Math.round(video.avg_watch_seconds))}</Figure>
+        )}
+      </dl>
     </article>
   )
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 
 import { AccountLine } from '@/components/account-line'
@@ -9,26 +9,27 @@ import { ChannelMenu, EmailDialog, RenameForm } from '@/components/channel-menu'
 import { ChannelGrowth } from '@/components/growth'
 import { ChannelMoney } from '@/components/money'
 import { Findings } from '@/components/findings'
+import { NetworkFigures } from '@/components/network-figures'
 import { PageTabs } from '@/components/page-tabs'
 import { FigureGrid, MomentCard, NetCard, ViewsCard } from '@/components/figure-cards'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { api, type Channel, type ChannelSummary, type PublishingTime } from '@/lib/api'
+import { api, type Channel, type ChannelSummary, type NetworkSummary, type Platform, type PublishingTime } from '@/lib/api'
 import { appHref, type Period } from '@/lib/filter'
-import { day, numbers } from '@/lib/format'
+import { day, numbers, PLATFORM_LABELS } from '@/lib/format'
 import { adviceList } from '@/lib/findings'
 import { hasYouTube, instagramConnected, usePendingInstagram } from '@/lib/networks'
 import { onSetupSignal } from '@/lib/setup-events'
 import type { Act } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
-import { Actions, ApiError, Freshness, SummarySkeleton } from '@/pages/overview'
+import { Actions, ApiError, Freshness, SummarySkeleton, YouTubeOnly } from '@/pages/overview'
 
 // The page reloads this often, so automatic refreshes show up without a click.
 const RELOAD_MS = 60_000
 
 /** The page of one channel. */
-export function ChannelPage({ id, period, act }: { id: number; period: Period; act: Act }) {
+export function ChannelPage({ id, period, network, act }: { id: number; period: Period; network?: Platform; act: Act }) {
   const load = useCallback(
     async (signal: AbortSignal) => {
       const [data, insights] = await Promise.all([api.overview(id, period, signal), api.insights(signal)])
@@ -49,30 +50,43 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
   const card = data.channels.length > 0 && data.channels[0].id === id ? data.channels[0] : undefined
   if (!card) return <NoSuchChannel />
   const shown = card.video ? [card.video.video_id] : []
+  const youtube = card.source !== null && (!network || network === 'youtube')
+  const others = card.networks.filter((item) => !network || item.network === network)
+  // Several networks on the page: what only YouTube fills says so.
+  const mixed = youtube && others.length > 0
   return (
     <div className="flex w-full flex-col gap-6">
-      <Header card={card} act={act} />
+      <Header card={card} network={network} act={act} />
       {adding && <ChannelDialog channel={adding} onClose={() => setAdding(null)} />}
-      {card.source === null ? (
-        <Networks id={id} onAdd={setAdding} />
+      {!youtube ? (
+        <>
+          {others.length > 0 && (
+            <SideBySide>
+              {others.map((summary) => (
+                <NetworkCard key={summary.network} summary={summary} period={period} />
+              ))}
+            </SideBySide>
+          )}
+          {card.source === null && !network && <Networks id={id} onAdd={setAdding} />}
+        </>
       ) : (
         <>
           {/* A channel that is off has its figures, and nothing to do or be advised. */}
           <PageTabs
             label="Channel sections"
             tabs={[
-              { id: 'views', label: 'Views', content: <Figures card={card} period={period} /> },
-              { id: 'growth', label: 'Growth', content: <ChannelGrowth key={id} id={id} period={period} /> },
-              { id: 'money', label: 'Money', content: <ChannelMoney key={id} id={id} period={period} act={act} /> },
+              { id: 'views', label: 'Views', content: <Figures card={card} period={period} others={others} /> },
+              { id: 'growth', label: 'Growth', content: <YouTubeOnly named={mixed}><ChannelGrowth key={id} id={id} period={period} /></YouTubeOnly> },
+              { id: 'money', label: 'Money', content: <YouTubeOnly named={mixed}><ChannelMoney key={id} id={id} period={period} act={act} /></YouTubeOnly> },
               ...(card.off
                 ? []
                 : [
-                    { id: 'todo', label: 'To do', count: data.today.length, content: <Actions data={data} single /> },
+                    { id: 'todo', label: 'To do', count: data.today.length, content: <YouTubeOnly named={mixed}><Actions data={data} single /></YouTubeOnly> },
                     {
                       id: 'advice',
                       label: 'Advice',
                       count: insight && adviceList(insight, shown).length,
-                      content: insight && <Findings channel={insight} shown={shown} />,
+                      content: insight && <YouTubeOnly named={mixed}><Findings channel={insight} shown={shown} /></YouTubeOnly>,
                     },
                   ]),
             ]}
@@ -84,18 +98,34 @@ export function ChannelPage({ id, period, act }: { id: number; period: Period; a
   )
 }
 
-/** The views and their curve, and beside them subscribers, the video of the moment and the best time. */
-function Figures({ card, period }: { card: ChannelSummary; period: number }) {
+function SideBySide({ children }: { children: ReactNode }) {
+  return <div className="grid gap-6 md:grid-cols-[repeat(auto-fit,minmax(18rem,1fr))]">{children}</div>
+}
+
+/** One network's figures, under its name. */
+function NetworkCard({ summary, period }: { summary: NetworkSummary; period: number }) {
+  return (
+    <Card offset="sm" className="flex min-w-0 flex-col gap-3 p-4 sm:p-5">
+      <h2 className="text-sm text-muted-foreground">
+        {PLATFORM_LABELS[summary.network]}, last {period} days
+      </h2>
+      <NetworkFigures summary={summary} />
+    </Card>
+  )
+}
+
+/**
+ * The views and their curve, and beside them subscribers, the video of the moment and the best
+ * time. With other networks, each network's figures first, side by side.
+ */
+function Figures({ card, period, others }: { card: ChannelSummary; period: number; others: NetworkSummary[] }) {
   const note = [
     card.through ? `Google figures up to ${day(card.through)}` : 'Public view counts',
     !card.views_complete && 'partial history',
   ]
     .filter(Boolean)
     .join(', ')
-  return (
-    <FigureGrid
-      curve={card.daily_views.length > 1}
-      views={
+  const views = (
         <ViewsCard
           views={card.views}
           period={period}
@@ -115,8 +145,9 @@ function Figures({ card, period }: { card: ChannelSummary; period: number }) {
         >
           {note}.{card.daily_views.length < 2 && ' The daily curve needs 2 days of history.'}
         </ViewsCard>
-      }
-    >
+  )
+  const rest = (
+    <>
       <NetCard
         value={card.net_subscribers}
         period={period}
@@ -134,7 +165,26 @@ function Figures({ card, period }: { card: ChannelSummary; period: number }) {
           <BestTime timing={card.publishing_time} />
         </Card>
       )}
-    </FigureGrid>
+    </>
+  )
+  if (others.length === 0) {
+    return (
+      <FigureGrid curve={card.daily_views.length > 1} views={views}>
+        {rest}
+      </FigureGrid>
+    )
+  }
+  return (
+    <div className="flex flex-col gap-6">
+      <SideBySide>
+        {views}
+        {others.map((summary) => (
+          <NetworkCard key={summary.network} summary={summary} period={period} />
+        ))}
+      </SideBySide>
+      <p className="font-semibold">YouTube</p>
+      <SideBySide>{rest}</SideBySide>
+    </div>
   )
 }
 
@@ -178,7 +228,7 @@ function NoSuchChannel() {
   )
 }
 
-function Header({ card, act }: { card: ChannelSummary; act: Act }) {
+function Header({ card, network, act }: { card: ChannelSummary; network?: Platform; act: Act }) {
   const load = useCallback((signal: AbortSignal) => Promise.all([api.channels(signal), api.features(signal)]), [])
   const { state, refresh } = useRequest(load)
   useEffect(() => onSetupSignal('channels', refresh), [refresh])
@@ -193,7 +243,10 @@ function Header({ card, act }: { card: ChannelSummary; act: Act }) {
   const [channels, features] = state.status === 'success' ? state.data : [[], []]
   const channel = channels.find((item) => item.id === card.id)
   const subtitle = [
-    card.subscribers !== null && `${numbers.format(card.subscribers)} ${card.subscribers === 1 ? 'subscriber' : 'subscribers'}`,
+    // Only YouTube's are known.
+    card.subscribers !== null &&
+      (!network || network === 'youtube') &&
+      `${numbers.format(card.subscribers)} ${card.networks.length > 0 && !network ? 'YouTube ' : ''}${card.subscribers === 1 ? 'subscriber' : 'subscribers'}`,
     !!card.unread_emails && `${card.unread_emails} unread ${card.unread_emails === 1 ? 'email' : 'emails'}`,
   ]
     .filter(Boolean)
@@ -216,7 +269,7 @@ function Header({ card, act }: { card: ChannelSummary; act: Act }) {
             </>
           )}
         </div>
-        {card.source !== null && (
+        {(card.source !== null || card.networks.length > 0) && (
           <Button asChild variant="outline" className="order-last w-full shrink-0 sm:order-none sm:w-auto">
             <a href={appHref('#/videos')} aria-label={`All videos of ${card.name}`}>
               All videos

@@ -171,17 +171,20 @@ export function InstagramDialog({
 /** The quiet line after an Instagram account: connected, posts, last refresh, or what is wrong. */
 export function InstagramStatus({ account }: { account: Account }) {
   const state = account.instagram
-  if (!state) return <span className="text-muted-foreground">· Not connected</span>
+  // On a phone the state takes its own line, where a leading dot reads as a stray mark.
+  const dot = <span className="max-sm:hidden">· </span>
+  if (!state) return <span className="text-muted-foreground">{dot}Not connected</span>
   const posts = `${state.posts} ${state.posts === 1 ? 'post' : 'posts'}`
   return (
     <span className="text-muted-foreground">
+      {dot}
       {state.paused ? (
-        `· Connected · ${posts} · updates off`
+        `Connected · ${posts} · updates off`
       ) : !state.synced_at && !state.error ? (
-        '· Connected · first refresh running'
+        'Connected · first refresh running'
       ) : (
         <>
-          · Connected · {posts}
+          Connected · {posts}
           {state.synced_at && ` · ${ago(state.synced_at)}`}
           {state.error && <span className="text-destructive"> · {state.error}</span>}
         </>

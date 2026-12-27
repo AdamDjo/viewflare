@@ -3,7 +3,7 @@ import { useCallback, useEffect, type ReactNode } from 'react'
 import { CommentRow, RowChannelName } from '@/components/comment-row'
 import { PageTabs } from '@/components/page-tabs'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, type CommentChannel, type Inbox, type InboxChannel } from '@/lib/api'
+import { api, type CommentChannel, type Inbox, type InboxChannel, type Platform } from '@/lib/api'
 import { appHref } from '@/lib/filter'
 import { dates } from '@/lib/format'
 import { announceInboxRead } from '@/lib/setup-events'
@@ -17,7 +17,7 @@ const CONNECTIONS = '#/settings?section=connections'
 const names = (channels: { name: string }[]) => new Intl.ListFormat('en').format(channels.map((channel) => channel.name))
 
 /** Who is waiting for an answer: comments, and unread emails, across the chosen channels. */
-export function InboxPage({ channel: only }: { channel?: number }) {
+export function InboxPage({ channel: only, network }: { channel?: number; network?: Platform }) {
   const loadComments = useCallback((signal: AbortSignal) => api.comments(signal), [])
   const loadEmails = useCallback((signal: AbortSignal) => api.emails(signal), [])
   const comments = useRequest(loadComments, RELOAD_MS)
@@ -36,6 +36,9 @@ export function InboxPage({ channel: only }: { channel?: number }) {
     emails.state.status === 'success'
       ? chosen(emails.state.data.channels).reduce((sum, c) => sum + (c.unread ?? 0), 0)
       : undefined
+
+  // Only YouTube comments are read.
+  const noComments = network !== undefined && network !== 'youtube'
 
   return (
     <PageTabs
@@ -61,7 +64,7 @@ export function InboxPage({ channel: only }: { channel?: number }) {
             </Loaded>
           ),
         },
-      ]}
+      ].filter((tab) => !noComments || tab.id !== 'comments')}
     />
   )
 }

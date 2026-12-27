@@ -11,6 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { useFilter, useHash, type Filter } from '@/lib/filter'
+import { networksOf } from '@/lib/networks'
 import { channelId, useRoute, videoId, type RouteId } from '@/lib/routes'
 import { announceChannelsChanged, onInboxRead, onSetupSignal } from '@/lib/setup-events'
 import { useChannelActions } from '@/lib/use-channel-actions'
@@ -50,13 +51,16 @@ export default function App() {
   useEffect(() => onInboxRead(reloadCounts), [reloadCounts])
   const waiting = counts.status === 'success' ? (counts.data.comments ?? 0) + (counts.data.emails ?? 0) : 0
   // An unknown or archived channel means all channels, without an error.
-  const filter: Filter = {
-    period: requested.period,
-    channel:
-      channels && !channels.some((channel) => channel.id === requested.channel) ? undefined : requested.channel,
-  }
-  // Wait for the channel list before asking for one channel's figures.
-  const checking = requested.channel !== undefined && channelList.status === 'loading'
+  const channel =
+    channels && !channels.some((item) => item.id === requested.channel) ? undefined : requested.channel
+  const networks = networksOf(channels ?? [], page ?? channel)
+  // A network without anything to show, or the only one there is, means all of them.
+  const network =
+    networks.length > 1 && requested.network && networks.includes(requested.network) ? requested.network : undefined
+  const filter: Filter = { period: requested.period, channel, network }
+  // Wait for the channel list before asking for one channel's or one network's figures.
+  const checking =
+    (requested.channel !== undefined || requested.network !== undefined) && channelList.status === 'loading'
   const open = channels?.find((channel) => channel.id === page)
   // Nothing to choose on a video, or on a channel that does not exist.
   const bar = video === undefined && !(route.id === 'channel' && !open) ? FILTERS[route.id] : undefined
@@ -114,7 +118,8 @@ export default function App() {
               <ApiStatus />
               {bar && channels && channels.length > 0 && (
                 <div className="w-full md:w-auto">
-                  <FilterBar channels={channels} filter={filter} periods={bar.periods} />
+                  {/* With no network connected, the period would change nothing. */}
+                  <FilterBar channels={channels} networks={networks} filter={filter} periods={bar.periods && networks.length > 0} />
                 </div>
               )}
             </div>
@@ -128,13 +133,13 @@ export default function App() {
             ) : checking ? (
               <Skeleton className="h-64 w-full" />
             ) : route.id === 'overview' ? (
-              <OverviewPage period={filter.period} />
+              <OverviewPage period={filter.period} network={filter.network} />
             ) : page !== undefined ? (
-              <ChannelPage key={page} id={page} period={filter.period} act={act} />
+              <ChannelPage key={page} id={page} period={filter.period} network={filter.network} act={act} />
             ) : route.id === 'videos' ? (
               <VideosPage filter={filter} />
             ) : (
-              <InboxPage channel={filter.channel} />
+              <InboxPage channel={filter.channel} network={filter.network} />
             )}
             <ActionNotices notice={notice} failure={failure} />
             </div>

@@ -460,7 +460,8 @@ def test_the_client_only_ever_calls_instagram():
 
 
 def existing_pages(client, video_ids: list[int]) -> dict:
-    """What every page of the app answers, apart from what Settings says about Instagram."""
+    """What every page of the app answers with YouTube chosen, apart from what Settings says
+    about Instagram and what the pages say about the other networks (test_networks.py)."""
     paths = [
         "/api/filter-channels",
         "/api/overview",
@@ -473,20 +474,26 @@ def existing_pages(client, video_ids: list[int]) -> dict:
         "/api/traffic",
         "/api/money",
         "/api/summary",
-        "/api/videos",
-        "/api/videos?sort=views&show=short",
-        "/api/videos?show=long",
-        "/api/videos?q=Caption",
+        "/api/videos?network=youtube",
+        "/api/videos?network=youtube&sort=views&show=short",
+        "/api/videos?network=youtube&show=long",
+        "/api/videos?network=youtube&q=Caption",
         "/api/retention?" + "&".join(f"video_id={i}" for i in video_ids),
     ]
     for video_id in video_ids:
         paths += [
-            f"/api/videos?video_id={video_id}",
+            f"/api/videos?network=youtube&video_id={video_id}",
             f"/api/videos/{video_id}/reach",
             f"/api/comments?video_id={video_id}",
             f"/api/changes?video_id={video_id}",
         ]
     found = {path: client.get(path).json() for path in paths}
+    for channel in [*found["/api/filter-channels"], *found["/api/overview"]["channels"]]:
+        del channel["networks"]
+    for path, answer in found.items():
+        if path.startswith("/api/videos?"):
+            for channel in answer["channels"]:
+                channel["accounts"] = [a for a in channel["accounts"] if a["platform"] == "youtube"]
     channels = client.get("/api/channels").json()
     for channel in channels:
         for account in channel["accounts"]:
@@ -513,7 +520,7 @@ def test_instagram_posts_change_nothing_on_the_existing_pages(client, conn, fake
     last = conn.execute("SELECT max(id) FROM videos").fetchone()[0]
     ids = [1, last + 1, last + 2, last + 3]
     before = existing_pages(client, ids)
-    assert before["/api/videos"]["total"] > 0
+    assert before["/api/videos?network=youtube"]["total"] > 0
 
     fake.media["111"].append(post("m3", 0, "VIDEO", "REELS"))
     fake.metrics = {"views": 10_000_000, "likes": 1}

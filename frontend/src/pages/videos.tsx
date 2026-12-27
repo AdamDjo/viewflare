@@ -9,6 +9,7 @@ import { Hint, Missing, Thumbnail, Verdict } from '@/components/video-figures'
 import {
   api,
   type GoogleState,
+  type Platform,
   type Video,
   type VideoAccount,
   type VideoList,
@@ -17,7 +18,7 @@ import {
   type VideoSort,
 } from '@/lib/api'
 import { appHref, type Filter } from '@/lib/filter'
-import { dates, gains, numbers, percents, rate } from '@/lib/format'
+import { dates, gains, numbers, percents, PLATFORM_LABELS, postKind, rate } from '@/lib/format'
 import { onSetupSignal } from '@/lib/setup-events'
 import { studioGap } from '@/lib/studio'
 import { useRequest } from '@/lib/use-request'
@@ -35,22 +36,29 @@ const CHIPS: { value: Exclude<VideoShow, 'all'>; label: string }[] = [
 ]
 
 type LocalQuery = Pick<Required<VideoQuery>, 'q' | 'show' | 'sort' | 'order' | 'page'>
-type Query = LocalQuery & { channel_id?: number; period: NonNullable<VideoQuery['period']> }
+type Query = LocalQuery & { channel_id?: number; network?: Platform; period: NonNullable<VideoQuery['period']> }
+
+// What only one kind of network can fill: asked of the other, the list stays by date.
+const YOUTUBE_SORTS: VideoSort[] = ['views_24h', 'ctr', 'watched', 'subs']
+const OTHER_SORTS: VideoSort[] = ['shares', 'saves']
 
 const DEFAULT_LOCAL: LocalQuery = { q: '', show: 'all', sort: 'published', order: 'desc', page: 1 }
 // Kept while the app is open, so Back from a video finds the same table.
 let remembered = { filter: '', local: DEFAULT_LOCAL }
 
 export function VideosPage({ filter }: { filter: Filter }) {
-  const { channel, period } = filter
-  const filterKey = `${channel ?? ''}-${period}`
+  const { channel, network, period } = filter
+  const filterKey = `${channel ?? ''}-${network ?? ''}-${period}`
   const [stored, setStored] = useState(() => remembered)
   // Another channel or period starts again at the first page.
   const local = stored.filter === filterKey ? stored.local : { ...stored.local, page: 1 }
-  const { q, show, sort, order, page } = local
+  const { q, order, page } = local
+  const other = network !== undefined && network !== 'youtube'
+  const show = other && (local.show === 'short' || local.show === 'long') ? 'all' : local.show
+  const sort = network && (other ? YOUTUBE_SORTS : OTHER_SORTS).includes(local.sort) ? 'published' : local.sort
   const query: Query = useMemo(
-    () => ({ q, show, sort, order, page, channel_id: channel, period: `${period}d` as Query['period'] }),
-    [q, show, sort, order, page, channel, period],
+    () => ({ q, show, sort, order, page, channel_id: channel, network, period: `${period}d` as Query['period'] }),
+    [q, show, sort, order, page, channel, network, period],
   )
   useEffect(() => {
     remembered = { filter: filterKey, local: { q, show, sort, order, page } }
@@ -85,12 +93,12 @@ export function VideosPage({ filter }: { filter: Filter }) {
   if (state.status === 'loading') return <VideosSkeleton />
   if (state.status === 'error') return <ApiError onRetry={reload} />
   const list = state.data
-  if (list.channels.length === 0) return <NoYouTubeChannel />
+  if (list.channels.length === 0) return <NothingListed />
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">
-      <RefreshBar list={list} channel={channel} failure={failure} refreshing={refreshing} onRefresh={refreshVideos} />
-      <Filters query={query} chips={list.chips} has24h={list.has_24h} onChange={update} />
+      <RefreshBar list={list} channel={channel} network={network} failure={failure} refreshing={refreshing} onRefresh={refreshVideos} />
+      <Filters query={query} chips={list.chips} has24h={list.has_24h} formats={list.networks.includes('youtube')} onChange={update} />
       <VideoTable list={list} query={query} onSort={(sort, order) => update({ sort, order })} />
       <Pager list={list} onPage={(next) => update({ page: next })} />
     </div>
@@ -104,20 +112,25 @@ export function VideosPage({ filter }: { filter: Filter }) {
 function RefreshBar({
   list,
   channel,
+  network,
   failure,
   refreshing,
   onRefresh,
 }: {
   list: VideoList
   channel?: number
+  network?: Platform
   failure: string | null
   refreshing: boolean
   onRefresh: () => void
 }) {
   const [open, setOpen] = useState(false)
-  const accounts = list.channels
+  const chosen = list.channels
     .filter((item) => channel === undefined || item.id === channel)
     .flatMap((item) => item.accounts.map((account) => ({ name: item.name, account })))
+    .filter(({ account }) => !network || account.platform === network)
+  // The button, the automatic refresh and the quota are YouTube's.
+  const accounts = chosen.filter(({ account }) => account.platform === 'youtube')
   const status = list.auto_refresh
   const run = status.last_run
   const reconnect = accounts.some(({ account }) => account.google.needs_reconnect)
@@ -138,6 +151,7 @@ function RefreshBar({
           : synced.length === 0
             ? 'Not fetched yet.'
             : `Updated ${since(synced[synced.length - 1])}${status.enabled ? '' : ', automatic refresh off'}.`
+  if (accounts.length === 0) return <OtherFreshness accounts={chosen.map(({ account }) => account)} />
   return (
     <div className="flex flex-col gap-2 text-sm">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -192,6 +206,29 @@ function RefreshBar({
   )
 }
 
+/** Instagram and TikTok refresh by themselves; Settings has each account's state. */
+function OtherFreshness({ accounts }: { accounts: VideoAccount[] }) {
+  if (accounts.length === 0) return null
+  const failed = accounts.some((account) => account.videos_error !== null)
+  const synced = accounts.flatMap((account) => account.videos_synced_at ?? []).sort()
+  if (failed) {
+    return (
+      <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
+        <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />
+        Some figures couldn't be updated.
+        <a href={appHref('#/settings')} className="underline underline-offset-2">
+          Open Settings
+        </a>
+      </p>
+    )
+  }
+  return (
+    <p className="text-sm text-muted-foreground tabular-nums">
+      {synced.length === 0 ? 'Not fetched yet.' : `Updated ${since(synced[synced.length - 1])}.`}
+    </p>
+  )
+}
+
 function SyncStatus({ name, account }: { name: string; account: VideoAccount }) {
   const videos = `${numbers.format(account.video_count)} ${account.video_count === 1 ? 'video' : 'videos'}`
   const updated = account.videos_synced_at ? `${videos}, updated ${since(account.videos_synced_at)}.` : 'not fetched yet.'
@@ -211,11 +248,14 @@ function Filters({
   query,
   chips,
   has24h,
+  formats,
   onChange,
 }: {
   query: Query
   chips: VideoList['chips']
   has24h: boolean
+  /** Whether YouTube videos are listed: Shorts and long are its formats. */
+  formats: boolean
   onChange: (change: Partial<LocalQuery>) => void
 }) {
   // Search as you type, once typing pauses.
@@ -242,7 +282,11 @@ function Filters({
       {/* Pressing the pressed chip again shows every video. */}
       <div role="group" aria-label="Show only" className="flex flex-wrap items-center gap-1">
         {/* Rising needs a 24-hour figure; a pressed chip stays, to be released. */}
-        {CHIPS.filter((chip) => has24h || chip.value !== 'rising' || query.show === 'rising').map((chip) => {
+        {CHIPS.filter(
+          (chip) =>
+            query.show === chip.value ||
+            (chip.value === 'rising' ? has24h : chip.value === 'short' || chip.value === 'long' ? formats : true),
+        ).map((chip) => {
           const pressed = query.show === chip.value
           return (
             <Button
@@ -267,13 +311,27 @@ type Column = {
   label: string
   /** From which width of the table it shows: the least useful columns leave first. */
   show: string
+  /** Filled by YouTube alone: empty for a post of another network, and gone without YouTube. */
+  youtube?: boolean
+  /** Left out until a listed post has it. */
+  given?: (video: Video) => number | null
   cell: (video: Video, google: GoogleState | undefined) => ReactNode
 }
 
 // The video itself is the first column, drawn apart.
+/** A count of one post, quiet where its network does not give it. */
+const plain = (value: number | null) => (value === null ? <Missing /> : numbers.format(value))
+
 const COLUMNS: Column[] = [
-  { sort: 'views', label: 'Views', show: '', cell: (v) => (v.views === null ? <Missing why="YouTube hides this count." /> : numbers.format(v.views)) },
   {
+    sort: 'views',
+    label: 'Views',
+    show: '',
+    cell: (v) =>
+      v.views !== null ? numbers.format(v.views) : <Missing why={v.platform === 'youtube' ? 'YouTube hides this count.' : undefined} />,
+  },
+  {
+    youtube: true,
     sort: 'views_24h',
     label: 'Last 24h',
     show: 'hidden @min-[40rem]:table-cell',
@@ -290,6 +348,7 @@ const COLUMNS: Column[] = [
     ),
   },
   {
+    youtube: true,
     sort: 'ctr',
     label: 'CTR',
     show: 'hidden @min-[34rem]:table-cell',
@@ -305,6 +364,7 @@ const COLUMNS: Column[] = [
       ),
   },
   {
+    youtube: true,
     sort: 'watched',
     label: 'Watched',
     show: 'hidden @min-[40rem]:table-cell',
@@ -315,15 +375,20 @@ const COLUMNS: Column[] = [
     sort: 'likes',
     label: 'Likes',
     show: 'hidden @min-[46rem]:table-cell',
-    cell: (v) => (v.likes === null ? <Missing why="The channel hides likes on this video." /> : numbers.format(v.likes)),
+    cell: (v) =>
+      v.likes !== null ? numbers.format(v.likes) : <Missing why={v.platform === 'youtube' ? 'The channel hides likes on this video.' : undefined} />,
   },
   {
     sort: 'comments',
     label: 'Comments',
     show: 'hidden @min-[52rem]:table-cell',
-    cell: (v) => (v.comments === null ? <Missing why="Comments are turned off on this video." /> : numbers.format(v.comments)),
+    cell: (v) =>
+      v.comments !== null ? numbers.format(v.comments) : <Missing why={v.platform === 'youtube' ? 'Comments are turned off on this video.' : undefined} />,
   },
+  { sort: 'shares', label: 'Shares', show: 'hidden @min-[52rem]:table-cell', given: (v) => v.shares, cell: (v) => plain(v.shares) },
+  { sort: 'saves', label: 'Saves', show: 'hidden @min-[55rem]:table-cell', given: (v) => v.saves, cell: (v) => plain(v.saves) },
   {
+    youtube: true,
     sort: 'subs',
     label: 'New subs',
     show: 'hidden @min-[55rem]:table-cell',
@@ -361,19 +426,29 @@ function VideoTable({
     )
   }
   // A column no listed video can fill is left out until one can.
-  const columns = COLUMNS.filter((column) => list.has_24h || column.sort !== 'views_24h')
+  const youtube = list.networks.includes('youtube')
+  const columns = COLUMNS.filter(
+    (column) =>
+      (list.has_24h || column.sort !== 'views_24h') &&
+      (youtube || !column.youtube) &&
+      (!column.given || list.videos.some((video) => column.given!(video) !== null)),
+  )
+  // Networks are not ranked against each other: a mixed list goes by date.
+  const mixed = list.networks.length > 1
+  const sorted: Query = mixed ? { ...query, sort: 'published' } : query
+  const named = list.networks.some((network) => network !== 'youtube')
   const showChannel = query.channel_id === undefined && list.channels.length > 1
   const google = new Map(list.channels.flatMap((channel) => channel.accounts.map((account) => [account.id, account.google])))
   const header = (sort: VideoSort | undefined, label: string, numeric: boolean, show: string) => {
     const align = cn(numeric ? 'pl-3 text-right' : 'text-left', show)
-    if (!sort) {
+    if (!sort || (mixed && sort !== 'published')) {
       return (
         <th key={label} scope="col" className={cn('py-1 font-medium', align)}>
           {label}
         </th>
       )
     }
-    const active = query.sort === sort
+    const active = sorted.sort === sort
     const Arrow = query.order === 'desc' ? ArrowDown : ArrowUp
     return (
       <th
@@ -399,7 +474,7 @@ function VideoTable({
       {/* Measured inside the frame, so the columns fit what is left. */}
       <div className="@container">
         <table className="w-full text-sm tabular-nums">
-          <caption className="sr-only">Videos, {sortLabel(query)}</caption>
+          <caption className="sr-only">Videos, {sortLabel(sorted)}</caption>
           <thead>
             <tr className="border-b border-border text-muted-foreground">
               {header('published', 'Video', false, '')}
@@ -408,7 +483,7 @@ function VideoTable({
           </thead>
           <tbody>
             {list.videos.map((video) => (
-              <VideoRow key={video.id} columns={columns} video={video} google={google.get(video.account_id)} showChannel={showChannel} />
+              <VideoRow key={video.id} columns={columns} video={video} google={google.get(video.account_id)} showChannel={showChannel} named={named} />
             ))}
           </tbody>
         </table>
@@ -422,11 +497,14 @@ function VideoRow({
   video,
   google,
   showChannel,
+  named,
 }: {
   columns: Column[]
   video: Video
   google: GoogleState | undefined
   showChannel: boolean
+  /** Say each post's network. */
+  named: boolean
 }) {
   const page = appHref(`#/videos/${video.id}`)
   return (
@@ -459,11 +537,12 @@ function VideoRow({
                   {' · '}
                 </>
               )}
+              {named && `${postKind(video)} · `}
               <time dateTime={video.published_at}>{dates.format(new Date(video.published_at))}</time>
-              {video.is_short && ' · Short'}
+              {video.platform === 'youtube' && video.is_short && ' · Short'}
             </span>
             <span className="flex flex-wrap items-center gap-2 text-xs @min-[34rem]:hidden">
-              <span>{video.studio?.ctr == null ? 'CTR –' : `CTR ${rate(video.studio.ctr)}`}</span>
+              {video.platform === 'youtube' && <span>{video.studio?.ctr == null ? 'CTR –' : `CTR ${rate(video.studio.ctr)}`}</span>}
               <Verdict verdict={video.verdict} className="text-xs" />
             </span>
           </span>
@@ -471,7 +550,7 @@ function VideoRow({
       </td>
       {columns.map((column) => (
         <td key={column.label} className={cn('py-2 pl-3 text-right whitespace-nowrap', column.show)}>
-          {column.cell(video, google)}
+          {column.youtube && video.platform !== 'youtube' ? <Missing /> : column.cell(video, google)}
         </td>
       ))}
     </tr>
@@ -521,7 +600,7 @@ function since(iso: string) {
   return relative.format(Math.round(minutes / (60 * 24)), 'day')
 }
 
-function NoYouTubeChannel() {
+function NothingListed() {
   return (
     <section
       aria-labelledby="no-videos-title"
@@ -529,11 +608,11 @@ function NoYouTubeChannel() {
     >
       <Clapperboard className="size-6 text-muted-foreground" aria-hidden="true" />
       <h2 id="no-videos-title" className="font-heading text-2xl leading-none font-extrabold uppercase">
-        No YouTube channel yet
+        No video yet
       </h2>
       <p className="max-w-[60ch] text-pretty text-muted-foreground">
-        Add a channel with its YouTube link, and every video it publishes appears here with its
-        release date, views, likes and comments.
+        Add a channel with its {PLATFORM_LABELS.youtube} link or connect Instagram, and every video
+        it publishes appears here.
       </p>
       <div>
         <Button asChild variant="outline">
