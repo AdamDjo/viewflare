@@ -13,7 +13,7 @@ import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 
-from viewflare import features, history, instagram_api
+from viewflare import features, history, instagram_api, switch
 from viewflare.config import Settings
 from viewflare.instagram_api import InstagramError
 from viewflare.vault import Vault, VaultError
@@ -88,6 +88,8 @@ def connect(
         or len(token.split()) != 1
     ):
         raise ConnectError("Paste the whole token, without spaces.")
+    if not switch.network_on(conn, "instagram"):
+        raise ConnectError("Instagram is turned off in Settings.")
     vault = _vault(settings)
     try:
         covered = instagram_api.accounts(token)
@@ -223,11 +225,12 @@ def disconnect(conn: sqlite3.Connection, account_id: int) -> None:
 def states(conn: sqlite3.Connection) -> dict[int, dict]:
     """What Settings shows for each connected account, by account ID. Never the token."""
     paused = features.disabled_channels(conn, "video_stats")
+    off = not switch.network_on(conn, "instagram")
     return {
         row["account_id"]: {
             "connected": True,
             "needs_reconnect": bool(row["needs_reconnect"]),
-            "paused": row["channel_id"] in paused,
+            "paused": off or row["channel_id"] in paused,
             "posts": row["posts"],
             "synced_at": row["synced_at"],
             "error": row["error"],
@@ -252,6 +255,8 @@ _ACTIVE = (
 
 
 def is_due(conn: sqlite3.Connection, now: datetime) -> bool:
+    if not switch.network_on(conn, "instagram"):
+        return False
     accounts = conn.execute(_ACTIVE).fetchall()
     if not accounts:
         return False
@@ -292,6 +297,8 @@ def sync_all(
         for row in conn.execute(_ACTIVE).fetchall():
             if account_id not in (None, row["account_id"]):
                 continue
+            if not switch.network_on(conn, "instagram"):  # also when turned off mid-run
+                break
             try:
                 error = _sync_account(conn, settings, row)
             except VaultError:

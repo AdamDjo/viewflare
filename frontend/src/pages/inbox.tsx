@@ -6,6 +6,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { api, type CommentChannel, type Inbox, type InboxChannel, type Platform } from '@/lib/api'
 import { appHref } from '@/lib/filter'
 import { dates } from '@/lib/format'
+import { useNetworkOn } from '@/lib/networks'
 import { announceInboxRead } from '@/lib/setup-events'
 import { useRequest, type RequestState } from '@/lib/use-request'
 import { ApiError } from '@/pages/overview'
@@ -38,7 +39,15 @@ export function InboxPage({ channel: only, network }: { channel?: number; networ
       : undefined
 
   // Only YouTube comments are read.
-  const noComments = network !== undefined && network !== 'youtube'
+  const noComments = !useNetworkOn()('youtube') || (network !== undefined && network !== 'youtube')
+
+  const emailList = (
+    <Loaded state={emails.state} retry={emails.reload}>
+      {(data) => <Emails data={data} channels={chosen(data.channels)} all={only === undefined} />}
+    </Loaded>
+  )
+  // One section needs no tab.
+  if (noComments) return <div className="flex flex-col gap-4">{emailList}</div>
 
   return (
     <PageTabs
@@ -58,13 +67,9 @@ export function InboxPage({ channel: only, network }: { channel?: number; networ
           id: 'emails',
           label: 'Emails',
           count: emailCount,
-          content: (
-            <Loaded state={emails.state} retry={emails.reload}>
-              {(data) => <Emails data={data} channels={chosen(data.channels)} all={only === undefined} />}
-            </Loaded>
-          ),
+          content: emailList,
         },
-      ].filter((tab) => !noComments || tab.id !== 'comments')}
+      ]}
     />
   )
 }

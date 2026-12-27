@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog'
 import { api, toApiError, type ApiError, type Channel, type Platform } from '@/lib/api'
 import { PLATFORM_LABELS } from '@/lib/format'
-import { hasYouTube, instagramConnected } from '@/lib/networks'
+import { canAddNetwork, hasYouTube, instagramConnected, useNetworkOn } from '@/lib/networks'
 import { announceChannelsChanged, openSetupAssistant } from '@/lib/setup-events'
 import { useRequest } from '@/lib/use-request'
 import { useReturnFocus } from '@/lib/use-return-focus'
@@ -40,6 +40,7 @@ export function ChannelDialog({
   onClose: (changed?: Channel) => void
 }) {
   const restoreFocus = useReturnFocus(returnTo)
+  const on = useNetworkOn()
   const [channel, setChannel] = useState<Channel | undefined>(existing)
   const first: Step = addedId === undefined ? 'choose' : 'done'
   const [step, setStep] = useState<Step>(first)
@@ -78,8 +79,8 @@ export function ChannelDialog({
           <>
             <DialogHeader title={title} />
             <DialogBody>
-              <ul className="grid gap-3 sm:grid-cols-3">
-                {NETWORKS.map((network, index) => (
+              <ul className="grid auto-cols-fr gap-3 sm:grid-flow-col">
+                {NETWORKS.filter((network) => on(network.id)).map((network, index) => (
                   <NetworkChoice
                     key={network.id}
                     {...network}
@@ -275,13 +276,14 @@ function DoneStep({
   onDone: (channel: Channel) => void
   onAnother: (channel: Channel) => void
 }) {
+  const on = useNetworkOn()
   const suggested = channel.email_alias ? null : channel.email_suggestion
   const [name, setName] = useState(channel.name)
   const [email, setEmail] = useState(channel.email_alias ?? suggested ?? '')
   const [error, setError] = useState<ApiError | null>(null)
   const [saving, setSaving] = useState(false)
   const account = channel.accounts.find((item) => item.platform === network && !item.archived_at)
-  const more = !hasYouTube(channel) || !instagramConnected(channel)
+  const more = canAddNetwork(channel, on)
 
   async function save(then: (channel: Channel) => void) {
     const update = {

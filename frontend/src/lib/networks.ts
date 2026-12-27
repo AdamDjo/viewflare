@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { createContext, useContext, useEffect } from 'react'
 
 import type { Channel, FilterChannel, Platform } from '@/lib/api'
 
@@ -7,6 +7,19 @@ export const hasYouTube = (channel: Channel) =>
 
 export const instagramConnected = (channel: Channel) =>
   channel.accounts.some((a) => a.platform === 'instagram' && a.instagram && !a.archived_at)
+
+/** The networks turned off in Settings, for the whole app. */
+export const OffNetworks = createContext<ReadonlySet<Platform>>(new Set())
+
+/** Whether a network is in use. One that is off shows nowhere outside Settings. */
+export function useNetworkOn() {
+  const off = useContext(OffNetworks)
+  return (network: Platform) => !off.has(network)
+}
+
+/** Whether a network is left that this channel could be given. */
+export const canAddNetwork = (channel: Channel, on: (network: Platform) => boolean) =>
+  (on('youtube') && !hasYouTube(channel)) || (on('instagram') && !instagramConnected(channel))
 
 /** Look again while a newly connected Instagram account fetches its first posts. */
 export function usePendingInstagram(channels: Channel[], refresh: () => void) {

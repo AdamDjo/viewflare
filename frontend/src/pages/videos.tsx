@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clapperboard, LoaderCircle, RefreshCw, Search, TrendingUp, TriangleAlert } from 'lucide-react'
 
 import { ChannelLink } from '@/components/channel-link'
+import { NetworksOff } from '@/components/networks-off'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -19,6 +20,7 @@ import {
 } from '@/lib/api'
 import { appHref, type Filter } from '@/lib/filter'
 import { dates, gains, numbers, percents, PLATFORM_LABELS, postKind, rate } from '@/lib/format'
+import { useNetworkOn } from '@/lib/networks'
 import { onSetupSignal } from '@/lib/setup-events'
 import { studioGap } from '@/lib/studio'
 import { useRequest } from '@/lib/use-request'
@@ -407,6 +409,21 @@ const COLUMNS: Column[] = [
   },
 ]
 
+/** The empty list of one channel: a channel whose networks are all off says so instead. */
+function NoVideo({ channel, children }: { channel: number; children: ReactNode }) {
+  const on = useNetworkOn()
+  const { state } = useRequest(useCallback((signal: AbortSignal) => api.channels(signal), []))
+  if (state.status === 'loading') return null
+  const found = state.status === 'success' ? state.data.find((item) => item.id === channel) : undefined
+  const linked = found?.accounts.filter((account) => !account.archived_at) ?? []
+  if (linked.length === 0 || linked.some((account) => on(account.platform))) return children
+  return (
+    <div className="py-10 text-center">
+      <NetworksOff accounts={linked} />
+    </div>
+  )
+}
+
 function VideoTable({
   list,
   query,
@@ -417,13 +434,14 @@ function VideoTable({
   onSort: (sort: VideoSort, order: 'desc' | 'asc') => void
 }) {
   if (list.videos.length === 0) {
-    return (
+    const empty = (
       <p className="py-10 text-center text-muted-foreground">
         {list.total === 0 && !query.q && query.show === 'all'
           ? `No video released in the last ${query.period.replace('d', '')} days.`
           : 'No video matches these filters.'}
       </p>
     )
+    return query.channel_id === undefined ? empty : <NoVideo channel={query.channel_id}>{empty}</NoVideo>
   }
   // A column no listed video can fill is left out until one can.
   const youtube = list.networks.includes('youtube')
@@ -601,6 +619,11 @@ function since(iso: string) {
 }
 
 function NothingListed() {
+  const on = useNetworkOn()
+  const ways = [
+    on('youtube') && `with its ${PLATFORM_LABELS.youtube} link`,
+    on('instagram') && 'connected to Instagram',
+  ].filter(Boolean)
   return (
     <section
       aria-labelledby="no-videos-title"
@@ -611,8 +634,8 @@ function NothingListed() {
         No video yet
       </h2>
       <p className="max-w-[60ch] text-pretty text-muted-foreground">
-        Add a channel with its {PLATFORM_LABELS.youtube} link or connect Instagram, and every video
-        it publishes appears here.
+        {ways.length > 0 ? `Add a channel ${ways.join(' or ')}` : 'Add a channel'}, and every video it
+        publishes appears here.
       </p>
       <div>
         <Button asChild variant="outline">

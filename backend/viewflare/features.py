@@ -101,6 +101,9 @@ REGISTRY: dict[str, Feature] = {
     )
 }
 
+# What still means something without YouTube; every other feature works on its data alone.
+ANY_NETWORK = {"video_stats", "stats_history", "unread_emails", "discord_summary"}
+
 
 def enabled_for(conn: sqlite3.Connection, channel_id: int) -> dict[str, bool]:
     """Every feature of the registry with its state for one channel."""

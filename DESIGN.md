@@ -247,6 +247,8 @@ Channel first, network second. A channel is the brand and groups its YouTube, Ti
 
 All networks shows each one's figures side by side under its name (a channel card with several takes the whole row), each curve on its own scale. A table mixing networks is sorted by date only: no ranking across networks. Highlights, growth, money, to do, advice and comments come from YouTube: they say "YouTube" beside another network's figures and are left out when another network is chosen. A metric a network does not give is left out; a history too short says so ("Not enough history yet"), never 0.
 
+Settings > Networks switches a network for the whole app, unlike the filter, which only chooses what is looked at. A network that is off is shown nowhere outside Settings and is never called; nothing is deleted. With one left, the filter and the Inbox tabs go. A channel with no network left on says which is off, with the link to Settings.
+
 ### Overview
 It answers in order: what works, what to fix, why. On top, three cards, never a sum of channels: "What works" (the clearest reliable rise), "Fix first" (the clearest reliable problem, linking the video when one video explains it) and the video of the moment. A card with nothing reliable says so in a few words; the two never contradict each other. Then pill tabs: "Channels" (open first; one card per channel, the whole card opening it, as many columns as fit), "Growth", "To do" (at most three action cards, one primary button) and "Advice" (one per channel, what to fix before what works).
 
@@ -265,7 +267,7 @@ From thumbnail shown to subscriber, a count against what the channel usually doe
 What the views earn or would earn, long videos and Shorts in their own column: a total, then estimate or revenue, views and RPM with its source in a few words. Only Google's revenue is called real; an estimate is a low-high range, "If monetized" until Google has paid the channel. No RPM, no number: "Set your RPM". Never two currencies added, never a total across channels. Beside it, the two Partner Program tiers as ink progress bars with figures, a month only when recent growth reaches it within a year.
 
 ### Inbox
-Who is waiting for an answer. Two tabs, Comments and Emails, each with its count; one list per tab across channels, newest first, each row naming its channel when all are shown. One empty state per tab, never one per channel. What keeps a list short of complete (off, not set up, no address, an error, a cut list) is one quiet line above it, with the link to Settings. Rows are on 1px rules; "Reply in Studio" is the only link that leaves the app.
+Who is waiting for an answer. Two tabs, Comments and Emails, each with its count (no tabs when only emails apply); one list per tab across channels, newest first, each row naming its channel when all are shown. One empty state per tab, never one per channel. What keeps a list short of complete (off, not set up, no address, an error, a cut list) is one quiet line above it, with the link to Settings. Rows are on 1px rules; "Reply in Studio" is the only link that leaves the app.
 
 ### Filter and Breadcrumb
 The header is one row in the content's own column: the title or breadcrumb on the left, the filter on the right, ending on the cards' edge, sticky. The app has one width, 80rem, owned by `App.tsx`; pages set none. The filter has no band and no words: a channel button (avatar, name, chevron; a cross beside it returns to all channels) and a 7d / 28d / 90d segmented control with a quiet selected state (no period on the Inbox). The network menu sits between them. No filter on Settings or a video. On a phone it takes one line under the title.
@@ -287,6 +289,7 @@ Skeleton blocks in the shape of the content to come, pulsing on the muted fill.
 Settings is a list to scan, not a long page to scroll.
 
 - One "…" menu per row holds every action of that row (rename, switches, accounts, archive). Never two menus on a row.
+- "Networks" is one short framed list under the channels: one name and one switch per line, the last one on locked with "At least one stays on".
 - Per-row switches are checkbox items in that menu, which stays open so several can change at once. A switch that is off also shows as a small badge on the row, so the state is visible without opening the menu.
 - Creating something is a button ("Add a channel") that opens a modal, not a form kept on the page.
 - Every modal is built from the pieces in `components/ui/dialog.tsx`: `DialogContent` (it owns the padding, the gap between parts and the room for the close button), `DialogHeader` (title + at most one short help line), `DialogBody` (the fields; `asChild` makes the form the body) and `DialogFooter` (the button row, main action first). Never add padding, a hand-made title or a button row to a modal.

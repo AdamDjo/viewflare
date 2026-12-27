@@ -134,7 +134,9 @@ def slowing_since(daily: list) -> date | None:
     if usual < MIN_DAILY_VIEWS or any(views >= usual * DROP for _, views in recent):
         return None
     last = max(index for index, (_, views) in enumerate(daily) if views >= usual)
-    return date.fromisoformat(daily[last][0]) + timedelta(days=1)
+    since = date.fromisoformat(daily[last][0]) + timedelta(days=1)
+    # Nothing was recorded right after (a network was off): when it dropped is not known.
+    return since if date.fromisoformat(daily[last + 1][0]) == since else None
 
 
 def rank(word: str, change: float | None) -> tuple[int, bool, float]:

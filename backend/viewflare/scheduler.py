@@ -20,6 +20,7 @@ from viewflare import (
     emails,
     instagram,
     studio,
+    switch,
     tiktok,
     traffic,
     videos,
@@ -221,7 +222,7 @@ class AutoRefresh:
             # Google and the mailbox may have been set up in Settings since the last tick.
             settings = connections.effective(conn, self.settings) if self.settings else None
             api_key = (settings.youtube_api_key if settings else "") or self.api_key
-            if api_key and next_run_at(conn, now) <= now:
+            if api_key and switch.network_on(conn, "youtube") and next_run_at(conn, now) <= now:
                 run_once(conn, api_key, settings)
             if settings is not None and instagram.is_due(conn, now):
                 instagram.run_once(conn, settings)

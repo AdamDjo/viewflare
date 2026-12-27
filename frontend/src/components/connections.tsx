@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, ApiError, toApiError, type ConnectionSource, type Connections, type ConnectionState } from '@/lib/api'
 import { ClientPicture, ConsentPicture } from '@/components/setup-pictures'
+import { useNetworkOn } from '@/lib/networks'
 import { announceConnectionsChanged, onSetupSignal, openSetupAssistant } from '@/lib/setup-events'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
@@ -59,6 +60,8 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
   // The setup assistant can change things too.
   useEffect(() => onSetupSignal('changed', refresh), [refresh])
   const [open, setOpen] = useState<Which | null>(null)
+  // The YouTube key, Google and the assistant that sets them up are YouTube's.
+  const youtube = useNetworkOn()('youtube')
   const [failure, setFailure] = useState<string | null>(null)
 
   async function forget(which: Which) {
@@ -95,9 +98,11 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
         <h2 id="connections-heading" tabIndex={-1} className="scroll-mt-20 font-heading text-2xl leading-none font-extrabold uppercase">
           Connections
         </h2>
-        <Button variant="outline" size="sm" onClick={openSetupAssistant}>
-          Setup assistant
-        </Button>
+        {youtube && (
+          <Button variant="outline" size="sm" onClick={openSetupAssistant}>
+            Setup assistant
+          </Button>
+        )}
       </div>
       {failure && (
         <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
@@ -112,20 +117,24 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
       {state.status === 'success' && (
         <>
           <ul className="frame flex flex-col divide-y divide-border px-4">
-            <ConnectionRow
-              name="YouTube key"
-              detail="Public details and stats of your videos"
-              info={state.data.youtube}
-              onOpen={() => setOpen('youtube')}
-              onForget={() => forget('youtube')}
-            />
-            <ConnectionRow
-              name="Google"
-              detail="Studio metrics: click-through rate, watch time, subscribers"
-              info={state.data.google}
-              onOpen={() => setOpen('google')}
-              onForget={() => forget('google')}
-            />
+            {youtube && (
+              <>
+              <ConnectionRow
+                name="YouTube key"
+                detail="Public details and stats of your videos"
+                info={state.data.youtube}
+                onOpen={() => setOpen('youtube')}
+                onForget={() => forget('youtube')}
+              />
+              <ConnectionRow
+                name="Google"
+                detail="Studio metrics: click-through rate, watch time, subscribers"
+                info={state.data.google}
+                onOpen={() => setOpen('google')}
+                onForget={() => forget('google')}
+              />
+              </>
+            )}
             <ConnectionRow
               name="Mailbox"
               detail={

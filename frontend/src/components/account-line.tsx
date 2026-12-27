@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { api, toApiError, type Account, type Channel } from '@/lib/api'
 import { PLATFORM_LABELS } from '@/lib/format'
+import { useNetworkOn } from '@/lib/networks'
 import { openSetupAssistant } from '@/lib/setup-events'
 import { cn } from '@/lib/utils'
 
@@ -24,6 +25,19 @@ export function AccountLine({ account, channel }: { account: Account; channel: C
   const label = account.handle ?? account.platform_id ?? account.url ?? ''
   const platform = PLATFORM_LABELS[account.platform]
   const isArchived = account.archived_at !== null
+  // Only Settings lists an account of a network that is off, with nothing to do on it.
+  const off = !useNetworkOn()(account.platform)
+  if (off) {
+    return (
+      <li className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-muted-foreground">
+        <span className="font-medium">{platform}</span>
+        <span className="break-all">{label}</span>
+        <span>
+          <span className="max-sm:hidden">· </span>Off
+        </span>
+      </li>
+    )
+  }
   const youtube = account.platform === 'youtube' && account.platform_id !== null && !isArchived
   const instagram = account.platform === 'instagram' && !isArchived
 

@@ -31,10 +31,13 @@ _LISTED = (
 
 
 def available(conn: sqlite3.Connection) -> dict[int, list[str]]:
-    """The networks with something to show, by channel ID, YouTube first."""
+    """The networks with something to show, by channel ID, YouTube first. Never one that is
+    off."""
+    off = switch.off_networks(conn)
     found: dict[int, set[str]] = defaultdict(set)
     for row in conn.execute(f"SELECT accounts.channel_id, accounts.platform {_LISTED}"):
-        found[row["channel_id"]].add(row["platform"])
+        if row["platform"] not in off:
+            found[row["channel_id"]].add(row["platform"])
     order = ("youtube", *NETWORKS)
     return {channel: [n for n in order if n in names] for channel, names in found.items()}
 
@@ -65,6 +68,7 @@ def _figure(series: list[_Series], now: int, days: int) -> tuple[int | None, boo
 def summaries(conn: sqlite3.Connection, now: int, days: int) -> dict[int, list[dict]]:
     """Each channel's Instagram and TikTok figures over `days`, by channel ID. A metric a
     network gives for none of the posts is left out, never shown as 0."""
+    off = switch.off_networks(conn)
     marks = ",".join("?" * len(NETWORKS))
     where = (
         "FROM videos JOIN accounts ON accounts.id = videos.account_id "
@@ -79,7 +83,8 @@ def summaries(conn: sqlite3.Connection, now: int, days: int) -> dict[int, list[d
         f"videos.shares, videos.saves {where}",
         NETWORKS,
     ):
-        posts[row["channel_id"], row["platform"]].append(row)
+        if row["platform"] not in off:
+            posts[row["channel_id"], row["platform"]].append(row)
     points: dict[int, list[sqlite3.Row]] = defaultdict(list)
     for row in conn.execute(
         "SELECT video_id, taken_at, views, likes, comments, shares, saves FROM video_snapshots "
@@ -144,6 +149,7 @@ def judge(
     its views against the latest settled posts of its channel, network and format, under the
     same minimum as YouTube. Channels that are off have none."""
     off = switch.off_channels(conn)
+    hidden = switch.off_networks(conn)
     marks = ",".join("?" * len(account_ids)) or "NULL"
     groups: dict[tuple[int, str, str | None], list[tuple[int, int, int | None]]]
     groups = defaultdict(list)
@@ -155,7 +161,7 @@ def judge(
         "ORDER BY videos.published_at DESC",
         account_ids,
     ):
-        if row["channel_id"] not in off:
+        if row["channel_id"] not in off and row["platform"] not in hidden:
             age = now - history.epoch(row["published_at"])
             groups[row["channel_id"], row["platform"], row["media_type"]].append(
                 (row["id"], age, row["views"])

@@ -156,6 +156,8 @@ def _load_videos(
     conn: sqlite3.Connection, now: int, history_since: int | None = None
 ) -> list[Video]:
     """Every listed video of the active YouTube accounts, with its history."""
+    if not switch.network_on(conn, "youtube"):
+        return []
     active = (
         "FROM videos JOIN accounts ON accounts.id = videos.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
@@ -620,12 +622,15 @@ def monthly_change(videos: list[Video], now: int, current: tuple[int | None, boo
 
 def _active_channels(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
-        "SELECT id, name, avatar_url, emails_unread FROM channels WHERE archived_at IS NULL "
+        f"SELECT id, name, {switch.avatar_sql(conn)}, emails_unread FROM channels "
+        "WHERE archived_at IS NULL "
         "ORDER BY created_at, id"
     ).fetchall()
 
 
 def _youtube_accounts(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    if not switch.network_on(conn, "youtube"):
+        return []
     return conn.execute(
         "SELECT accounts.id, accounts.channel_id, channels.name AS channel_name, "
         "accounts.subscribers, accounts.videos_synced_at, accounts.videos_error FROM accounts "
@@ -721,7 +726,7 @@ def build(
         cards.sort(key=lambda c: verdict.rank(c["verdict"]["word"], c["change"]))
     moment = None if channel_id in off else _moment(videos, now, days)
     found = None
-    if channel_id is None:
+    if channel_id is None and switch.network_on(conn, "youtube"):
         found = growth.highlights(
             conn, days, moment=moment and moment["video_id"], **_about_rises(cards, videos, now)
         )
