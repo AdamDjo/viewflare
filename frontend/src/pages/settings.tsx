@@ -8,6 +8,7 @@ import { ChannelAvatar } from '@/components/channel-avatar'
 import { ChannelLink } from '@/components/channel-link'
 import { ChannelMenu, EmailDialog, RenameForm } from '@/components/channel-menu'
 import { ConnectionsSection } from '@/components/connections'
+import { NetworkSwitches } from '@/components/network-switches'
 import { TabBar } from '@/components/tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -20,7 +21,10 @@ import { useRequest } from '@/lib/use-request'
 export function SettingsPage() {
   const load = useCallback((signal: AbortSignal) => api.channels(signal, true), [])
   const { state, reload, refresh } = useRequest(load)
-  const { state: featureState } = useRequest(useCallback((signal: AbortSignal) => api.features(signal), []))
+  const { state: featureState, refresh: refreshFeatures } = useRequest(
+    useCallback((signal: AbortSignal) => api.features(signal), []),
+  )
+  useEffect(() => onSetupSignal('channels', refreshFeatures), [refreshFeatures])
   const featureList = featureState.status === 'success' ? featureState.data : []
   useEffect(() => onSetupSignal('channels', refresh), [refresh])
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -121,6 +125,7 @@ export function SettingsPage() {
         </section>
       )}
       {/* With the whole API down, one message and its retry are enough. */}
+      {state.status !== 'error' && <NetworkSwitches say={say} />}
       {state.status !== 'error' && <ConnectionsSection notify={say} />}
     </div>
   )

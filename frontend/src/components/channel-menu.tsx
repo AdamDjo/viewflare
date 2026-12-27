@@ -22,7 +22,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { api, type Account, type Channel, type Feature } from '@/lib/api'
 import { PLATFORM_LABELS } from '@/lib/format'
-import { hasYouTube } from '@/lib/networks'
+import { hasYouTube, useNetworkOn } from '@/lib/networks'
 import type { Act } from '@/lib/use-channel-actions'
 
 function accountName(account: Account) {
@@ -52,8 +52,11 @@ export function ChannelMenu({
   const [addingNetwork, setAddingNetwork] = useState(false)
   // A dialog opened from the menu gives focus back to its button.
   const trigger = useRef<HTMLButtonElement>(null)
-  const missing = !hasYouTube(channel) || !channel.accounts.some((a) => a.platform === 'instagram' && !a.archived_at)
-  const money = (channel.features.money ?? true) && channel.accounts.some((a) => a.platform === 'youtube' && !a.archived_at)
+  const on = useNetworkOn()
+  const missing =
+    (on('youtube') && !hasYouTube(channel)) ||
+    (on('instagram') && !channel.accounts.some((a) => a.platform === 'instagram' && !a.archived_at))
+  const money = on('youtube') && (channel.features.money ?? true) && channel.accounts.some((a) => a.platform === 'youtube' && !a.archived_at)
   return (
     <>
     {editingRpm && <RpmDialog channelId={channel.id} name={channel.name} act={act} onClose={() => setEditingRpm(false)} />}
@@ -86,8 +89,10 @@ export function ChannelMenu({
             RPM
           </DropdownMenuItem>
         )}
-        <GoogleMenuItems channel={channel} act={act} />
-        <InstagramMenuItems channel={channel} act={act} onConnect={() => setConnectingInstagram(true)} />
+        {on('youtube') && <GoogleMenuItems channel={channel} act={act} />}
+        {on('instagram') && (
+          <InstagramMenuItems channel={channel} act={act} onConnect={() => setConnectingInstagram(true)} />
+        )}
         {featureList.length > 0 && (
           <>
             <DropdownMenuSeparator />

@@ -136,6 +136,8 @@ def build(conn: sqlite3.Connection, now: int) -> list[ChannelSummary]:
     alerts = _launches(conn, now)
     no_comments = features.disabled_channels(conn, "comments_to_answer")
     no_emails = features.disabled_channels(conn, "unread_emails")
+    youtube = switch.network_on(conn, "youtube")
+    hidden = switch.hidden_channels(conn)
     found: list[ChannelSummary] = []
     for row in conn.execute(
         "SELECT id, name, email_alias, emails_unread FROM channels "
@@ -144,6 +146,10 @@ def build(conn: sqlite3.Connection, now: int) -> list[ChannelSummary]:
         if row["id"] in off:
             continue
         has_alias = bool((row["email_alias"] or "").strip())
+        emails = row["emails_unread"] if has_alias and row["id"] not in no_emails else None
+        # Nothing to say of a channel whose networks are all off, unless an email waits.
+        if row["id"] in hidden and not emails:
+            continue
         found.append(
             ChannelSummary(
                 id=row["id"],
@@ -155,9 +161,9 @@ def build(conn: sqlite3.Connection, now: int) -> list[ChannelSummary]:
                     if video["url"] not in {a["url"] for a in alerts.get(row["id"], [])}
                 ],
                 launches=alerts.get(row["id"], []),
-                comments=None if row["id"] in no_comments else 0,
+                comments=None if row["id"] in no_comments or not youtube else 0,
                 questions=0,
-                emails=(row["emails_unread"] if has_alias and row["id"] not in no_emails else None),
+                emails=emails,
             )
         )
     by_id = {channel.id: channel for channel in found}
@@ -196,6 +202,8 @@ def _launches(conn: sqlite3.Connection, now: int) -> dict[int, list[dict]]:
 
 def _growing(conn: sqlite3.Connection, channel_id: int, now: int) -> list[dict]:
     """The videos that gained the most views in the last 24 hours, rising ones first."""
+    if not switch.network_on(conn, "youtube"):
+        return []
     videos = []
     for row in conn.execute(
         "SELECT videos.platform_id, videos.title, videos.views_24h, videos.rising, "

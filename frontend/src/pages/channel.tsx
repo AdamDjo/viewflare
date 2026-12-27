@@ -10,6 +10,7 @@ import { ChannelGrowth } from '@/components/growth'
 import { ChannelMoney } from '@/components/money'
 import { Findings } from '@/components/findings'
 import { NetworkFigures } from '@/components/network-figures'
+import { NetworksOff } from '@/components/networks-off'
 import { PageTabs } from '@/components/page-tabs'
 import { FigureGrid, MomentCard, NetCard, ViewsCard } from '@/components/figure-cards'
 import { Button } from '@/components/ui/button'
@@ -19,7 +20,7 @@ import { api, type Channel, type ChannelSummary, type NetworkSummary, type Platf
 import { appHref, type Period } from '@/lib/filter'
 import { day, numbers, PLATFORM_LABELS } from '@/lib/format'
 import { adviceList } from '@/lib/findings'
-import { hasYouTube, instagramConnected, usePendingInstagram } from '@/lib/networks'
+import { canAddNetwork, useNetworkOn, usePendingInstagram } from '@/lib/networks'
 import { onSetupSignal } from '@/lib/setup-events'
 import type { Act } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
@@ -195,9 +196,12 @@ function Networks({ id, onAdd }: { id: number; onAdd: (channel: Channel) => void
   useEffect(() => onSetupSignal('channels', refresh), [refresh])
   const channels = state.status === 'success' ? state.data : []
   usePendingInstagram(channels, refresh)
+  const on = useNetworkOn()
   const channel = channels.find((item) => item.id === id)
   if (!channel) return null
-  const accounts = channel.accounts.filter((account) => !account.archived_at)
+  const linked = channel.accounts.filter((account) => !account.archived_at)
+  const accounts = linked.filter((account) => on(account.platform))
+  if (accounts.length === 0 && linked.length > 0) return <NetworksOff accounts={linked} />
   return (
     <div className="flex flex-col items-start gap-4">
       {accounts.length > 0 && (
@@ -207,7 +211,7 @@ function Networks({ id, onAdd }: { id: number; onAdd: (channel: Channel) => void
           ))}
         </ul>
       )}
-      {(!instagramConnected(channel) || !hasYouTube(channel)) && (
+      {canAddNetwork(channel, on) && (
         <Button variant="outline" onClick={() => onAdd(channel)}>
           <Plus aria-hidden="true" />
           Add a network

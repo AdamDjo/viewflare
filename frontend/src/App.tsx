@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { ActionNotices } from '@/components/action-notices'
 import { ApiStatus } from '@/components/api-status'
@@ -11,7 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { useFilter, useHash, type Filter } from '@/lib/filter'
-import { networksOf } from '@/lib/networks'
+import { networksOf, OffNetworks } from '@/lib/networks'
 import { channelId, useRoute, videoId, type RouteId } from '@/lib/routes'
 import { announceChannelsChanged, onInboxRead, onSetupSignal } from '@/lib/setup-events'
 import { useChannelActions } from '@/lib/use-channel-actions'
@@ -45,6 +45,13 @@ export default function App() {
   useEffect(() => reloadChannels(), [route, reloadChannels])
   useEffect(() => onSetupSignal('channels', reloadChannels), [reloadChannels])
   const channels = channelList.status === 'success' ? channelList.data : null
+  const loadNetworks = useCallback((signal: AbortSignal) => api.networks(signal), [])
+  const { state: networkList, refresh: reloadNetworks } = useRequest(loadNetworks, 60_000)
+  useEffect(() => onSetupSignal('channels', reloadNetworks), [reloadNetworks])
+  const off = useMemo(
+    () => new Set((networkList.status === 'success' ? networkList.data : []).filter((n) => !n.on).map((n) => n.id)),
+    [networkList],
+  )
   const loadCounts = useCallback((signal: AbortSignal) => api.inboxCounts(signal), [])
   const { state: counts, refresh: reloadCounts } = useRequest(loadCounts, 60_000)
   useEffect(() => reloadCounts(), [route, reloadCounts])
@@ -59,8 +66,10 @@ export default function App() {
     networks.length > 1 && requested.network && networks.includes(requested.network) ? requested.network : undefined
   const filter: Filter = { period: requested.period, channel, network }
   // Wait for the channel list before asking for one channel's or one network's figures.
+  // And for the switches of Settings, so nothing of a network that is off shows for a moment.
   const checking =
-    (requested.channel !== undefined || requested.network !== undefined) && channelList.status === 'loading'
+    networkList.status === 'loading' ||
+    ((requested.channel !== undefined || requested.network !== undefined) && channelList.status === 'loading')
   const open = channels?.find((channel) => channel.id === page)
   // Nothing to choose on a video, or on a channel that does not exist.
   const bar = video === undefined && !(route.id === 'channel' && !open) ? FILTERS[route.id] : undefined
@@ -84,6 +93,7 @@ export default function App() {
   }, [route, video, page])
 
   return (
+    <OffNetworks.Provider value={off}>
     <TooltipProvider>
       <a
         href="#main"
@@ -128,10 +138,10 @@ export default function App() {
             <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col">
             {video !== undefined ? (
               <VideoPage key={video} id={video} />
-            ) : route.id === 'settings' ? (
-              <SettingsPage />
             ) : checking ? (
               <Skeleton className="h-64 w-full" />
+            ) : route.id === 'settings' ? (
+              <SettingsPage />
             ) : route.id === 'overview' ? (
               <OverviewPage period={filter.period} network={filter.network} />
             ) : page !== undefined ? (
@@ -147,5 +157,6 @@ export default function App() {
         </SidebarInset>
       </SidebarProvider>
     </TooltipProvider>
+    </OffNetworks.Provider>
   )
 }

@@ -29,7 +29,7 @@ from email.header import decode_header
 from email.parser import BytesHeaderParser, HeaderParser
 from email.utils import getaddresses, parsedate_to_datetime
 
-from viewflare import features
+from viewflare import features, switch
 from viewflare.config import Settings
 
 FEATURE = "unread_emails"
@@ -221,7 +221,7 @@ def _channels(conn: sqlite3.Connection) -> list[dict]:
     off = features.disabled_channels(conn, FEATURE)
     channels = []
     for row in conn.execute(
-        "SELECT id, name, avatar_url, email_alias, emails_unread FROM channels "
+        f"SELECT id, name, {switch.avatar_sql(conn)}, email_alias, emails_unread FROM channels "
         "WHERE archived_at IS NULL ORDER BY created_at, id"
     ):
         alias = (row["email_alias"] or "").strip().lower()

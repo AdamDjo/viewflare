@@ -4,12 +4,13 @@ import { AccountLine } from '@/components/account-line'
 import { ChannelAvatar } from '@/components/channel-avatar'
 import { Missing, NetSubscribers, Trend } from '@/components/channel-figures'
 import { Figure, NetworkFigures } from '@/components/network-figures'
+import { NetworksOff } from '@/components/networks-off'
 import { Sparkline } from '@/components/sparkline'
 import { Card } from '@/components/ui/card'
 import { api, type Channel, type ChannelSummary, type Platform } from '@/lib/api'
 import { appHref } from '@/lib/filter'
 import { day, NETWORK, numbers, PLATFORM_LABELS } from '@/lib/format'
-import { usePendingInstagram } from '@/lib/networks'
+import { useNetworkOn, usePendingInstagram } from '@/lib/networks'
 import { onSetupSignal } from '@/lib/setup-events'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
@@ -120,8 +121,11 @@ export function ChannelList({ channels, period, network }: { channels: ChannelSu
 }
 
 function Accounts({ channel }: { channel: Channel | undefined }) {
+  const on = useNetworkOn()
   if (!channel) return null
-  const accounts = channel.accounts.filter((account) => !account.archived_at)
+  const linked = channel.accounts.filter((account) => !account.archived_at)
+  const accounts = linked.filter((account) => on(account.platform))
+  if (accounts.length === 0 && linked.length > 0) return <NetworksOff accounts={linked} />
   return (
     <ul className="flex flex-col gap-2 text-sm">
       {accounts.map((account) => (

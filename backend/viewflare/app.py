@@ -7,7 +7,7 @@ import dataclasses
 import re
 import sqlite3
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -120,6 +120,12 @@ class SwitchUpdate(BaseModel):
     on: bool
 
 
+class NetworkUpdate(BaseModel):
+    """Turn a network on (True) or off (False) for the whole app."""
+
+    on: bool
+
+
 class RpmRange(BaseModel):
     low: str = Field("", max_length=20)
     high: str = Field("", max_length=20)
@@ -203,7 +209,8 @@ def _list_channels(
     channels = [
         dict(row) | {"accounts": []}
         for row in conn.execute(
-            "SELECT id, name, email_alias, description, avatar_url, banner_url, archived_at, "
+            f"SELECT id, name, email_alias, description, {switch.avatar_sql(conn)}, "
+            f"{switch.avatar_sql(conn, 'banner_url')}, archived_at, "
             "off_at IS NOT NULL AS off "
             f"FROM channels WHERE {where} ORDER BY created_at, id",
             params,
@@ -361,8 +368,10 @@ def _video_channels(conn: sqlite3.Connection) -> list[dict]:
     YouTube account, or an Instagram or TikTok account with posts."""
     channels: dict[int, dict] = {}
     connections = studio.connection_states(conn)
+    off = switch.off_networks(conn)
     for row in conn.execute(
-        "SELECT channels.id AS channel_id, channels.name, channels.avatar_url, accounts.id, "
+        "SELECT channels.id AS channel_id, channels.name, "
+        f"{switch.avatar_sql(conn, 'channels.avatar_url')}, accounts.id, "
         "accounts.platform, accounts.handle, accounts.url, "
         # Instagram and TikTok keep the state of their refresh with their connection.
         "coalesce(accounts.videos_synced_at, (SELECT max(synced_at) FROM videos "
@@ -380,7 +389,9 @@ def _video_channels(conn: sqlite3.Connection) -> list[dict]:
         "accounts.id"
     ):
         account = dict(row)
-        if account["platform"] != "youtube" and not account["video_count"]:
+        if account["platform"] in off or (
+            account["platform"] != "youtube" and not account["video_count"]
+        ):
             continue
         account["google"] = connections.get(account["id"], {"connected": False})
         channel_id = account.pop("channel_id")
@@ -396,9 +407,12 @@ def _video_channels(conn: sqlite3.Connection) -> list[dict]:
 def _auto_refresh_status(conn: sqlite3.Connection, settings: Settings) -> dict:
     """Whether stats refresh on their own, how the last automatic run went, and the next one."""
     settings = connections.effective(conn, settings)
-    enabled = settings.auto_refresh and bool(settings.youtube_api_key)
+    youtube_on = switch.network_on(conn, "youtube")  # the refresh told of here is YouTube's
+    enabled = youtube_on and settings.auto_refresh and bool(settings.youtube_api_key)
     off_reason = None
-    if not settings.auto_refresh:
+    if not youtube_on:
+        pass
+    elif not settings.auto_refresh:
         off_reason = "VIEWFLARE_AUTO_REFRESH is off in the .env file."
     elif not settings.youtube_api_key:
         off_reason = "Add your YouTube key in Settings, under Connections."
@@ -628,6 +642,21 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         if origin is not None and urlparse(origin).netloc != request.headers.get("host", ""):
             raise _bad_request(None, "This request came from another web page.", status=403)
 
+    def need_network(conn: sqlite3.Connection, network: str, field: str | None = None) -> None:
+        """Refuse what would call a network that is off."""
+        if not switch.network_on(conn, network):
+            label = PLATFORM_LABELS[network]
+            raise _bad_request(field, f"{label} is turned off in Settings.", status=409)
+
+    def youtube_figures(build: Callable[[sqlite3.Connection], list]) -> dict:
+        """What one of the YouTube-only reads answers: no channel while YouTube is off."""
+        conn = connect(settings.db_path)
+        try:
+            conn.execute("BEGIN")  # Keep the figures of one answer in one snapshot.
+            return {"channels": build(conn) if switch.network_on(conn, "youtube") else []}
+        finally:
+            conn.close()
+
     api = APIRouter(prefix="/api")
     mail = emails.Reader()
 
@@ -701,11 +730,43 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
     @api.get("/features")
     def list_features() -> list[dict]:
-        """Every optional feature a channel can switch on or off."""
+        """Every optional feature a channel can switch on or off, of the networks in use."""
+        conn = connect(settings.db_path)
+        try:
+            youtube_on = switch.network_on(conn, "youtube")
+        finally:
+            conn.close()
         return [
             {"key": f.key, "label": f.label, "description": f.description}
             for f in features.REGISTRY.values()
+            if youtube_on or f.key in features.ANY_NETWORK
         ]
+
+    def _networks(conn: sqlite3.Connection) -> list[dict]:
+        off = switch.off_networks(conn)
+        return [{"id": n, "on": n not in off} for n in switch.switchable(conn)]
+
+    @api.get("/networks")
+    def list_networks() -> list[dict]:
+        """The networks Settings can turn on or off, and which are on."""
+        conn = connect(settings.db_path)
+        try:
+            return _networks(conn)
+        finally:
+            conn.close()
+
+    @api.put("/networks/{network}", dependencies=[Depends(same_site_only)])
+    def switch_network(
+        network: Literal["youtube", "instagram", "tiktok"], update: NetworkUpdate
+    ) -> list[dict]:
+        """Turn a network on or off for the whole app. Nothing is deleted."""
+        conn = connect(settings.db_path)
+        try:
+            if not switch.set_network(conn, network, update.on):
+                raise _bad_request(None, "Keep at least one network on.", status=409)
+            return _networks(conn)
+        finally:
+            conn.close()
 
     @api.get("/channels/{channel_id}/features")
     def get_channel_features(channel_id: int) -> dict[str, bool]:
@@ -796,6 +857,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 is None
             ):
                 raise _bad_request(None, "This channel no longer exists.", status=404)
+            need_network(conn, "youtube")
             try:
                 return {"url": studio.begin_connect(conn, current(conn), channel_id)}
             except studio.StudioError as exc:
@@ -808,6 +870,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         """Start Google sign-in to add a channel: Google's user picks which one."""
         conn = connect(settings.db_path)
         try:
+            need_network(conn, "youtube")
             try:
                 return {"url": studio.begin_connect_new(conn, current(conn))}
             except studio.StudioError as exc:
@@ -820,6 +883,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         """Forget a channel's Google connection and the Studio figures it fetched."""
         conn = connect(settings.db_path)
         try:
+            need_network(conn, "youtube")  # disconnecting tells Google
             studio.disconnect(conn, settings, channel_id)
             return {"connected": False}
         finally:
@@ -830,6 +894,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         """Ask Google for read-only revenue access on top of a channel's connection."""
         conn = connect(settings.db_path)
         try:
+            need_network(conn, "youtube")
             try:
                 return {"url": studio.begin_revenue(conn, current(conn), channel_id)}
             except studio.StudioError as exc:
@@ -870,12 +935,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     @api.get("/money")
     def get_money(channel_id: int | None = None, period: Literal["7", "28", "90"] = "28") -> dict:
         """Real or estimated revenue and Partner Program progress. Reads the database only."""
-        conn = connect(settings.db_path)
-        try:
-            conn.execute("BEGIN")  # Keep the figures of one answer in one snapshot.
-            return {"channels": money.build(conn, int(period), channel_id)}
-        finally:
-            conn.close()
+        return youtube_figures(lambda conn: money.build(conn, int(period), channel_id))
 
     @api.get("/google/callback", include_in_schema=False)
     def google_callback(state: str = "", code: str = "", error: str = "") -> RedirectResponse:
@@ -890,7 +950,8 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 "WHERE s.state = ? AND s.intent = 'revenue'",
                 (state,),
             ).fetchone()
-            if error or not code or not state:
+            # YouTube turned off since the sign-in started: drop it, without calling Google.
+            if error or not code or not state or not switch.network_on(conn, "youtube"):
                 # Drop the state if we know it, so an abandoned sign-in leaves nothing.
                 if state:
                     with conn:
@@ -1067,6 +1128,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         last_key_test[0] = now
         conn = connect(settings.db_path)
         try:
+            need_network(conn, "youtube", "api_key")
             if videos.quota_used(conn) >= videos.DAILY_QUOTA:
                 raise _bad_request(
                     "api_key", "The YouTube quota of today is used up. Try again tomorrow.", 429
@@ -1239,6 +1301,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     def _fetch_youtube(ref) -> youtube.YouTubeChannel:
         conn = connect(settings.db_path)
         try:
+            need_network(conn, "youtube", "youtube_url")
             api_key = current(conn).youtube_api_key
             if not api_key:
                 raise _bad_request(
@@ -1403,22 +1466,13 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
         Reads the database only: it never calls Google.
         """
-        conn = connect(settings.db_path)
-        try:
-            conn.execute("BEGIN")  # Keep the figures of one answer in one snapshot.
-            return {"channels": growth.build(conn, int(period), channel_id)}
-        finally:
-            conn.close()
+        return youtube_figures(lambda conn: growth.build(conn, int(period), channel_id))
 
     @api.get("/insights")
     def get_insights() -> dict:
         """Channel and video diagnoses from stored metrics, without calling any platform."""
-        conn = connect(settings.db_path)
-        try:
-            conn.execute("BEGIN")  # Keep channel membership and recorded figures in one snapshot.
-            return {"channels": insights.build(conn, int(datetime.now(UTC).timestamp()))}
-        finally:
-            conn.close()
+        now = int(datetime.now(UTC).timestamp())
+        return youtube_figures(lambda conn: insights.build(conn, now))
 
     @api.get("/retention")
     def list_retention(
@@ -1428,11 +1482,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
         Reads the database only: it never calls Google.
         """
-        conn = connect(settings.db_path)
-        try:
-            return {"channels": retention.list_curves(conn, video_id)}
-        finally:
-            conn.close()
+        return youtube_figures(lambda conn: retention.list_curves(conn, video_id))
 
     @api.get("/comments")
     def list_comments(video_id: int | None = None) -> dict:
@@ -1474,11 +1524,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
         Reads the database only: it never calls Google.
         """
-        conn = connect(settings.db_path)
-        try:
-            return {"channels": search_terms.list_by_channel(conn)}
-        finally:
-            conn.close()
+        return youtube_figures(search_terms.list_by_channel)
 
     @api.get("/changes")
     def list_changes(video_id: int | None = None) -> dict:
@@ -1487,11 +1533,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
         Reads the database only: it never spends API quota.
         """
-        conn = connect(settings.db_path)
-        try:
-            return {"channels": changes.list_by_channel(conn, video_id)}
-        finally:
-            conn.close()
+        return youtube_figures(lambda conn: changes.list_by_channel(conn, video_id))
 
     @api.get("/traffic")
     def list_traffic() -> dict:
@@ -1499,11 +1541,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
         Reads the database only: it never calls Google.
         """
-        conn = connect(settings.db_path)
-        try:
-            return {"channels": traffic.list_by_channel(conn)}
-        finally:
-            conn.close()
+        return youtube_figures(traffic.list_by_channel)
 
     @api.get("/videos")
     def list_videos(query: Annotated[VideoQuery, Query()]) -> dict:
@@ -1534,20 +1572,21 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         """Fetch every video's public stats from YouTube now, then list the newest."""
         conn = connect(settings.db_path)
         try:
-            api_key = current(conn).youtube_api_key
-            if not api_key:
-                raise _bad_request(
-                    None, "Add your YouTube key in Settings, under Connections.", status=400
-                )
-            try:
-                videos.refresh_youtube_videos(conn, api_key)
-            except videos.RefreshRunning as exc:
-                raise _bad_request(None, str(exc), status=409) from exc
-            studio.sync_all(conn, current(conn), force=True)  # errors are kept on the connection
-            traffic.sync_all(conn, current(conn), force=True)  # errors are kept per account
-            channel_analytics.sync_all(conn, current(conn), force=True)  # same
-            money.sync_all(conn, current(conn), force=True)  # same
-            comments.sync_all(conn, api_key)  # errors are kept on the account
+            if switch.network_on(conn, "youtube"):
+                api_key = current(conn).youtube_api_key
+                if not api_key:
+                    raise _bad_request(
+                        None, "Add your YouTube key in Settings, under Connections.", status=400
+                    )
+                try:
+                    videos.refresh_youtube_videos(conn, api_key)
+                except videos.RefreshRunning as exc:
+                    raise _bad_request(None, str(exc), status=409) from exc
+                studio.sync_all(conn, current(conn), force=True)  # errors: see the connection
+                traffic.sync_all(conn, current(conn), force=True)  # errors are kept per account
+                channel_analytics.sync_all(conn, current(conn), force=True)  # same
+                money.sync_all(conn, current(conn), force=True)  # same
+                comments.sync_all(conn, api_key)  # errors are kept on the account
             return _list_videos(conn, VideoQuery(), settings)
         finally:
             conn.close()

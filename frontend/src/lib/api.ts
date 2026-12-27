@@ -289,6 +289,9 @@ export type PublishingTime =
     }
 
 /** A channel of the shared filter. */
+/** A network Settings can turn on or off for the whole app. */
+export type NetworkState = { id: Platform; on: boolean }
+
 export type FilterChannel = {
   id: number
   name: string
@@ -795,6 +798,9 @@ export const api = {
   createChannel: (channel: NewChannel) => sendJson<Channel>('POST', '/channels', channel),
   updateChannel: (id: number, update: ChannelUpdate) => sendJson<Channel>('PATCH', `/channels/${id}`, update),
   /** Turn a channel on or off; its figures are recorded either way. */
+  networks: (signal?: AbortSignal) => getJson<NetworkState[]>('/networks', signal),
+  /** Turn a network on or off for the whole app; nothing is deleted. */
+  switchNetwork: (id: Platform, on: boolean) => sendJson<NetworkState[]>('PUT', `/networks/${id}`, { on }),
   switchChannel: (id: number, on: boolean) => sendJson<Channel>('PUT', `/channels/${id}/switch`, { on }),
   /** Every optional feature, as the API knows them. */
   features: (signal?: AbortSignal) => getJson<Feature[]>('/features', signal),

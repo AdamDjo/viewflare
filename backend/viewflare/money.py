@@ -200,6 +200,8 @@ def sync_all(
 ) -> list[str]:
     """Sync every connected, active account whose channel keeps "Money" and "Studio metrics"
     on. Without `force`, an account tried less than SYNC_EVERY ago is left alone."""
+    if not switch.network_on(conn, "youtube"):
+        return []
     if not settings.google_configured:
         return []
     off = features.disabled_channels(conn, FEATURE) | features.disabled_channels(

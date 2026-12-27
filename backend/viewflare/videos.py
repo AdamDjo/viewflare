@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from viewflare import changes, features, history, youtube
+from viewflare import changes, features, history, switch, youtube
 
 # The YouTube Data API gives each project 10,000 units a day, reset at midnight Pacific time.
 DAILY_QUOTA = 10_000
@@ -170,6 +170,8 @@ def refresh_youtube_videos(
         record_usage(conn, units)
 
     result = RefreshResult()
+    if not switch.network_on(conn, "youtube"):
+        return result
     if not _refresh_lock.acquire(blocking=False):
         raise RefreshRunning("Videos are already refreshing. Wait for it to finish.")
     try:

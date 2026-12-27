@@ -11,7 +11,7 @@ import re
 import sqlite3
 from datetime import UTC, datetime
 
-from viewflare import features, videos, youtube
+from viewflare import features, switch, videos, youtube
 
 FEATURE = "comments_to_answer"
 # The newest videos whose comments are read; older ones are mostly settled.
@@ -151,6 +151,8 @@ def sync_all(
 
     Returns the error of each account that failed; the others go on.
     """
+    if not switch.network_on(conn, "youtube"):
+        return []
     off = features.disabled_channels(conn, FEATURE)
     accounts = conn.execute(
         "SELECT accounts.id, accounts.channel_id, accounts.platform_id FROM accounts "
@@ -175,6 +177,8 @@ def counts(
 ) -> tuple[int, int]:
     """(comments to answer, of which questions) over the channels that have the feature on,
     or over one of them. `skip` leaves channels out, which the Inbox never does."""
+    if not switch.network_on(conn, "youtube"):
+        return 0, 0
     off = features.disabled_channels(conn, FEATURE) | skip
     marks = ",".join("?" * len(off))
     row = conn.execute(
@@ -191,6 +195,8 @@ def counts(
 
 def waiting(conn: sqlite3.Connection) -> int | None:
     """Comments to answer for the menu; None while no counted channel has been read."""
+    if not switch.network_on(conn, "youtube"):
+        return None
     off = features.disabled_channels(conn, FEATURE)
     read = conn.execute(
         "SELECT DISTINCT accounts.channel_id FROM accounts "
@@ -206,6 +212,8 @@ def waiting(conn: sqlite3.Connection) -> int | None:
 def list_by_channel(conn: sqlite3.Connection, video_id: int | None = None) -> list[dict]:
     """Every active channel with its comments to answer: questions first, then newest. With
     `video_id`, only the comments of that video are counted and listed."""
+    if not switch.network_on(conn, "youtube"):
+        return []
     off = features.disabled_channels(conn, FEATURE)
     channels: dict[int, dict] = {}
     for row in conn.execute(

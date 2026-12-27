@@ -16,7 +16,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
-from viewflare import features, google, studio
+from viewflare import features, google, studio, switch
 from viewflare.config import Settings
 from viewflare.vault import VaultError
 
@@ -170,6 +170,8 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
     Returns the error messages of the accounts that failed; the others go on. Without
     `force`, an account synced less than SYNC_EVERY ago is left alone.
     """
+    if not switch.network_on(conn, "youtube"):
+        return []
     if not settings.google_configured:
         return []
     off = features.disabled_channels(conn, FEATURE)

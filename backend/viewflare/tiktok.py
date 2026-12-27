@@ -13,7 +13,7 @@ import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 
-from viewflare import features, history, tiktok_api
+from viewflare import features, history, switch, tiktok_api
 from viewflare.config import Settings
 from viewflare.tiktok_api import TikTokError
 from viewflare.vault import Vault, VaultError
@@ -62,6 +62,11 @@ def configured(settings: Settings) -> bool:
     )
 
 
+def _require_on(conn: sqlite3.Connection) -> None:
+    if not switch.network_on(conn, "tiktok"):
+        raise ConnectError("TikTok is turned off in Settings.")
+
+
 def _require_configured(settings: Settings) -> Vault:
     if not configured(settings):
         raise ConnectError("Add TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET to the .env file.")
@@ -73,6 +78,7 @@ def _require_configured(settings: Settings) -> Vault:
 
 def begin_connect(conn: sqlite3.Connection, settings: Settings, channel_id: int | None) -> str:
     """TikTok's sign-in URL, for a channel or (without `channel_id`) for a new one."""
+    _require_on(conn)
     _require_configured(settings)
     if channel_id is not None:
         _need_open_channel(conn, channel_id)
@@ -120,6 +126,7 @@ def finish_connect(
     `connected`: an account the channel already had), the channel ID and the account ID.
     A refused sign-in stores nothing.
     """
+    _require_on(conn)
     vault = _require_configured(settings)
     with conn:  # single use, and atomic: two callbacks can't both take the same state
         row = conn.execute(
@@ -281,11 +288,12 @@ def disconnect(conn: sqlite3.Connection, settings: Settings, account_id: int) ->
 def states(conn: sqlite3.Connection) -> dict[int, dict]:
     """What the pages may show of each connected account, by account ID. Never a token."""
     paused = features.disabled_channels(conn, "video_stats")
+    off = not switch.network_on(conn, "tiktok")
     return {
         row["account_id"]: {
             "connected": True,
             "needs_reconnect": bool(row["needs_reconnect"]),
-            "paused": row["channel_id"] in paused,
+            "paused": off or row["channel_id"] in paused,
             "videos": row["videos"],
             "synced_at": row["synced_at"],
             "error": row["error"],
@@ -310,7 +318,7 @@ _ACTIVE = (
 
 
 def is_due(conn: sqlite3.Connection, settings: Settings, now: datetime) -> bool:
-    if not configured(settings):
+    if not configured(settings) or not switch.network_on(conn, "tiktok"):
         return False
     accounts = conn.execute(_ACTIVE).fetchall()
     if not accounts:
@@ -354,6 +362,8 @@ def sync_all(
         for row in conn.execute(_ACTIVE).fetchall():
             if account_id not in (None, row["account_id"]):
                 continue
+            if not switch.network_on(conn, "tiktok"):  # also when turned off mid-run
+                break
             try:
                 _sync_account(conn, settings, row)
                 continue

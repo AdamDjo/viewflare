@@ -7,7 +7,7 @@ from collections.abc import Callable
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from viewflare import tiktok
+from viewflare import switch, tiktok
 from viewflare.config import Settings
 from viewflare.db import connect
 
@@ -90,6 +90,9 @@ def tiktok_router(settings: Settings, local_only: Guard, same_site: Guard) -> AP
         """Forget a TikTok sign-in. The videos and their history stay."""
         conn = connect(settings.db_path)
         try:
+            if not switch.network_on(conn, "tiktok"):  # disconnecting tells TikTok
+                detail = {"field": None, "message": "TikTok is turned off in Settings."}
+                raise HTTPException(status_code=409, detail=detail)
             tiktok.disconnect(conn, settings, account_id)
             return {"connected": False}
         finally:

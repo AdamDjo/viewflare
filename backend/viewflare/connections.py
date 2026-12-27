@@ -14,7 +14,7 @@ import json
 import sqlite3
 from datetime import UTC, datetime
 
-from viewflare import discord, emails
+from viewflare import discord, emails, switch
 from viewflare.config import DEFAULT_IMAP_PORT, Settings
 from viewflare.vault import Vault, VaultError
 
@@ -217,7 +217,9 @@ def status(conn: sqlite3.Connection, base: Settings) -> dict:
         "youtube": youtube,
         "discord": _discord(conn, base, now, stored, lost),
         "channels": channels,
-        "setup": _setup(stored, youtube_from, google_from, channels),
+        "setup": _setup(stored, youtube_from, google_from, channels)
+        # The assistant sets up YouTube: it must not open by itself when that is off.
+        | ({} if switch.network_on(conn, "youtube") else {"nothing_set_up": False}),
     }
 
 
