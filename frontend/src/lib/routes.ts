@@ -46,6 +46,8 @@ function currentRoute(): Route {
  */
 function normalizeHash() {
   const [path, query = ''] = window.location.hash.split('?')
+  // The sign-in screen's own addresses: it reads them before the app shows.
+  if (path === '#/sign-in' || path.startsWith('#/invite/')) return
   const params = new URLSearchParams(query)
   const insights = /^#\/insights\/?$/.test(path)
   const channel = Number(params.get('channel'))

@@ -40,6 +40,8 @@ def main() -> None:
     settings = load_settings()  # also reads .env
     if not reload:
         require_database_url()
+    if problem := settings.accounts_problem():
+        raise SystemExit(f"ViewFlare cannot start: {problem}")
     print(f"ViewFlare API running on http://{settings.host}:{settings.port}/api")
     mode = "on: people sign in" if settings.accounts else "off: no sign-in, this computer only"
     print(f"Accounts mode is {mode}.")
