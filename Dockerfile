@@ -1,5 +1,5 @@
 # ViewFlare in a container. Run it with `docker compose up` (see "Install with Docker" in the
-# README): compose.yaml publishes the port on this computer only, which matters as there is no login.
+# README): compose.yaml publishes the port on this computer only, which matters without accounts.
 
 FROM node:24-alpine AS web
 WORKDIR /src/frontend

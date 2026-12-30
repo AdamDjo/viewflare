@@ -1,4 +1,6 @@
 # Set POSTGRES_PASSWORD in .env, run `docker compose up -d`, then open http://localhost:8000.
+# To open it at an address of your own, turn accounts mode on in .env (VIEWFLARE_ACCOUNTS,
+# VIEWFLARE_PUBLIC_URL and the others): see "Accounts" in the README.
 # See "Install with Docker" in the README.
 
 name: viewflare
@@ -20,7 +22,8 @@ services:
       VIEWFLARE_DATABASE_URL: postgresql://viewflare@db:5432/viewflare
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env, see .env.example}
       VIEWFLARE_LOCAL_ONLY: ${VIEWFLARE_LOCAL_ONLY:-on}
-    # This computer only. ViewFlare has no login: never remove 127.0.0.1.
+    # This computer only: never remove 127.0.0.1. A tunnel or a proxy on this computer reaches
+    # it there, with accounts mode on.
     ports:
       - "127.0.0.1:${VIEWFLARE_PORT:-8000}:${VIEWFLARE_PORT:-8000}"
     volumes:
