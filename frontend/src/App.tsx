@@ -16,6 +16,7 @@ import { channelId, isCalendar, useRoute, videoId, type RouteId } from '@/lib/ro
 import { announceChannelsChanged, onInboxRead, onSetupSignal } from '@/lib/setup-events'
 import { useChannelActions } from '@/lib/use-channel-actions'
 import { useRequest } from '@/lib/use-request'
+import { AccountPage } from '@/pages/account'
 import { CalendarPage } from '@/pages/calendar'
 import { ChannelPage } from '@/pages/channel'
 import { InboxPage } from '@/pages/inbox'
@@ -145,6 +146,8 @@ export default function App() {
               <Skeleton className="h-64 w-full" />
             ) : route.id === 'settings' ? (
               <SettingsPage />
+            ) : route.id === 'account' ? (
+              <AccountPage />
             ) : route.id === 'overview' ? (
               <OverviewPage period={filter.period} network={filter.network} />
             ) : page !== undefined ? (

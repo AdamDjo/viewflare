@@ -1,5 +1,5 @@
 import { useContext, useState } from 'react'
-import { LogOut } from 'lucide-react'
+import { LogOut, UserRound } from 'lucide-react'
 
 import { ChannelAvatar } from '@/components/channel-avatar'
 import {
@@ -10,15 +10,40 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar'
+import { SidebarMenuButton, SidebarMenuItem, useSidebar } from '@/components/ui/sidebar'
 import { api, toApiError } from '@/lib/api'
+import { appHref } from '@/lib/filter'
+import { ACCOUNT, useRoute } from '@/lib/routes'
 import { SignedInUser } from '@/lib/session'
 
-/** The signed-in person at the foot of the sidebar, with the way out. Nothing in local mode. */
+/**
+ * The signed-in person at the foot of the sidebar, with their account and the way out. In local
+ * mode nobody signs in: only the way to the account page.
+ */
 export function AccountMenu() {
   const user = useContext(SignedInUser)
   const [failure, setFailure] = useState<string | null>(null)
-  if (!user) return null
+  const route = useRoute()
+  const { setOpenMobile } = useSidebar()
+  const account = (
+    <a
+      href={appHref(ACCOUNT.path)}
+      aria-current={route.id === 'account' ? 'page' : undefined}
+      onClick={() => setOpenMobile(false)}
+    >
+      <UserRound aria-hidden="true" />
+      <span>{ACCOUNT.label}</span>
+    </a>
+  )
+  if (!user) {
+    return (
+      <SidebarMenuItem>
+        <SidebarMenuButton asChild tooltip={ACCOUNT.label} isActive={route.id === 'account'}>
+          {account}
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    )
+  }
   const name = user.name ?? user.email
 
   async function signOut() {
@@ -44,6 +69,7 @@ export function AccountMenu() {
         <DropdownMenuContent side="top" align="start" className="w-60">
           <DropdownMenuLabel className="truncate">{user.email}</DropdownMenuLabel>
           <DropdownMenuSeparator />
+          <DropdownMenuItem asChild>{account}</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void signOut()}>
             <LogOut aria-hidden="true" />
             Sign out

@@ -780,7 +780,26 @@ export type Invitation = { id: number; created_at: string; expires_at: string }
 
 export type InvitationList = { invitations: Invitation[] }
 
-export type Person = { id: number; email: string; name: string | null }
+export type Person = {
+  id: number
+  email: string
+  name: string | null
+  /** Only for a removed guest: when their data is erased. */
+  erased_at: string | null
+}
+
+/** Whether news by email is wanted, and when that was chosen. Nothing is sent yet. */
+export type News = { on: boolean; chosen_at: string | null }
+
+/** Something ViewFlare erased, without saying whose. */
+export type Erasure = {
+  kind: 'account' | 'guest' | 'sign_in'
+  outcome: 'erased' | 'revoked' | 'gave_up'
+  happened_at: string
+}
+
+/** `news` is null in local mode; only the owner is told of erasures. */
+export type MyAccount = { news: News | null; erasures: Erasure[] }
 
 const SIGNED_OUT = 'viewflare:signed-out'
 
@@ -836,6 +855,26 @@ export const api = {
   /** Start signing in: the Google address to send the browser to. */
   startSignIn: (invitation: string | null) => sendJson<{ url: string }>('POST', '/auth/google/start', { invitation }),
   signOut: () => sendJson<null>('POST', '/auth/sign-out', {}),
+  myAccount: (signal?: AbortSignal) => getJson<MyAccount>('/account', signal),
+  chooseNews: (on: boolean) => sendJson<News>('PUT', '/account/news', { on }),
+  signOutEverywhere: () => sendJson<null>('POST', '/account/sign-out-everywhere', {}),
+  deleteAccount: (confirm: string) => sendJson<null>('POST', '/account/delete', { confirm }),
+  /** The file with everything the person has, and the name to save it under. */
+  exportData: async (): Promise<{ file: Blob; name: string }> => {
+    let response: Response
+    try {
+      response = await fetch('/api/account/export', { method: 'POST' })
+    } catch {
+      throw new ApiError("Can't reach the ViewFlare API. Check that it is running, then try again.")
+    }
+    checkSignedIn(response)
+    if (!response.ok) {
+      const data = (await response.json().catch(() => null)) as { detail?: { message?: string } } | null
+      throw new ApiError(data?.detail?.message ?? 'The export failed. Try again.')
+    }
+    const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1]
+    return { file: await response.blob(), name: name ?? 'viewflare-export.json' }
+  },
   invitations: (signal?: AbortSignal) => getJson<InvitationList>('/invitations', signal),
   /** The link is only given here, once. */
   people: (signal?: AbortSignal) => getJson<{ people: Person[] }>('/people', signal),

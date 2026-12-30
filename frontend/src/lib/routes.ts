@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
-import { Clapperboard, Inbox, LayoutDashboard, Settings, Tv, type LucideIcon } from 'lucide-react'
+import { Clapperboard, Inbox, LayoutDashboard, Settings, Tv, UserRound, type LucideIcon } from 'lucide-react'
 
-export type RouteId = 'overview' | 'channel' | 'videos' | 'inbox' | 'settings'
+export type RouteId = 'overview' | 'channel' | 'videos' | 'inbox' | 'settings' | 'account'
 
 export type Route = { id: RouteId; path: string; label: string; icon: LucideIcon }
 
@@ -14,6 +14,9 @@ export const ROUTES: Route[] = [
 
 /** The page of one channel; the sidebar lists the channels themselves. */
 const CHANNEL: Route = { id: 'channel', path: '#/channels', label: 'Channel', icon: Tv }
+
+/** The person's own data; reached from their menu at the foot of the sidebar. */
+export const ACCOUNT: Route = { id: 'account', path: '#/account', label: 'My account', icon: UserRound }
 
 /** The video a `#/videos/<id>` address asks for. */
 export function videoId(hash: string): number | undefined {
@@ -37,6 +40,7 @@ function currentRoute(): Route {
   // `#/videos/12` is the page of one video, under Videos.
   if (videoId(path) !== undefined || isCalendar(path)) return ROUTES.find((route) => route.id === 'videos')!
   if (channelId(path) !== undefined) return CHANNEL
+  if (path === ACCOUNT.path) return ACCOUNT
   return ROUTES.find((route) => route.path === path) ?? ROUTES[0]
 }
 
