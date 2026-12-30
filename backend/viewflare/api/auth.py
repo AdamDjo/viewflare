@@ -1,0 +1,165 @@
+"""Signing in to ViewFlare and out, and the owner's invitations."""
+
+from __future__ import annotations
+
+from typing import Annotated
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from pydantic import BaseModel, Field
+
+from viewflare.accounts import attempts, invitations, sign_in, states
+from viewflare.accounts.sessions import Sessions
+from viewflare.accounts.users import CurrentUser
+from viewflare.api.deps import Context, SignedIn, bad_request
+from viewflare.core.db import open_db
+from viewflare.platforms.google_signin import GoogleSignIn, SignInError
+
+STATE_COOKIE = "viewflare_sign_in"
+
+
+class Start(BaseModel):
+    invitation: str | None = Field(default=None, max_length=200)
+
+
+def need_accounts(request: Request) -> None:
+    if not request.app.state.settings.accounts:
+        raise HTTPException(status_code=404, detail="Accounts mode is off.")
+
+
+def owner_only(request: Request, user: SignedIn) -> CurrentUser:
+    need_accounts(request)
+    if not user.is_owner:
+        raise bad_request(None, "Only the owner manages invitations.", status=403)
+    return user
+
+
+Owner = Annotated[CurrentUser, Depends(owner_only)]
+ACCOUNTS = [Depends(need_accounts)]
+
+
+def router(ctx: Context, sessions: Sessions) -> APIRouter:
+    settings = ctx.settings
+    api = APIRouter(prefix="/api")
+    secure = settings.address.startswith("https://")
+    state_cookie = ("__Host-" if secure else "") + STATE_COOKIE
+
+    def client(request: Request) -> str:
+        address = request.client.host if request.client else ""
+        if settings.behind_proxy:
+            # The proxy appends the address it saw; what comes before it, anyone can write.
+            forwarded = request.headers.get("x-forwarded-for", "").rsplit(",", 1)[-1].strip()
+            address = forwarded or address
+        return attempts.client_key(address)
+
+    def google() -> GoogleSignIn:
+        return GoogleSignIn(settings.sign_in_client_id, settings.sign_in_client_secret)
+
+    @api.get("/auth/session")
+    def session(request: Request) -> dict:
+        """Which mode the app is in, and who is signed in."""
+        if not settings.accounts:
+            return {"accounts": False, "user": None, "invitations": False}
+        token = request.cookies.get(sessions.cookie, "")
+        user = sessions.user(token)
+        if user is not None and not (user.is_owner or settings.dev_invitations):
+            user = None
+        return {
+            "accounts": True,
+            "user": user and {"email": user.email, "name": user.name, "is_owner": user.is_owner},
+            "invitations": settings.dev_invitations,
+        }
+
+    @api.post("/auth/google/start", dependencies=ACCOUNTS)
+    def start(body: Start, request: Request) -> Response:
+        """Begin signing in: the Google address to open."""
+        with open_db(settings.database_url) as conn:
+            if not attempts.count(conn, client(request)):
+                raise bad_request(None, "Too many attempts. Try again in 15 minutes.", status=429)
+            state, browser, verifier = states.create(conn, body.invitation)
+        url = google().authorization_url(settings.sign_in_redirect_uri, state, verifier)
+        response = JSONResponse({"url": url})
+        response.set_cookie(
+            state_cookie,
+            browser,
+            max_age=int(states.MAX_AGE.total_seconds()),
+            secure=secure,
+            httponly=True,
+            samesite="lax",
+        )
+        return response
+
+    @api.get("/auth/google/callback", include_in_schema=False, dependencies=ACCOUNTS)
+    def callback(
+        request: Request, state: str = "", code: str = "", error: str = ""
+    ) -> RedirectResponse:
+        """Where Google sends the browser back. Always ends on a fixed place of the app."""
+
+        def refused(reason: str) -> RedirectResponse:
+            response = RedirectResponse(f"/#/sign-in?{urlencode({'error': reason})}", 303)
+            response.delete_cookie(state_cookie, secure=secure, httponly=True, samesite="lax")
+            return response
+
+        with open_db(settings.database_url) as conn:
+            if not attempts.count(conn, client(request)):
+                return refused("too_many")
+            taken = states.take(conn, state, request.cookies.get(state_cookie, ""))
+        if taken is None:
+            return refused("failed")
+        if error or not code:
+            return refused("refused")
+        verifier, invitation_hash = taken
+        try:
+            identity = google().identity(code, settings.sign_in_redirect_uri, verifier)
+            token = sign_in.sign_in(
+                sessions,
+                settings,
+                subject=identity.subject,
+                email=identity.email,
+                email_verified=identity.email_verified,
+                name=identity.name,
+                invitation_hash=invitation_hash,
+                previous_token=request.cookies.get(sessions.cookie),
+            )
+        except SignInError:
+            return refused("failed")
+        except sign_in.Refused as exc:
+            return refused(exc.code)
+        response = RedirectResponse("/#/", 303)
+        for header, value in sessions.login_response(token).raw_headers:
+            if header == b"set-cookie":
+                response.raw_headers.append((header, value))
+        response.delete_cookie(state_cookie, secure=secure, httponly=True, samesite="lax")
+        return response
+
+    @api.post("/auth/sign-out", dependencies=ACCOUNTS)
+    def sign_out(request: Request) -> Response:
+        sessions.end(request.cookies.get(sessions.cookie, ""))
+        return sessions.logout_response()
+
+    @api.get("/invitations")
+    def list_invitations(user: Owner) -> dict:
+        with open_db(settings.database_url) as conn:
+            return {"enabled": settings.dev_invitations, "invitations": invitations.pending(conn)}
+
+    @api.post("/invitations")
+    def create_invitation(user: Owner) -> dict:
+        """A new invitation link. It is shown this once: only its hash is kept."""
+        if not settings.dev_invitations:
+            raise bad_request(
+                None, "Invitations open when each user's data is kept apart.", status=409
+            )
+        with open_db(settings.database_url) as conn:
+            made = invitations.create(conn, user.id)
+        link = f"{settings.address}/#/invite/{made['token']}"
+        return {"id": made["id"], "expires_at": made["expires_at"], "link": link}
+
+    @api.delete("/invitations/{invitation_id}")
+    def revoke_invitation(invitation_id: int, user: Owner) -> dict:
+        with open_db(settings.database_url) as conn:
+            if not invitations.revoke(conn, invitation_id):
+                raise bad_request(None, "This invitation is no longer open.", status=404)
+        return {"revoked": True}
+
+    return api

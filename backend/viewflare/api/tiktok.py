@@ -5,7 +5,8 @@ from __future__ import annotations
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import RedirectResponse
 
-from viewflare.api.deps import Context
+from viewflare.accounts.users import CurrentUser
+from viewflare.api.deps import Context, SignedIn
 from viewflare.channels import tiktok
 from viewflare.core import switch
 from viewflare.core.db import open_db
@@ -27,29 +28,33 @@ def router(ctx: Context) -> APIRouter:
                 "accounts": tiktok.states(conn),
             }
 
-    def _begin(channel_id: int | None) -> dict[str, str]:
+    def _begin(channel_id: int | None, user: CurrentUser) -> dict[str, str]:
         with open_db(settings.database_url) as conn:
             try:
-                return {"url": tiktok.begin_connect(conn, settings, channel_id)}
+                return {"url": tiktok.begin_connect(conn, settings, channel_id, user.id)}
             except tiktok.ConnectError as exc:
                 detail = {"field": None, "message": str(exc)}
                 raise HTTPException(status_code=400, detail=detail) from exc
 
     @api.post("/tiktok/connect", dependencies=[Depends(ctx.local_changes_only)])
-    def tiktok_connect_new() -> dict[str, str]:
+    def tiktok_connect_new(user: SignedIn) -> dict[str, str]:
         """Start TikTok sign-in to add a channel: returns the URL to open."""
-        return _begin(None)
+        return _begin(None, user)
 
     @api.post(
         "/channels/{channel_id}/tiktok/connect", dependencies=[Depends(ctx.local_changes_only)]
     )
-    def tiktok_connect(channel_id: int) -> dict[str, str]:
+    def tiktok_connect(channel_id: int, user: SignedIn) -> dict[str, str]:
         """Start TikTok sign-in for a channel: returns the URL to open."""
-        return _begin(channel_id)
+        return _begin(channel_id, user)
 
     @api.get("/tiktok/callback", include_in_schema=False)
     def tiktok_callback(
-        background: BackgroundTasks, state: str = "", code: str = "", error: str = ""
+        background: BackgroundTasks,
+        user: SignedIn,
+        state: str = "",
+        code: str = "",
+        error: str = "",
     ) -> RedirectResponse:
         """Where TikTok sends the browser back. Always ends on Settings with a fixed outcome
         word, so no text from the address ever reaches the page."""
@@ -57,12 +62,12 @@ def router(ctx: Context) -> APIRouter:
         with open_db(settings.database_url) as conn:
             if error or not code or not state:
                 if state:
-                    tiktok.cancel_connect(conn, state)
+                    tiktok.cancel_connect(conn, state, user.id)
                 outcome = "denied"
             else:
                 try:
                     outcome, channel_id, account_id = tiktok.finish_connect(
-                        conn, settings, state, code
+                        conn, settings, state, code, user.id
                     )
                     channel = f"&channel={channel_id}"
                     background.add_task(_first_sync, account_id)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,9 +14,13 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from viewflare import __version__
+from viewflare.accounts import users
+from viewflare.accounts.sessions import Sessions
 from viewflare.api import (
+    access,
     analytics,
     app_settings,
+    auth,
     channels,
     connections,
     google,
@@ -30,16 +33,10 @@ from viewflare.api import (
 )
 from viewflare.api.deps import Context
 from viewflare.channels import records
-from viewflare.core.config import LOOPBACK_HOSTS, Settings, load_settings
-from viewflare.core.db import init_db
+from viewflare.core.config import Settings, load_settings
+from viewflare.core.db import init_db, open_db
 from viewflare.core.vault import VaultError, load_or_create_key
 from viewflare.jobs import scheduler
-
-
-def _is_loopback_host_header(host: str) -> bool:
-    """Whether a Host header names this computer, with or without a port."""
-    return re.sub(r":\d+$", "", host).strip("[]") in LOOPBACK_HOSTS
-
 
 # Built by `npm run build` in frontend/; absent in a source checkout until then.
 WEB_DIR = Path(__file__).parent / "web"
@@ -47,6 +44,9 @@ WEB_DIR = Path(__file__).parent / "web"
 
 def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> FastAPI:
     settings = settings or load_settings()
+    problem = settings.accounts_problem()
+    if problem:
+        raise SystemExit(f"ViewFlare cannot start: {problem}")
     if not settings.secret_key:
         # No key in .env: keep one in a file of the data folder, created on first start.
         try:
@@ -58,6 +58,8 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         init_db(settings.database_url, dev_mode=settings.dev_mode)
+        with open_db(settings.database_url) as conn:
+            users.owner(conn)
         refresher = None
         if settings.auto_refresh:
             # Always started: Google and the mailbox can be set up in Settings later on.
@@ -77,6 +79,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         lifespan=lifespan,
         docs_url="/api/docs",
         redoc_url=None,
+        swagger_ui_oauth2_redirect_url=None,  # it would be a page outside /api
         openapi_url="/api/openapi.json",
     )
     app.state.settings = settings
@@ -85,25 +88,6 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     async def refused(request: Request, exc: records.Refused):
         error = {"field": exc.field, "message": exc.message}
         return JSONResponse({"detail": error}, status_code=exc.status)
-
-    @app.middleware("http")
-    async def this_computer_only(request: Request, call_next):
-        """On a local-only app, refuse an API call made under a foreign host name.
-
-        ViewFlare has no login: without this, a web site whose name is rebound to 127.0.0.1
-        could read the data. /api/health holds no data and stays open to healthchecks.
-        """
-        # The routed path: `request.url` is rebuilt from the Host header being checked.
-        path = request.scope["path"].removeprefix(request.scope.get("root_path", ""))
-        if (
-            settings.is_local_only
-            and (path == "/api" or path.startswith("/api/"))
-            and path != "/api/health"
-            and not _is_loopback_host_header(request.headers.get("host", ""))
-        ):
-            error = {"field": None, "message": "ViewFlare only answers on this computer."}
-            return JSONResponse({"detail": error}, status_code=403)
-        return await call_next(request)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError):
@@ -116,8 +100,12 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         ]
         return JSONResponse({"detail": errors}, status_code=422)
 
+    sessions = Sessions(settings)
+    app.add_middleware(access.Guard, settings=settings, sessions=sessions)
+
     ctx = Context(settings)
     app.include_router(system.health_router())
+    app.include_router(auth.router(ctx, sessions))
     for area in (
         tiktok,
         channels,

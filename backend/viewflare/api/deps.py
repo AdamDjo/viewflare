@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Annotated
 from urllib.parse import urlparse
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
+from starlette.datastructures import Headers
 
+from viewflare.accounts import users
 from viewflare.channels import connections
 from viewflare.core import switch
 from viewflare.core.config import Settings
@@ -16,6 +19,30 @@ from viewflare.core.db import Connection, open_db, snapshot
 def bad_request(field: str | None, message: str, status: int = 422) -> HTTPException:
     """An error the form can show next to the field it concerns."""
     return HTTPException(status_code=status, detail={"field": field, "message": message})
+
+
+def from_another_page(headers: Headers) -> bool:
+    """Whether a browser says this request comes from a page that is not the app's."""
+    if headers.get("sec-fetch-site") == "cross-site":
+        return True
+    origin = headers.get("origin")
+    return origin is not None and urlparse(origin).netloc != headers.get("host", "")
+
+
+def current_user(request: Request) -> users.CurrentUser:
+    """Who makes this request: the signed-in user, or the owner in local mode."""
+    user = getattr(request.state, "user", None)
+    if user is None:
+        settings = request.app.state.settings
+        if settings.accounts:  # the guard lets nobody else through
+            raise HTTPException(status_code=401, detail="Sign in to ViewFlare.")
+        with open_db(settings.database_url) as conn:
+            user = users.owner(conn)
+    return user
+
+
+# For a route's parameter: `user: SignedIn`.
+SignedIn = Annotated[users.CurrentUser, Depends(current_user)]
 
 
 class Context:
@@ -34,14 +61,11 @@ class Context:
         A browser's Origin must be the app itself; the Host of a local-only app is already
         checked for every API route.
         """
-        if request.headers.get("sec-fetch-site") == "cross-site":
-            raise bad_request(None, "This request came from another web page.", status=403)
-        origin = request.headers.get("origin")
-        if origin is not None and urlparse(origin).netloc != request.headers.get("host", ""):
+        if from_another_page(request.headers):
             raise bad_request(None, "This request came from another web page.", status=403)
 
     def local_changes_only(self, request: Request) -> None:
-        """Secrets are only entered on this computer: ViewFlare has no login to protect them."""
+        """Secrets are only entered on this computer: they are the whole server's."""
         self.same_site_only(request)
         if not self.settings.is_local_only:
             raise bad_request(

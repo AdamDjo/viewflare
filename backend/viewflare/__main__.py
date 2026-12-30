@@ -41,14 +41,12 @@ def main() -> None:
     if not reload:
         require_database_url()
     print(f"ViewFlare API running on http://{settings.host}:{settings.port}/api")
-    if not settings.is_local_only:
-        print(
-            f"Warning: VIEWFLARE_HOST={settings.host} makes ViewFlare reachable from other "
-            "devices, and it has no login yet. Keep it on 127.0.0.1 unless a password-protected "
-            "proxy sits in front of it."
-        )
+    mode = "on: people sign in" if settings.accounts else "off: no sign-in, this computer only"
+    print(f"Accounts mode is {mode}.")
+    # Forwarded addresses are only read by the app, when VIEWFLARE_BEHIND_PROXY says so.
+    options = {"host": settings.host, "port": settings.port, "proxy_headers": False}
     if not reload:
-        uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
+        uvicorn.run(create_app(settings), **options)
         return
     # Development: restart on code changes. Uvicorn needs an import string to do that.
     if sys.platform == "win32":
@@ -58,8 +56,7 @@ def main() -> None:
         factory=True,
         reload=True,
         reload_dirs=[str(Path(__file__).parent)],
-        host=settings.host,
-        port=settings.port,
+        **options,
     )
 
 

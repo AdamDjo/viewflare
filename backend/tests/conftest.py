@@ -94,6 +94,14 @@ def own_database(schema, monkeypatch, request):
 
     monkeypatch.setattr(db.Connection, "connect", only_test_databases)
 
+    connect_async = psycopg.AsyncConnection.connect
+
+    async def only_test_databases_async(conninfo, **options):  # accounts, through SQLAlchemy
+        assert conninfo.rsplit("/", 1)[-1].startswith(database.PREFIX), "not a test database"
+        return await connect_async(conninfo, **options)
+
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", only_test_databases_async)
+
 
 @pytest.fixture
 def empty_database():

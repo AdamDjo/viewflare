@@ -16,6 +16,9 @@ dependencies = [
     "python-dotenv>=1.0",
     # The PostgreSQL driver, with libpq included.
     "psycopg[binary]>=3.2",
+    # Accounts mode: sign in with Google. In maintenance mode, so always its latest version
+    # (15.0.5 or later: earlier 15.x had a CSRF flaw in OAuth).
+    "fastapi-users[oauth,sqlalchemy]>=15.0.5",
     # Encrypts the Google tokens kept in the database.
     "cryptography>=43",
     # Time zone data for the YouTube quota day; Linux and macOS ship their own.
