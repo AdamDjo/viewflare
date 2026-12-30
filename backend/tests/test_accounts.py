@@ -100,6 +100,7 @@ def rows(query, *params):
         ({"host": "0.0.0.0", "accounts": False}, "VIEWFLARE_ACCOUNTS"),
         ({"accounts": False, "public_url": ONLINE}, "VIEWFLARE_ACCOUNTS"),
         ({"host": "0.0.0.0"}, "VIEWFLARE_PUBLIC_URL"),
+        ({"host": "0.0.0.0", "public_url": "http://localhost:8000"}, "VIEWFLARE_PUBLIC_URL"),
         ({"public_url": "http://viewflare.example.com"}, "https"),
         ({"public_url": f"{ONLINE}/app"}, "no path"),
         ({"public_url": ONLINE}, "VIEWFLARE_DEV_ALLOW_INVITATIONS"),

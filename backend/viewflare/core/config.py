@@ -116,7 +116,7 @@ class Settings:
                     "other devices can reach it, so people must sign in: set "
                     "VIEWFLARE_ACCOUNTS=on (see .env.example)."
                 )
-            if not self.public_url:
+            if not self.public_url.startswith("https://"):
                 return "set VIEWFLARE_PUBLIC_URL to the https address people open."
             if self.dev_invitations:
                 return "VIEWFLARE_DEV_ALLOW_INVITATIONS is for development on this computer only."
