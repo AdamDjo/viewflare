@@ -1,8 +1,8 @@
 """The PostgreSQL database of this test run.
 
 The server is the development one (`npm run db`) unless VIEWFLARE_TEST_SERVER names another.
-The database is this process's own, so several runs never meet, and its name always starts
-with `viewflare_test_`: tests never touch the development data.
+The database is this process's own, so parallel workers and runs never meet. Its name always
+starts with `viewflare_test_`: tests never touch the development data.
 """
 
 import os
