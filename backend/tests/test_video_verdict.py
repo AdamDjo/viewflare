@@ -4,11 +4,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from viewflare import video_verdict as verdict
+from viewflare.analytics import video_verdict as verdict
 from viewflare.app import create_app
-from viewflare.config import Settings
-from viewflare.db import connect
-from viewflare.history import DAY, HOUR
+from viewflare.content.history import DAY, HOUR
+from viewflare.core.config import Settings
+from viewflare.core.db import connect
 
 LONG = verdict.Video(
     id=1,

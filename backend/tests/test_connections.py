@@ -9,11 +9,13 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
-from viewflare import connections, emails, scheduler
 from viewflare.app import create_app
-from viewflare.config import Settings
-from viewflare.db import connect, init_db
-from viewflare.vault import KEY_FILE_NAME, Vault, VaultError, load_or_create_key
+from viewflare.channels import connections
+from viewflare.core.config import Settings
+from viewflare.core.db import connect, init_db
+from viewflare.core.vault import KEY_FILE_NAME, Vault, VaultError, load_or_create_key
+from viewflare.inbox import emails
+from viewflare.jobs import scheduler
 
 # Built at runtime so secret scanners do not mistake test values for real ones.
 PASSWORD = "p" * 14
@@ -46,7 +48,7 @@ def check(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_cooldown(monkeypatch):
-    from viewflare import app as app_module
+    from viewflare.api import connections as app_module
 
     monkeypatch.setattr(app_module, "KEY_TEST_COOLDOWN_SECONDS", 0)
 
@@ -485,7 +487,7 @@ YT_KEY = "k" * 30
 @pytest.fixture
 def key_check(monkeypatch):
     """Replaces the one YouTube call: a reply, or an HTTP failure when `status` is set."""
-    from viewflare import youtube
+    from viewflare.platforms import youtube
 
     state = {"status": None, "calls": []}
 
@@ -633,7 +635,7 @@ def test_a_lost_key_also_flags_the_youtube_key(tmp_path, key_check):
 
 
 def test_key_tests_are_spaced_out(tmp_path, key_check, monkeypatch):
-    from viewflare import app as app_module
+    from viewflare.api import connections as app_module
 
     monkeypatch.setattr(app_module, "KEY_TEST_COOLDOWN_SECONDS", 60)
     with make_client(tmp_path) as client:
@@ -644,7 +646,7 @@ def test_key_tests_are_spaced_out(tmp_path, key_check, monkeypatch):
 
 
 def test_no_test_when_the_daily_quota_is_used_up(client, key_check):
-    from viewflare import videos
+    from viewflare.content import videos
 
     conn = connect(client.app.state.settings.db_path)
     videos.record_usage(conn, videos.DAILY_QUOTA)

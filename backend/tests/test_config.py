@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from viewflare.config import DEFAULT_DB_PATH, DEFAULT_HOST, DEFAULT_PORT, load_settings
+from viewflare.core.config import DEFAULT_DB_PATH, DEFAULT_HOST, DEFAULT_PORT, load_settings
 
 
 def test_defaults_when_nothing_is_set():

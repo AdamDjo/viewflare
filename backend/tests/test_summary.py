@@ -8,9 +8,9 @@ import pytest
 from test_overview import NOW, make_video
 from test_videos import LORE, add_channel, make_client
 
-from viewflare import channel_analytics, overview, verdict
-from viewflare.db import connect
-from viewflare.history import DAY
+from viewflare.analytics import channel_analytics, overview, verdict
+from viewflare.content.history import DAY
+from viewflare.core.db import connect
 
 END = date(2026, 6, 30)
 

@@ -3,8 +3,8 @@
 from fastapi.testclient import TestClient
 
 from viewflare.app import create_app
-from viewflare.config import Settings
-from viewflare.db import connect
+from viewflare.core.config import Settings
+from viewflare.core.db import connect
 
 
 def make_client(tmp_path) -> TestClient:

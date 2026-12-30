@@ -4,10 +4,11 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from fastapi.testclient import TestClient
 
-from viewflare import videos, youtube
 from viewflare.app import create_app
-from viewflare.config import Settings
-from viewflare.db import connect
+from viewflare.content import videos
+from viewflare.core.config import Settings
+from viewflare.core.db import connect
+from viewflare.platforms import youtube
 
 LORE = "UC" + "a" * 22
 RAID = "UC" + "b" * 22

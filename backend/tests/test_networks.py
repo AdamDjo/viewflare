@@ -5,8 +5,8 @@ from datetime import timedelta
 import pytest
 from test_switch import NOW, add_channel, client_for, iso, turn
 
-from viewflare.db import connect
-from viewflare.history import DAY, HOUR
+from viewflare.content.history import DAY, HOUR
+from viewflare.core.db import connect
 
 
 def add_network(

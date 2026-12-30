@@ -3,10 +3,11 @@ from datetime import datetime, timedelta
 from test_overview import NOW, iso, make_video
 from test_videos import LORE, RAID, add_channel, make_client
 
-from viewflare import features, insights
-from viewflare.db import connect
-from viewflare.history import DAY
-from viewflare.videos import QUOTA_TIMEZONE
+from viewflare.analytics import insights
+from viewflare.content.history import DAY
+from viewflare.content.videos import QUOTA_TIMEZONE
+from viewflare.core import features
+from viewflare.core.db import connect
 
 
 def _seed(conn, channel_id):

@@ -6,8 +6,10 @@ from test_discord import add_video, iso
 from test_discord import channels as channels  # noqa: F401 (pytest fixture)
 from test_overview import NOW, make_video
 
-from viewflare import discord, features, launches, overview
-from viewflare.history import DAY, HOUR
+from viewflare.analytics import launches, overview
+from viewflare.content.history import DAY, HOUR
+from viewflare.core import features
+from viewflare.jobs import discord
 
 
 def launch(video_id: int, days_ago: float, at_12h: int, **values) -> overview.Video:

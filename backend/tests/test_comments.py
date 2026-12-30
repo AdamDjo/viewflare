@@ -5,8 +5,11 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from test_videos import LORE, RAID, FakeYouTube, add_channel, make_client, video_item
 
-from viewflare import comments, overview, scheduler, youtube
-from viewflare.db import connect
+from viewflare.analytics import overview
+from viewflare.core.db import connect
+from viewflare.inbox import comments
+from viewflare.jobs import scheduler
+from viewflare.platforms import youtube
 
 
 def thread(comment_id, text, author="Fan", author_id="UCfan", replies=(), total=None, day="05"):

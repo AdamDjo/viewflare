@@ -9,8 +9,9 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from test_studio import SCOPE, FakeGoogle, client, seed, settings_for, sign_in
 
-from viewflare import google, money, partner
-from viewflare.db import connect
+from viewflare.analytics import money, partner
+from viewflare.core.db import connect
+from viewflare.platforms import google
 
 __all__ = ["client"]  # a fixture shared with the Studio tests
 

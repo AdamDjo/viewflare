@@ -3,8 +3,9 @@ import sqlite3
 import pytest
 from test_videos import LORE, RAID, add_channel, fake_youtube, make_client  # noqa: F401
 
-from viewflare import db, features, scheduler
-from viewflare.db import connect, init_db
+from viewflare.core import db, features
+from viewflare.core.db import connect, init_db
+from viewflare.jobs import scheduler
 
 
 def count_snapshots(path) -> int:
@@ -201,7 +202,7 @@ def test_a_disabled_channel_is_left_out_of_the_refresh_cost(tmp_path):
         lore = add_channel(tmp_path, "Lore", LORE)
         add_channel(tmp_path, "Raid", RAID)
         conn = connect(tmp_path / "viewflare.db")
-        from viewflare import videos
+        from viewflare.content import videos
 
         assert videos.refresh_cost(conn) == 6
         client.patch(f"/api/channels/{lore}/features", json={"features": {"video_stats": False}})

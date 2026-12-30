@@ -5,8 +5,10 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 import test_studio
 
-from viewflare import google, scheduler, search_terms
-from viewflare.db import connect
+from viewflare.analytics import search_terms
+from viewflare.core.db import connect
+from viewflare.jobs import scheduler
+from viewflare.platforms import google
 
 # The Studio tests' fake Google and app, shared as fixtures.
 client = test_studio.client

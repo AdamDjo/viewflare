@@ -49,7 +49,7 @@ migrations. A migration already recorded is never run twice. Never set it on a r
 
 ## Shared lists
 
-Keep additions to shared lists from colliding with other tickets. In `features.py`, add a new
+Keep additions to shared lists from colliding with other tickets. In `core/features.py`, add a new
 feature next to the entry it relates to, not at the end of `REGISTRY`.
 
 ## Releases

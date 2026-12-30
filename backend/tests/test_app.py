@@ -3,10 +3,10 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from viewflare import youtube
 from viewflare.app import create_app
-from viewflare.config import Settings
-from viewflare.db import connect
+from viewflare.core.config import Settings
+from viewflare.core.db import connect
+from viewflare.platforms import youtube
 
 CHANNEL_ID = "UC" + "x" * 22
 

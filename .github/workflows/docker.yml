@@ -15,7 +15,7 @@ on:
       - backend/viewflare/**
       - frontend/**
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, "feature/**"]
     paths:
       - Dockerfile
       - compose.yaml
