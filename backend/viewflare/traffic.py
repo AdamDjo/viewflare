@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 
 from viewflare import features, google, history, studio, switch
 from viewflare.config import Settings
+from viewflare.db import transaction
 from viewflare.vault import VaultError
 
 FEATURE = "traffic_sources"
@@ -121,7 +122,7 @@ def fetch(token: str, start_date: str, end_date: str, video: str | None) -> list
 def _store(conn: sqlite3.Connection, account_id: int, video: str, rows: list) -> None:
     """Replace the split of a video (or the channel). An empty answer keeps the stored
     split: Google sometimes answers nothing for a while, and that must not erase it."""
-    with conn:
+    with transaction(conn):
         if rows:
             conn.execute(
                 "DELETE FROM traffic_views WHERE account_id = ? AND video_platform_id = ?",
@@ -197,7 +198,7 @@ def _start(published_at: str) -> str:
 
 
 def _record(conn: sqlite3.Connection, account_id: int, error: str | None) -> None:
-    with conn:
+    with transaction(conn):
         conn.execute(
             "INSERT INTO traffic_syncs (account_id, synced_at, error) VALUES (?, ?, ?) "
             "ON CONFLICT (account_id) DO UPDATE SET error = excluded.error, "
@@ -235,7 +236,7 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
         except (google.GoogleError, VaultError, studio.StudioError) as exc:
             message = str(exc)
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
-                with conn:
+                with transaction(conn):
                     conn.execute(
                         "UPDATE google_connections SET needs_reconnect = 1 WHERE account_id = ?",
                         (row["id"],),

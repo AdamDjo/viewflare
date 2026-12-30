@@ -33,6 +33,7 @@ from viewflare import (
     switch,
 )
 from viewflare.config import Settings
+from viewflare.db import transaction
 
 FEATURE = "discord_summary"
 JOB = "discord"
@@ -371,7 +372,7 @@ def run_once(conn: sqlite3.Connection, settings: Settings, opener: Opener | None
     if not settings.discord_webhook_url:
         return
     now = datetime.now(UTC)
-    with conn:
+    with transaction(conn):
         conn.execute(
             "INSERT OR REPLACE INTO job_runs (job, started_at) VALUES (?, ?)", (JOB, _iso(now))
         )
@@ -383,7 +384,7 @@ def run_once(conn: sqlite3.Connection, settings: Settings, opener: Opener | None
     except Exception as exc:  # the schedule must survive anything
         log.exception("Discord summary failed")
         ok, message = False, f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
-    with conn:
+    with transaction(conn):
         conn.execute(
             "UPDATE job_runs SET finished_at = ?, ok = ?, message = ? WHERE job = ?",
             (_iso(datetime.now(UTC)), ok, message, JOB),

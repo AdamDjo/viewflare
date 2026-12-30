@@ -26,7 +26,7 @@ from viewflare import (
     videos,
 )
 from viewflare.config import Settings
-from viewflare.db import connect
+from viewflare.db import open_db, transaction
 
 INTERVAL = timedelta(hours=1)
 # How often the clock is checked. Short waits keep the schedule right after the computer sleeps.
@@ -71,7 +71,7 @@ def next_run_at(conn: sqlite3.Connection, now: datetime | None = None) -> dateti
 
 def mark_interrupted(conn: sqlite3.Connection) -> None:
     """Close a run left open by an app that stopped in the middle of it."""
-    with conn:
+    with transaction(conn):
         conn.execute(
             "UPDATE job_runs SET finished_at = ?, ok = 0, "
             "message = 'ViewFlare stopped before this refresh finished.' "
@@ -92,7 +92,7 @@ def _outcome(result: videos.RefreshResult) -> tuple[bool, str]:
 def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None = None) -> bool:
     """Refresh now and record how it went. False when another refresh is already running."""
     previous = last_run(conn)
-    with conn:
+    with transaction(conn):
         conn.execute(
             "INSERT OR REPLACE INTO job_runs (job, started_at) VALUES (?, ?)",
             (JOB, _iso(datetime.now(UTC))),
@@ -122,7 +122,7 @@ def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None =
                 message += f" Retention curves failed: {retention_errors[0]}"
     except videos.RefreshRunning:
         # Someone clicked "Refresh videos": put the record back and try again at the next tick.
-        with conn:
+        with transaction(conn):
             if previous is None:
                 conn.execute("DELETE FROM job_runs WHERE job = ?", (JOB,))
             else:
@@ -195,7 +195,7 @@ def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None =
         if schedule_errors:
             ok = False
             message += f" Scheduled videos failed: {schedule_errors[0]}"
-    with conn:
+    with transaction(conn):
         conn.execute(
             "UPDATE job_runs SET finished_at = ?, ok = ?, message = ? WHERE job = ?",
             (_iso(datetime.now(UTC)), ok, message, JOB),
@@ -214,11 +214,8 @@ class AutoRefresh:
         self._thread = threading.Thread(target=self._loop, name="auto-refresh", daemon=True)
 
     def start(self) -> None:
-        conn = connect(self.db_path)
-        try:
+        with open_db(self.db_path) as conn:
             mark_interrupted(conn)
-        finally:
-            conn.close()
         self._thread.start()
 
     def stop(self) -> None:
@@ -228,8 +225,7 @@ class AutoRefresh:
 
     def tick(self) -> None:
         """Refresh if the next automatic run is due."""
-        conn = connect(self.db_path)
-        try:
+        with open_db(self.db_path) as conn:
             now = datetime.now(UTC)
             # Google and the mailbox may have been set up in Settings since the last tick.
             settings = connections.effective(conn, self.settings) if self.settings else None
@@ -246,8 +242,6 @@ class AutoRefresh:
                 at = connections.summary_time(connections.read_stored(conn, self.settings))
                 if discord.is_due(conn, at, now):
                     discord.run_once(conn, settings)
-        finally:
-            conn.close()
 
     def _loop(self) -> None:
         delay = START_DELAY_SECONDS

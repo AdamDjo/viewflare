@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 
 from viewflare import features, google, switch, youtube
 from viewflare.config import Settings
+from viewflare.db import transaction
 from viewflare.vault import Vault, VaultError
 
 # Studio figures move once a day: sync a connection at most every few hours.
@@ -93,7 +94,7 @@ def _new_state(
     if into is not None:
         state = f"{state}{_INTO}{into}"
     now = int(_now().timestamp())
-    with conn:
+    with transaction(conn):
         conn.execute(
             "DELETE FROM google_oauth_states WHERE created_at < ?", (now - STATE_MAX_AGE_SECONDS,)
         )
@@ -164,7 +165,7 @@ def finish_connect(
     """
     vault = _require_configured(settings)
     now = int(_now().timestamp())
-    with conn:  # single use, and atomic: two callbacks can't both take the same state
+    with transaction(conn):  # single use, and atomic: two callbacks can't both take the same state
         row = conn.execute(
             "DELETE FROM google_oauth_states WHERE state = ? "
             "RETURNING account_id, intent, code_verifier, created_at",
@@ -223,7 +224,7 @@ def finish_connect(
     outcome = "connected"
     into = state.partition(_INTO)[2]
     channel_id = None
-    with conn:  # the channel (if new) and its connection are saved together
+    with transaction(conn):  # the channel (if new) and its connection are saved together
         if account is None and into:
             channel_id = int(into)
             account_id, outcome = _account_into(conn, channel_id, youtube.channel_from_item(picked))
@@ -286,7 +287,7 @@ def _finish_revenue(
         raise StudioError(str(exc)) from exc
     if owned != account["platform_id"]:
         raise StudioError("This Google account is not the owner of the channel.", "wrong_channel")
-    with conn:  # the sync state of the other figures is kept
+    with transaction(conn):  # the sync state of the other figures is kept
         updated = conn.execute(
             "UPDATE google_connections SET refresh_token = ?, access_token = ?, "
             "access_expires_at = ?, scope = ?, needs_reconnect = 0, studio_error = NULL "
@@ -421,7 +422,7 @@ def disconnect(conn: sqlite3.Connection, settings: Settings, channel_id: int) ->
         # A token that can't be read can't be revoked; it is deleted all the same.
         with contextlib.suppress(VaultError):
             google.revoke(Vault(settings.secret_key).decrypt(row["refresh_token"]))
-    with conn:
+    with transaction(conn):
         conn.execute("DELETE FROM google_connections WHERE account_id = ?", (account["id"],))
         conn.execute("DELETE FROM video_reach_days WHERE account_id = ?", (account["id"],))
         conn.execute(
@@ -472,14 +473,14 @@ def _access_token(conn: sqlite3.Connection, settings: Settings, vault: Vault, ro
         )
     except google.GoogleError as exc:
         if exc.needs_reconnect:
-            with conn:
+            with transaction(conn):
                 conn.execute(
                     "UPDATE google_connections SET needs_reconnect = 1, access_token = NULL, "
                     "studio_error = ? WHERE account_id = ?",
                     ("Google no longer accepts this connection. Connect again.", row["account_id"]),
                 )
         raise
-    with conn:
+    with transaction(conn):
         conn.execute(
             "UPDATE google_connections SET access_token = ?, access_expires_at = ?, "
             "refresh_token = coalesce(?, refresh_token) WHERE account_id = ?",
@@ -521,7 +522,7 @@ def _store_reach(conn: sqlite3.Connection, account_id: int, csv_text: str) -> No
     days = [
         (account_id, video, day, impressions, clicks) for video, day, impressions, clicks in parsed
     ]
-    with conn:
+    with transaction(conn):
         conn.executemany(
             "INSERT INTO video_reach_days "
             "(account_id, video_platform_id, day, impressions, clicks) "
@@ -535,7 +536,7 @@ def _sync_reach(conn: sqlite3.Connection, token: str, row) -> None:
     job_id = row["reporting_job_id"]
     if not job_id:
         job_id = google.ensure_reach_job(token)
-        with conn:
+        with transaction(conn):
             conn.execute(
                 "UPDATE google_connections SET reporting_job_id = ? WHERE account_id = ?",
                 (job_id, row["account_id"]),
@@ -544,7 +545,7 @@ def _sync_reach(conn: sqlite3.Connection, token: str, row) -> None:
     for report in google.list_reach_reports(token, job_id, row["reach_after"]):
         _store_reach(conn, row["account_id"], google.download_report(token, report["downloadUrl"]))
         newest = max(newest or "", report.get("createTime", ""))
-        with conn:
+        with transaction(conn):
             conn.execute(
                 "UPDATE google_connections SET reach_after = ? WHERE account_id = ?",
                 (newest, row["account_id"]),
@@ -589,7 +590,7 @@ def _source_rows(csv_text: str) -> dict[tuple[str, str, str], tuple[int, float]]
 def _store_source_reach(conn: sqlite3.Connection, account_id: int, csv_text: str) -> None:
     """Replace the days the report covers, so a report read twice or corrected counts once."""
     totals = _source_rows(csv_text)
-    with conn:
+    with transaction(conn):
         conn.executemany(
             "DELETE FROM video_reach_source_days WHERE account_id = ? AND day = ?",
             [(account_id, day) for day in {day for day, _, _ in totals}],
@@ -608,7 +609,7 @@ def _sync_source_reach(conn: sqlite3.Connection, token: str, account_id: int) ->
     A failure is kept on that job and never stops the other figures, except a connection
     Google no longer accepts, which the caller handles like anywhere else.
     """
-    with conn:
+    with transaction(conn):
         conn.execute(
             "INSERT OR IGNORE INTO reach_source_jobs (account_id) VALUES (?)", (account_id,)
         )
@@ -617,7 +618,7 @@ def _sync_source_reach(conn: sqlite3.Connection, token: str, account_id: int) ->
     ).fetchone()
 
     def keep(column: str, value: str | None) -> None:
-        with conn:
+        with transaction(conn):
             conn.execute(
                 f"UPDATE reach_source_jobs SET {column} = ? WHERE account_id = ?",
                 (value, account_id),
@@ -668,7 +669,7 @@ def _write_stats(conn: sqlite3.Connection, account_id: int, analytics: dict) -> 
         if duration is None and gained is None and percentage is None and impressions is None:
             continue  # Google has nothing yet for this video
         rows.append((video["id"], ctr, impressions, duration, percentage, gained, now))
-    with conn:
+    with transaction(conn):
         conn.executemany(
             "INSERT INTO video_studio_stats (video_id, ctr, impressions, avg_view_seconds, "
             "avg_view_percentage, subscribers_gained, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
@@ -732,7 +733,7 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
         except (google.GoogleError, VaultError, StudioError) as exc:
             message = str(exc)
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
-                with conn:
+                with transaction(conn):
                     conn.execute(
                         "UPDATE google_connections SET needs_reconnect = 1 WHERE account_id = ?",
                         (row["id"],),
@@ -742,14 +743,14 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
             log.exception("Studio sync failed")
             message = f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
         else:
-            with conn:
+            with transaction(conn):
                 conn.execute(
                     "UPDATE google_connections SET studio_synced_at = ?, studio_error = NULL "
                     "WHERE account_id = ?",
                     (_iso(_now()), row["id"]),
                 )
             continue
-        with conn:
+        with transaction(conn):
             conn.execute(
                 "UPDATE google_connections SET studio_error = ? WHERE account_id = ?",
                 (message, row["id"]),

@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 
 from viewflare import features, history, switch, tiktok_api
 from viewflare.config import Settings
+from viewflare.db import transaction
 from viewflare.tiktok_api import TikTokError
 from viewflare.vault import Vault, VaultError
 from viewflare.videos import REMOVED_KEPT_DAYS
@@ -84,7 +85,7 @@ def begin_connect(conn: sqlite3.Connection, settings: Settings, channel_id: int 
         _need_open_channel(conn, channel_id)
     state, verifier = tiktok_api.new_state()
     now = _now()
-    with conn:
+    with transaction(conn):
         conn.execute(
             "DELETE FROM tiktok_oauth_states WHERE created_at < ?", (now - STATE_MAX_AGE_SECONDS,)
         )
@@ -113,7 +114,7 @@ def _need_open_channel(conn: sqlite3.Connection, channel_id: int) -> None:
 
 def cancel_connect(conn: sqlite3.Connection, state: str) -> None:
     """Forget a sign-in the user gave up on."""
-    with conn:
+    with transaction(conn):
         conn.execute("DELETE FROM tiktok_oauth_states WHERE state = ?", (state,))
 
 
@@ -128,7 +129,7 @@ def finish_connect(
     """
     _require_on(conn)
     vault = _require_configured(settings)
-    with conn:  # single use, and atomic: two callbacks can't both take the same state
+    with transaction(conn):  # single use, and atomic: two callbacks can't both take the same state
         row = conn.execute(
             "DELETE FROM tiktok_oauth_states WHERE state = ? "
             "RETURNING channel_id, code_verifier, created_at",
@@ -157,7 +158,9 @@ def finish_connect(
         except TikTokError as exc:
             raise ConnectError(str(exc)) from None
         try:
-            with conn:  # the channel (if new), the account and its tokens are saved together
+            with transaction(
+                conn
+            ):  # the channel (if new), the account and its tokens are saved together
                 return _store_connection(conn, vault, row["channel_id"], profile, tokens)
         except sqlite3.IntegrityError:
             raise ConnectError("This account was just added elsewhere.", "in_use") from None
@@ -262,7 +265,7 @@ def _store_connection(
 
 def disconnect(conn: sqlite3.Connection, settings: Settings, account_id: int) -> None:
     """Forget the tokens, and ask TikTok to forget them too. The videos and history stay."""
-    with conn:
+    with transaction(conn):
         row = conn.execute(
             "DELETE FROM tiktok_connections WHERE account_id = ? "
             "RETURNING access_token, refresh_token, access_expires_at",
@@ -338,13 +341,13 @@ def is_due(conn: sqlite3.Connection, settings: Settings, now: datetime) -> bool:
 
 def run_once(conn: sqlite3.Connection, settings: Settings) -> None:
     """Refresh every connected account and record how it went."""
-    with conn:
+    with transaction(conn):
         conn.execute(
             "INSERT OR REPLACE INTO job_runs (job, started_at) VALUES (?, ?)",
             (JOB, _iso(datetime.now(UTC))),
         )
     errors = sync_all(conn, settings)
-    with conn:
+    with transaction(conn):
         conn.execute(
             "UPDATE job_runs SET finished_at = ?, ok = ?, message = ? WHERE job = ?",
             (_iso(datetime.now(UTC)), not errors, errors[0] if errors else None, JOB),
@@ -383,7 +386,7 @@ def sync_all(
                 log.error("TikTok refresh failed (%s)", type(exc).__name__)
                 error = f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
                 reconnect = False
-            with conn:
+            with transaction(conn):
                 conn.execute(
                     "UPDATE tiktok_connections SET error = ?, needs_reconnect = ? "
                     "WHERE account_id = ? AND connected_at = ?",
@@ -404,7 +407,7 @@ def _renew(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row) -> st
         vault.decrypt(row["refresh_token"]),
     )
     now = _now()
-    with conn:
+    with transaction(conn):
         saved = conn.execute(
             "UPDATE tiktok_connections SET access_token = ?, refresh_token = ?, "
             "access_expires_at = ?, refresh_expires_at = ?, scope = ? "
@@ -442,7 +445,7 @@ def _sync_account(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row
         videos = tiktok_api.list_videos(_renew(conn, settings, row))  # ended early
     now = datetime.now(UTC).replace(microsecond=0)
     _store(conn, account_id, videos, now, features.is_enabled(conn, channel_id, "stats_history"))
-    with conn:
+    with transaction(conn):
         conn.execute(
             "UPDATE tiktok_connections SET synced_at = ?, error = NULL "
             "WHERE account_id = ? AND connected_at = ?",
@@ -458,7 +461,7 @@ def _store(
     keep_history: bool,
 ) -> None:
     synced_at = _iso(now)
-    with conn:
+    with transaction(conn):
         conn.executemany(
             "INSERT INTO videos (account_id, platform_id, media_type, title, published_at, "
             "thumbnail_url, duration_seconds, views, likes, comments, shares, synced_at) "

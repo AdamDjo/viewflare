@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 
 from viewflare import features, google, studio, switch, verdict
 from viewflare.config import Settings
+from viewflare.db import transaction
 from viewflare.vault import VaultError
 
 FEATURE = "studio_metrics"
@@ -213,7 +214,7 @@ def _store_days(conn: sqlite3.Connection, account_id: int, rows: list[dict]) -> 
     """Replace the days Google answered about. A day missing from the answer keeps its rows:
     Google sometimes answers nothing for a while, and that must not erase them."""
     columns = ["day", "format", *METRICS.values()]
-    with conn:
+    with transaction(conn):
         conn.executemany(
             "DELETE FROM channel_analytics_days WHERE account_id = ? AND day = ?",
             [(account_id, day) for day in {row["day"] for row in rows}],
@@ -240,7 +241,7 @@ def _sync_formats(conn: sqlite3.Connection, token: str, account_id: int, end: st
     if start > end:
         return  # released today: Google has nothing yet
     formats = fetch_formats(token, [v["platform_id"] for v in videos], start, end)
-    with conn:
+    with transaction(conn):
         conn.executemany(
             "UPDATE videos SET format = ? WHERE account_id = ? AND platform_id = ?",
             [(found, account_id, video) for video, found in formats.items()],
@@ -274,7 +275,7 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
 
 def _record(conn: sqlite3.Connection, account_id: int, error: str | None) -> None:
     """Keep how the last sync went; `synced_at` moves only when a sync worked."""
-    with conn:
+    with transaction(conn):
         conn.execute(
             "INSERT INTO channel_analytics_syncs (account_id, synced_at, error) VALUES (?, ?, ?) "
             "ON CONFLICT (account_id) DO UPDATE SET error = excluded.error, "
@@ -312,7 +313,7 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
         except (google.GoogleError, VaultError, studio.StudioError) as exc:
             message = str(exc)
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
-                with conn:
+                with transaction(conn):
                     conn.execute(
                         "UPDATE google_connections SET needs_reconnect = 1 WHERE account_id = ?",
                         (row["id"],),

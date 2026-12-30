@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from viewflare.db import transaction
+
 
 def off_channels(conn: sqlite3.Connection) -> set[int]:
     """IDs of the channels that are off."""
@@ -53,7 +55,7 @@ def switchable(conn: sqlite3.Connection) -> list[str]:
 
 def set_network(conn: sqlite3.Connection, network: str, on: bool) -> bool:
     """Turn a network on or off. False when it is the last one on: that one stays."""
-    with conn:
+    with transaction(conn):
         conn.execute("BEGIN IMMEDIATE")  # two switches at once must not turn everything off
         off = off_networks(conn)
         if on:
