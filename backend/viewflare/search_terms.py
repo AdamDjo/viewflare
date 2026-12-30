@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 
 from viewflare import features, google, studio, switch
 from viewflare.config import Settings
+from viewflare.db import transaction
 from viewflare.vault import VaultError
 
 FEATURE = "search_terms"
@@ -73,7 +74,7 @@ def _store(conn: sqlite3.Connection, account_id: int, video: str, rows: list) ->
     """Replace the terms of a video (or the channel). An empty answer keeps a video's stored
     terms: Google sometimes answers nothing for a while, and that must not erase them. The
     channel's window moves, so an empty answer there means no search views lately."""
-    with conn:
+    with transaction(conn):
         if rows or video == CHANNEL:
             conn.execute(
                 "DELETE FROM search_terms WHERE account_id = ? AND video_platform_id = ?",
@@ -155,7 +156,7 @@ def _record(
     conn: sqlite3.Connection, account_id: int, error: str | None, *, synced: bool = True
 ) -> None:
     """Keep how the last sync went; `synced_at` moves only when a sync worked."""
-    with conn:
+    with transaction(conn):
         conn.execute(
             "INSERT INTO search_term_syncs (account_id, synced_at, error) VALUES (?, ?, ?) "
             "ON CONFLICT (account_id) DO UPDATE SET error = excluded.error, "
@@ -193,7 +194,7 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
         except (google.GoogleError, VaultError, studio.StudioError) as exc:
             message = str(exc)
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
-                with conn:
+                with transaction(conn):
                     conn.execute(
                         "UPDATE google_connections SET needs_reconnect = 1 WHERE account_id = ?",
                         (row["id"],),

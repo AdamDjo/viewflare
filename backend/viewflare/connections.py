@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 
 from viewflare import discord, emails, switch
 from viewflare.config import DEFAULT_IMAP_PORT, Settings
+from viewflare.db import transaction
 from viewflare.vault import Vault, VaultError
 
 SECRET_KEYS = {"google_client_secret", "imap_password", "youtube_api_key", "discord_webhook_url"}
@@ -89,7 +90,7 @@ def save(conn: sqlite3.Connection, settings: Settings, values: dict[str, str]) -
     if vault is None:
         raise SetupError("ViewFlare has no secret key to protect the values with.")
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    with conn:
+    with transaction(conn):
         for key, value in values.items():
             if key not in KEYS:
                 raise KeyError(key)
@@ -102,7 +103,7 @@ def save(conn: sqlite3.Connection, settings: Settings, values: dict[str, str]) -
 
 
 def forget(conn: sqlite3.Connection, keys: tuple[str, ...]) -> None:
-    with conn:
+    with transaction(conn):
         conn.executemany("DELETE FROM app_settings WHERE key = ?", [(key,) for key in keys])
 
 

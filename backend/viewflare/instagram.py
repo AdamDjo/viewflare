@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 
 from viewflare import features, history, instagram_api, switch
 from viewflare.config import Settings
+from viewflare.db import transaction
 from viewflare.instagram_api import InstagramError
 from viewflare.vault import Vault, VaultError
 from viewflare.videos import REMOVED_KEPT_DAYS
@@ -99,7 +100,7 @@ def connect(
         raise ConnectError(str(exc)) from None
     now = _iso(datetime.now(UTC))
     try:
-        with conn:
+        with transaction(conn):
             linked = (
                 []
                 if channel_id is None
@@ -218,7 +219,7 @@ def _check_free(
 
 def disconnect(conn: sqlite3.Connection, account_id: int) -> None:
     """Forget the token. The posts and their history stay."""
-    with conn:
+    with transaction(conn):
         conn.execute("DELETE FROM instagram_connections WHERE account_id = ?", (account_id,))
 
 
@@ -275,13 +276,13 @@ def is_due(conn: sqlite3.Connection, now: datetime) -> bool:
 
 def run_once(conn: sqlite3.Connection, settings: Settings) -> None:
     """Refresh every connected account and record how it went."""
-    with conn:
+    with transaction(conn):
         conn.execute(
             "INSERT OR REPLACE INTO job_runs (job, started_at) VALUES (?, ?)",
             (JOB, _iso(datetime.now(UTC))),
         )
     errors = sync_all(conn, settings)
-    with conn:
+    with transaction(conn):
         conn.execute(
             "UPDATE job_runs SET finished_at = ?, ok = ?, message = ? WHERE job = ?",
             (_iso(datetime.now(UTC)), not errors, errors[0] if errors else None, JOB),
@@ -322,7 +323,7 @@ def sync_all(
 
 
 def _fail(conn: sqlite3.Connection, account_id: int, error: str, reconnect: bool = False) -> None:
-    with conn:
+    with transaction(conn):
         conn.execute(
             "UPDATE instagram_connections SET error = ?, needs_reconnect = ? WHERE account_id = ?",
             (error, int(reconnect), account_id),
@@ -348,7 +349,7 @@ def _sync_account(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row
     )
     if error is None and _no_figures(conn, account_id):
         error = NO_FIGURES
-    with conn:
+    with transaction(conn):
         conn.execute(
             "UPDATE instagram_connections SET synced_at = ?, error = ? WHERE account_id = ?",
             (_iso(now), error, account_id),
@@ -418,7 +419,7 @@ def _store(
     keep_history: bool,
 ) -> None:
     synced_at = _iso(now)
-    with conn:
+    with transaction(conn):
         conn.executemany(
             "INSERT INTO videos (account_id, platform_id, media_type, title, published_at, "
             "thumbnail_url, likes, comments, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "

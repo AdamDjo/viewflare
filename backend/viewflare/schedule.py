@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 
 from viewflare import features, google, studio, switch, videos, youtube
 from viewflare.config import Settings
+from viewflare.db import transaction
 from viewflare.vault import Vault, VaultError
 
 FEATURE = "release_calendar"
@@ -118,7 +119,7 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
         return
     token = studio._access_token(conn, settings, vault, row)
     uploads, scheduled = _read(conn, token, account_id)
-    with conn:
+    with transaction(conn):
         conn.execute("DELETE FROM scheduled_videos WHERE account_id = ?", (account_id,))
         conn.executemany(
             "INSERT OR REPLACE INTO scheduled_videos (account_id, platform_id, title, "
@@ -157,7 +158,7 @@ def sync_all(conn: sqlite3.Connection, settings: Settings) -> list[str]:
         except (google.GoogleError, VaultError, studio.StudioError, videos.QuotaExceeded) as exc:
             message = str(exc)
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
-                with conn:
+                with transaction(conn):
                     conn.execute(
                         "UPDATE google_connections SET needs_reconnect = 1 WHERE account_id = ?",
                         (row["id"],),
@@ -167,7 +168,7 @@ def sync_all(conn: sqlite3.Connection, settings: Settings) -> list[str]:
             # The type only: the reply holds titles of videos that are not out.
             log.error("Scheduled videos sync failed (%s)", type(exc).__name__)
             message = f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
-        with conn:
+        with transaction(conn):
             conn.execute(
                 "INSERT INTO schedule_syncs (account_id, error) VALUES (?, ?) "
                 "ON CONFLICT (account_id) DO UPDATE SET error = excluded.error",

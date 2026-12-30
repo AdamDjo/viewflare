@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from viewflare import changes, features, history, switch, youtube
+from viewflare.db import transaction
 
 # The YouTube Data API gives each project 10,000 units a day, reset at midnight Pacific time.
 DAILY_QUOTA = 10_000
@@ -55,7 +56,7 @@ def quota_used(conn: sqlite3.Connection, platform: str = "youtube") -> int:
 
 def record_usage(conn: sqlite3.Connection, units: int, platform: str = "youtube") -> None:
     """Count units as spent, committed at once: a failed call still costs quota."""
-    with conn:
+    with transaction(conn):
         conn.execute(
             "INSERT INTO api_usage (platform, day, units) VALUES (?, ?, ?) "
             "ON CONFLICT (platform, day) DO UPDATE SET units = units + excluded.units",
@@ -80,7 +81,7 @@ def _store(
     now = datetime.now(UTC).replace(microsecond=0)
     synced_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     found = changes.find_changes(changes.known_values(conn, account_id), videos)
-    with conn:
+    with transaction(conn):
         conn.executemany(
             "INSERT INTO videos (account_id, platform_id, title, published_at, thumbnail_url, "
             "duration_seconds, views, likes, comments, synced_at) "
@@ -210,7 +211,7 @@ def refresh_youtube_videos(
                     if isinstance(exc, youtube.YouTubeError)
                     else "YouTube sent a reply ViewFlare does not understand."
                 )
-                with conn:
+                with transaction(conn):
                     conn.execute(
                         "UPDATE accounts SET videos_error = ? WHERE id = ?",
                         (message, account["id"]),
@@ -224,7 +225,7 @@ def refresh_youtube_videos(
                 account["channel_id"] not in no_history,
                 account["channel_id"] not in no_changes,
             )
-            with conn:
+            with transaction(conn):
                 conn.execute(
                     "UPDATE accounts SET subscribers = ? WHERE id = ?",
                     (subscribers[0], account["id"]),

@@ -18,6 +18,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from viewflare import channel_analytics, features, google, partner, studio, switch, verdict
 from viewflare.config import Settings
+from viewflare.db import transaction
 from viewflare.vault import VaultError
 
 FEATURE = "money"
@@ -125,7 +126,7 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
     wanted = conn.execute(
         "SELECT 1 FROM revenue_access WHERE account_id = ?", (account_id,)
     ).fetchone()
-    with conn:
+    with transaction(conn):
         conn.execute(
             "INSERT INTO money_syncs (account_id, tried_at) VALUES (?, ?) "
             "ON CONFLICT (account_id) DO UPDATE SET tried_at = excluded.tried_at",
@@ -145,13 +146,13 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
     except google.GoogleError as exc:
         failed = "Google did not send watch hours."
         log.warning("Watch hours failed (%s)", exc.status)
-        with conn:
+        with transaction(conn):
             conn.execute(
                 "UPDATE money_syncs SET watch_error = ? WHERE account_id = ?",
                 (failed, account_id),
             )
     else:
-        with conn:
+        with transaction(conn):
             conn.execute(
                 "UPDATE money_syncs SET watch_minutes = ?, short_views = ?, watch_error = NULL "
                 "WHERE account_id = ?",
@@ -173,7 +174,7 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
     else:
         # No row is no answer, never zero: what was stored stays.
         error = None if found else "Google has sent no revenue yet."
-        with conn:
+        with transaction(conn):
             conn.executemany(
                 "DELETE FROM revenue_days WHERE account_id = ? AND day = ?",
                 [(account_id, day) for day in {day for day, _, _ in found}],
@@ -183,7 +184,7 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
                 "(account_id, day, format, revenue, currency) VALUES (?, ?, ?, ?, ?)",
                 [(account_id, *entry, CURRENCY) for entry in found],
             )
-    with conn:
+    with transaction(conn):
         conn.execute(
             "UPDATE money_syncs SET revenue_error = ?, refused = ? WHERE account_id = ?",
             (error, refused, account_id),
@@ -271,7 +272,7 @@ def set_rpm(
         if low_value > high_value:
             raise RpmError(f"{kind}_high", "Below the low value.")
         rows.append((channel_id, kind, low_value, high_value, currency))
-    with conn:
+    with transaction(conn):
         conn.execute("DELETE FROM channel_rpm WHERE channel_id = ?", (channel_id,))
         conn.executemany(
             "INSERT INTO channel_rpm (channel_id, format, low, high, currency) "

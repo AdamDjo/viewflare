@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 
 from viewflare import features, google, history, launches, studio, switch
 from viewflare.config import Settings
+from viewflare.db import transaction
 from viewflare.history import DAY
 from viewflare.vault import VaultError
 
@@ -223,7 +224,7 @@ def _fetch_batch(conn: sqlite3.Connection, token: str, account_id: int, batch: l
             after = 0  # Google has later days of this video: no row means no views
         released = views.get((video.platform_id, release_day))
         rows.append((video.id, account_id, video.published, released, after))
-    with conn:
+    with transaction(conn):
         conn.executemany(
             "INSERT OR REPLACE INTO launch_history_days (video_id, account_id, published, "
             "release_day_views, next_day_views) VALUES (?, ?, ?, ?, ?)",
@@ -248,7 +249,7 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
 
 
 def _record(conn: sqlite3.Connection, account_id: int, error: str | None) -> None:
-    with conn:
+    with transaction(conn):
         conn.execute(
             "INSERT INTO launch_history_syncs (account_id, synced_at, error) VALUES (?, ?, ?) "
             "ON CONFLICT (account_id) DO UPDATE SET error = excluded.error, "
@@ -289,7 +290,7 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
         except (google.GoogleError, VaultError, studio.StudioError) as exc:
             message = str(exc)
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
-                with conn:
+                with transaction(conn):
                     conn.execute(
                         "UPDATE google_connections SET needs_reconnect = 1 WHERE account_id = ?",
                         (account_id,),

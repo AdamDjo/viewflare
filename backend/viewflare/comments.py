@@ -12,6 +12,7 @@ import sqlite3
 from datetime import UTC, datetime
 
 from viewflare import features, switch, videos, youtube
+from viewflare.db import transaction
 
 FEATURE = "comments_to_answer"
 # The newest videos whose comments are read; older ones are mostly settled.
@@ -65,7 +66,7 @@ def _store(
 ) -> None:
     """Replace the stored comments of the fetched videos, and drop those of videos that left
     the window. One transaction."""
-    with conn:
+    with transaction(conn):
         for video_id, threads in fetched.items():
             conn.execute(
                 "DELETE FROM comments_to_answer WHERE account_id = ? AND video_platform_id = ?",
@@ -131,13 +132,13 @@ def sync_account(conn: sqlite3.Connection, account: sqlite3.Row, api_key: str, b
             if isinstance(exc, youtube.YouTubeError)
             else "YouTube sent a reply ViewFlare does not understand."
         )
-        with conn:
+        with transaction(conn):
             conn.execute(
                 "UPDATE accounts SET comments_error = ? WHERE id = ?", (message, account["id"])
             )
         raise youtube.YouTubeError(message) from exc
     _store(conn, account["id"], fetched, window)
-    with conn:
+    with transaction(conn):
         conn.execute(
             "UPDATE accounts SET comments_synced_at = ?, comments_error = NULL WHERE id = ?",
             (datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), account["id"]),

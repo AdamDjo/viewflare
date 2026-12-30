@@ -31,6 +31,7 @@ from email.utils import getaddresses, parsedate_to_datetime
 
 from viewflare import features, switch
 from viewflare.config import Settings
+from viewflare.db import transaction
 
 FEATURE = "unread_emails"
 JOB = "emails"
@@ -232,7 +233,7 @@ def _channels(conn: sqlite3.Connection) -> list[dict]:
 
 def _store_counts(conn: sqlite3.Connection, counts: Counter, channels: list[dict]) -> None:
     now = _iso(datetime.now(UTC))
-    with conn:
+    with transaction(conn):
         conn.executemany(
             "UPDATE channels SET emails_unread = ?, emails_checked_at = ? WHERE id = ? "
             "AND lower(trim(email_alias)) = ?",  # not if the address changed meanwhile
@@ -341,7 +342,7 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, client_class=None) ->
         )
         if row["id"] not in off
     }
-    with conn:  # a channel whose alias was removed must not keep showing an old count
+    with transaction(conn):  # a channel whose alias was removed must not keep showing an old count
         conn.execute(
             "UPDATE channels SET emails_unread = NULL, emails_checked_at = NULL "
             "WHERE trim(coalesce(email_alias, '')) = ''"
@@ -350,7 +351,7 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, client_class=None) ->
         return False
     counts = count_unread(settings, set(channels.values()), client_class)
     now = _iso(datetime.now(UTC))
-    with conn:
+    with transaction(conn):
         conn.executemany(
             "UPDATE channels SET emails_unread = ?, emails_checked_at = ? WHERE id = ?",
             [(counts[alias], now, channel_id) for channel_id, alias in channels.items()],
@@ -379,7 +380,7 @@ def run_once(conn: sqlite3.Connection, settings: Settings) -> None:
     """Read the mailbox now and record the run like the other jobs. Silent when not set up."""
     if not settings.imap_configured:
         return
-    with conn:
+    with transaction(conn):
         conn.execute(
             "INSERT OR REPLACE INTO job_runs (job, started_at) VALUES (?, ?)",
             (JOB, _iso(datetime.now(UTC))),
@@ -392,7 +393,7 @@ def run_once(conn: sqlite3.Connection, settings: Settings) -> None:
     except Exception as exc:  # the schedule must survive anything
         log.exception("Unread email check failed")
         ok, message = False, f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
-    with conn:
+    with transaction(conn):
         conn.execute(
             "UPDATE job_runs SET finished_at = ?, ok = ?, message = ? WHERE job = ?",
             (_iso(datetime.now(UTC)), ok, message, JOB),

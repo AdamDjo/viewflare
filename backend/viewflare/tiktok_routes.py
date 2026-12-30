@@ -9,7 +9,7 @@ from fastapi.responses import RedirectResponse
 
 from viewflare import switch, tiktok
 from viewflare.config import Settings
-from viewflare.db import connect
+from viewflare.db import open_db
 
 Guard = Callable[[Request], None]
 
@@ -22,25 +22,20 @@ def tiktok_router(settings: Settings, local_only: Guard, same_site: Guard) -> AP
     @router.get("/tiktok", dependencies=[Depends(same_site)])
     def tiktok_status() -> dict:
         """Whether the app keys are set, the redirect URI to register, and each account."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             return {
                 "configured": tiktok.configured(settings),
                 "redirect_uri": settings.tiktok_redirect_uri,
                 "accounts": tiktok.states(conn),
             }
-        finally:
-            conn.close()
 
     def _begin(channel_id: int | None) -> dict[str, str]:
-        conn = connect(settings.db_path)
-        try:
-            return {"url": tiktok.begin_connect(conn, settings, channel_id)}
-        except tiktok.ConnectError as exc:
-            detail = {"field": None, "message": str(exc)}
-            raise HTTPException(status_code=400, detail=detail) from exc
-        finally:
-            conn.close()
+        with open_db(settings.db_path) as conn:
+            try:
+                return {"url": tiktok.begin_connect(conn, settings, channel_id)}
+            except tiktok.ConnectError as exc:
+                detail = {"field": None, "message": str(exc)}
+                raise HTTPException(status_code=400, detail=detail) from exc
 
     @router.post("/tiktok/connect", dependencies=[Depends(local_only)])
     def tiktok_connect_new() -> dict[str, str]:
@@ -58,9 +53,8 @@ def tiktok_router(settings: Settings, local_only: Guard, same_site: Guard) -> AP
     ) -> RedirectResponse:
         """Where TikTok sends the browser back. Always ends on Settings with a fixed outcome
         word, so no text from the address ever reaches the page."""
-        conn = connect(settings.db_path)
         channel = ""
-        try:
+        with open_db(settings.db_path) as conn:
             if error or not code or not state:
                 if state:
                     tiktok.cancel_connect(conn, state)
@@ -74,28 +68,20 @@ def tiktok_router(settings: Settings, local_only: Guard, same_site: Guard) -> AP
                     background.add_task(_first_sync, account_id)
                 except tiktok.ConnectError as exc:
                     outcome = exc.code
-        finally:
-            conn.close()
         return RedirectResponse(f"/#/settings?tiktok={outcome}{channel}", status_code=303)
 
     def _first_sync(account_id: int) -> None:
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             tiktok.sync_all(conn, settings, account_id)  # errors are kept on the account
-        finally:
-            conn.close()
 
     @router.delete("/accounts/{account_id}/tiktok", dependencies=[Depends(same_site)])
     def tiktok_disconnect(account_id: int) -> dict[str, bool]:
         """Forget a TikTok sign-in. The videos and their history stay."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             if not switch.network_on(conn, "tiktok"):  # disconnecting tells TikTok
                 detail = {"field": None, "message": "TikTok is turned off in Settings."}
                 raise HTTPException(status_code=409, detail=detail)
             tiktok.disconnect(conn, settings, account_id)
             return {"connected": False}
-        finally:
-            conn.close()
 
     return router

@@ -24,6 +24,7 @@ from urllib.parse import urlencode
 
 from viewflare import features, google, studio, switch
 from viewflare.config import Settings
+from viewflare.db import transaction
 from viewflare.vault import VaultError
 
 FEATURE = "studio_metrics"
@@ -91,7 +92,7 @@ def fetch(token: str, start_date: str, end_date: str, video: str) -> list[list[f
 def _store(conn: sqlite3.Connection, account_id: int, video: str, points: list) -> None:
     """Save a curve. An empty answer keeps the stored curve: Google sometimes answers
     nothing for a while, and that must not erase it."""
-    with conn:
+    with transaction(conn):
         conn.execute(
             "INSERT INTO retention_curves (account_id, video_platform_id, fetched_at, points) "
             "VALUES (?, ?, ?, ?) ON CONFLICT (account_id, video_platform_id) DO UPDATE SET "
@@ -154,7 +155,7 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
 
 
 def _record(conn: sqlite3.Connection, account_id: int, error: str | None) -> None:
-    with conn:
+    with transaction(conn):
         conn.execute(
             "INSERT INTO retention_syncs (account_id, synced_at, error) VALUES (?, ?, ?) "
             "ON CONFLICT (account_id) DO UPDATE SET error = excluded.error, "
@@ -192,7 +193,7 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
         except (google.GoogleError, VaultError, studio.StudioError) as exc:
             message = str(exc)
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
-                with conn:
+                with transaction(conn):
                     conn.execute(
                         "UPDATE google_connections SET needs_reconnect = 1 WHERE account_id = ?",
                         (row["id"],),

@@ -13,6 +13,8 @@ import logging
 import pkgutil
 import re
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -73,6 +75,23 @@ def connect(db_path: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
+
+
+@contextmanager
+def open_db(db_path: Path) -> Iterator[sqlite3.Connection]:
+    """A connection to the database, closed when the block ends."""
+    conn = connect(db_path)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Commit when the block succeeds, roll back when it raises. The connection stays open."""
+    with conn:
+        yield conn
 
 
 def applied_names(conn: sqlite3.Connection) -> set[str]:
@@ -159,11 +178,8 @@ def migrate(
 
 def init_db(db_path: Path, *, dev_mode: bool = False) -> None:
     """Create the database on first run and bring its schema up to date."""
-    conn = connect(db_path)
-    try:
+    with open_db(db_path) as conn:
         # Write-ahead logging, remembered by the database file: pages keep reading while a
         # refresh writes.
         conn.execute("PRAGMA journal_mode = WAL")
         migrate(conn, dev_mode=dev_mode)
-    finally:
-        conn.close()

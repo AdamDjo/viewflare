@@ -12,6 +12,8 @@ from collections import defaultdict
 from datetime import datetime
 from statistics import quantiles
 
+from viewflare.db import transaction
+
 HOUR = 3600
 DAY = 24 * HOUR
 
@@ -206,7 +208,7 @@ def update_metrics(conn: sqlite3.Connection, account_id: int, now: int) -> None:
                     score = round(views / typical, 2)
                     low, high = round(first / typical, 2), round(third / typical, 2)
         results.append((gained, is_rising(age, views, gained), score, peers, low, high, video_id))
-    with conn:
+    with transaction(conn):
         conn.executemany(
             "UPDATE videos SET views_24h = ?, rising = ?, score = ?, score_peers = ?, "
             "score_low = ?, score_high = ? WHERE id = ?",

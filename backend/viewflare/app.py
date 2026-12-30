@@ -50,7 +50,7 @@ from viewflare import (
     youtube,
 )
 from viewflare.config import LOOPBACK_HOSTS, Settings, load_settings
-from viewflare.db import connect, init_db
+from viewflare.db import init_db, open_db, transaction
 from viewflare.links import LinkError, parse_instagram, parse_tiktok, parse_youtube
 from viewflare.tiktok_routes import tiktok_router
 from viewflare.vault import VaultError, load_or_create_key
@@ -652,12 +652,9 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
     def youtube_figures(build: Callable[[sqlite3.Connection], list]) -> dict:
         """What one of the YouTube-only reads answers: no channel while YouTube is off."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             conn.execute("BEGIN")  # Keep the figures of one answer in one snapshot.
             return {"channels": build(conn) if switch.network_on(conn, "youtube") else []}
-        finally:
-            conn.close()
 
     api = APIRouter(prefix="/api")
     mail = emails.Reader()
@@ -669,11 +666,8 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     @api.get("/channels")
     def channels(include_archived: bool = False) -> list[dict]:
         """Channels with their accounts, oldest first. Archived ones only when asked for."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             return _list_channels(conn, include_archived=include_archived)
-        finally:
-            conn.close()
 
     @api.patch("/channels/{channel_id}")
     def update_channel(channel_id: int, update: ChannelUpdate) -> dict:
@@ -687,9 +681,8 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         alias = update.email_alias.strip() if update.email_alias is not None else None
         if alias and not _is_email(alias):
             raise _bad_request("email_alias", "This is not an email address.")
-        conn = connect(settings.db_path)
-        try:
-            with conn:
+        with open_db(settings.db_path) as conn:
+            with transaction(conn):
                 if (
                     conn.execute("SELECT 1 FROM channels WHERE id = ?", (channel_id,)).fetchone()
                     is None
@@ -711,15 +704,12 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                         (update.archived, channel_id),
                     )
             return _list_channels(conn, channel_id, include_archived=True)[0]
-        finally:
-            conn.close()
 
     @api.put("/channels/{channel_id}/switch", dependencies=[Depends(same_site_only)])
     def switch_channel(channel_id: int, update: SwitchUpdate) -> dict:
         """Turn a channel on or off. Its figures keep being recorded either way."""
-        conn = connect(settings.db_path)
-        try:
-            with conn:
+        with open_db(settings.db_path) as conn:
+            with transaction(conn):
                 if (
                     conn.execute("SELECT 1 FROM channels WHERE id = ?", (channel_id,)).fetchone()
                     is None
@@ -727,17 +717,12 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                     raise _bad_request(None, "This channel no longer exists.", status=404)
                 switch.set_on(conn, channel_id, update.on)
             return _list_channels(conn, channel_id, include_archived=True)[0]
-        finally:
-            conn.close()
 
     @api.get("/features")
     def list_features() -> list[dict]:
         """Every optional feature a channel can switch on or off, of the networks in use."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             youtube_on = switch.network_on(conn, "youtube")
-        finally:
-            conn.close()
         return [
             {"key": f.key, "label": f.label, "description": f.description}
             for f in features.REGISTRY.values()
@@ -751,38 +736,29 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     @api.get("/networks")
     def list_networks() -> list[dict]:
         """The networks Settings can turn on or off, and which are on."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             return _networks(conn)
-        finally:
-            conn.close()
 
     @api.put("/networks/{network}", dependencies=[Depends(same_site_only)])
     def switch_network(
         network: Literal["youtube", "instagram", "tiktok"], update: NetworkUpdate
     ) -> list[dict]:
         """Turn a network on or off for the whole app. Nothing is deleted."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             if not switch.set_network(conn, network, update.on):
                 raise _bad_request(None, "Keep at least one network on.", status=409)
             return _networks(conn)
-        finally:
-            conn.close()
 
     @api.get("/channels/{channel_id}/features")
     def get_channel_features(channel_id: int) -> dict[str, bool]:
         """Which features are on for a channel. A feature nobody switched is on."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             if (
                 conn.execute("SELECT 1 FROM channels WHERE id = ?", (channel_id,)).fetchone()
                 is None
             ):
                 raise _bad_request(None, "This channel no longer exists.", status=404)
             return features.enabled_for(conn, channel_id)
-        finally:
-            conn.close()
 
     @api.patch("/channels/{channel_id}/features")
     def update_channel_features(channel_id: int, update: FeatureUpdate) -> dict[str, bool]:
@@ -790,9 +766,8 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         unknown = sorted(set(update.features) - set(features.REGISTRY))
         if unknown:
             raise _bad_request("features", f"Unknown feature: {unknown[0]}.")
-        conn = connect(settings.db_path)
-        try:
-            with conn:
+        with open_db(settings.db_path) as conn:
+            with transaction(conn):
                 if (
                     conn.execute("SELECT 1 FROM channels WHERE id = ?", (channel_id,)).fetchone()
                     is None
@@ -800,8 +775,6 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                     raise _bad_request(None, "This channel no longer exists.", status=404)
                 features.set_enabled(conn, channel_id, update.features)
             return features.enabled_for(conn, channel_id)
-        finally:
-            conn.close()
 
     @api.patch("/accounts/{account_id}")
     def update_account(account_id: int, update: AccountUpdate) -> dict:
@@ -810,9 +783,8 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         The account row, found by its ID and keyed by (platform, platform_id), is never
         recreated, so every statistic recorded for it stays attached.
         """
-        conn = connect(settings.db_path)
-        try:
-            with conn:
+        with open_db(settings.db_path) as conn:
+            with transaction(conn):
                 if (
                     conn.execute("SELECT 1 FROM accounts WHERE id = ?", (account_id,)).fetchone()
                     is None
@@ -846,14 +818,11 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 (account_id,),
             ).fetchone()
             return dict(row)
-        finally:
-            conn.close()
 
     @api.post("/channels/{channel_id}/google/connect", dependencies=[Depends(same_site_only)])
     def google_connect(channel_id: int) -> dict[str, str]:
         """Start Google sign-in for a channel's YouTube account: returns the URL to open."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             if (
                 conn.execute("SELECT 1 FROM channels WHERE id = ?", (channel_id,)).fetchone()
                 is None
@@ -864,45 +833,34 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 return {"url": studio.begin_connect(conn, current(conn), channel_id)}
             except studio.StudioError as exc:
                 raise _bad_request(None, str(exc), status=400) from exc
-        finally:
-            conn.close()
 
     @api.post("/google/connect", dependencies=[Depends(same_site_only)])
     def google_connect_new() -> dict[str, str]:
         """Start Google sign-in to add a channel: Google's user picks which one."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             need_network(conn, "youtube")
             try:
                 return {"url": studio.begin_connect_new(conn, current(conn))}
             except studio.StudioError as exc:
                 raise _bad_request(None, str(exc), status=400) from exc
-        finally:
-            conn.close()
 
     @api.delete("/channels/{channel_id}/google", dependencies=[Depends(same_site_only)])
     def google_disconnect(channel_id: int) -> dict[str, bool]:
         """Forget a channel's Google connection and the Studio figures it fetched."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             need_network(conn, "youtube")  # disconnecting tells Google
             studio.disconnect(conn, settings, channel_id)
             return {"connected": False}
-        finally:
-            conn.close()
 
     @api.post("/channels/{channel_id}/revenue/connect", dependencies=[Depends(same_site_only)])
     def revenue_connect(channel_id: int) -> dict[str, str]:
         """Ask Google for read-only revenue access on top of a channel's connection."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             need_network(conn, "youtube")
             try:
                 return {"url": studio.begin_revenue(conn, current(conn), channel_id)}
             except studio.StudioError as exc:
                 raise _bad_request(None, str(exc), status=400) from exc
-        finally:
-            conn.close()
 
     def _need_channel(conn: sqlite3.Connection, channel_id: int) -> None:
         if conn.execute("SELECT 1 FROM channels WHERE id = ?", (channel_id,)).fetchone() is None:
@@ -910,17 +868,13 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
     @api.get("/channels/{channel_id}/rpm")
     def get_rpm(channel_id: int) -> dict:
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             _need_channel(conn, channel_id)
             return money.typed_rpm(conn, channel_id)
-        finally:
-            conn.close()
 
     @api.put("/channels/{channel_id}/rpm", dependencies=[Depends(same_site_only)])
     def put_rpm(channel_id: int, update: RpmUpdate) -> dict:
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             _need_channel(conn, channel_id)
             ranges = {
                 kind: (value.low, value.high)
@@ -931,8 +885,6 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             except money.RpmError as exc:
                 raise _bad_request(exc.field, str(exc)) from exc
             return money.typed_rpm(conn, channel_id)
-        finally:
-            conn.close()
 
     @api.get("/money")
     def get_money(channel_id: int | None = None, period: Literal["7", "28", "90"] = "28") -> dict:
@@ -943,9 +895,8 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     def google_callback(state: str = "", code: str = "", error: str = "") -> RedirectResponse:
         """Where Google sends the browser back. Always ends on Settings with a fixed outcome
         word, so no text from the address ever reaches the page."""
-        conn = connect(settings.db_path)
         added_to = None
-        try:
+        with open_db(settings.db_path) as conn:
             revenue = conn.execute(
                 "SELECT accounts.id, accounts.channel_id FROM google_oauth_states s "
                 "JOIN accounts ON accounts.id = s.account_id "
@@ -956,7 +907,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             if error or not code or not state or not switch.network_on(conn, "youtube"):
                 # Drop the state if we know it, so an abandoned sign-in leaves nothing.
                 if state:
-                    with conn:
+                    with transaction(conn):
                         conn.execute("DELETE FROM google_oauth_states WHERE state = ?", (state,))
                 # Google answers access_denied both when the user says no and when the project
                 # is still in Testing: say so, as the second is the common one at setup.
@@ -975,8 +926,6 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                             )
                 except studio.StudioError as exc:
                     outcome = exc.code
-        finally:
-            conn.close()
         if revenue is not None:  # back to where it was asked from
             return RedirectResponse(
                 f"/#/channels/{revenue['channel_id']}?tab=money&revenue={outcome}",
@@ -1018,8 +967,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     def _connect_instagram(
         channel_id: int | None, body: InstagramToken, background: BackgroundTasks
     ) -> dict:
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             if channel_id is not None:
                 _need_channel(conn, channel_id)
             try:
@@ -1031,47 +979,33 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             except instagram.ConnectError as exc:
                 raise _bad_request("token", str(exc)) from exc
             channel = _list_channels(conn, channel_id)
-        finally:
-            conn.close()
         for account_id in account_ids:
             background.add_task(_first_instagram_sync, account_id)
         return {"connected": True, "channel": channel[0] if channel else None}
 
     def _first_instagram_sync(account_id: int) -> None:
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             instagram.sync_all(conn, current(conn), account_id)  # errors are kept per account
-        finally:
-            conn.close()
 
     @api.delete("/accounts/{account_id}/instagram", dependencies=[Depends(same_site_only)])
     def instagram_disconnect(account_id: int) -> dict[str, bool]:
         """Forget an Instagram token. The posts and their history stay."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             instagram.disconnect(conn, account_id)
             return {"connected": False}
-        finally:
-            conn.close()
 
     @api.get("/connections", dependencies=[Depends(same_site_only)])
     def get_connections() -> dict:
         """State and non-secret fields of Google and the mailbox. Never a secret."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             return _connections(conn)
-        finally:
-            conn.close()
 
     def _save_google(client_id: str, client_secret: str) -> dict:
         _not_from_env(connections.google_source(settings))
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             values = {"google_client_id": client_id, "google_client_secret": client_secret}
             connections.save(conn, settings, values)
             return _connections(conn)
-        finally:
-            conn.close()
 
     @api.put("/connections/google", dependencies=[Depends(local_changes_only)])
     def put_google(client: GoogleClient) -> dict:
@@ -1107,12 +1041,9 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     def delete_google() -> dict:
         """Forget the Google client saved in the app. Channels must be connected again."""
         _not_from_env(connections.google_source(settings))
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             connections.forget(conn, connections.GOOGLE_KEYS)
             return _connections(conn)
-        finally:
-            conn.close()
 
     # When a key was last tested: one test every few seconds at most.
     last_key_test = [float("-inf")]
@@ -1129,8 +1060,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         if now - last_key_test[0] < KEY_TEST_COOLDOWN_SECONDS:
             raise _bad_request("api_key", "Wait a few seconds, then try again.", status=429)
         last_key_test[0] = now
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             need_network(conn, "youtube", "api_key")
             if videos.quota_used(conn) >= videos.DAILY_QUOTA:
                 raise _bad_request(
@@ -1146,36 +1076,27 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             except connections.SetupError as exc:
                 raise _bad_request("api_key", str(exc), status=400) from exc
             return _connections(conn)
-        finally:
-            conn.close()
 
     @api.delete("/connections/youtube", dependencies=[Depends(local_changes_only)])
     def delete_youtube() -> dict:
         """Forget the YouTube key saved in the app."""
         _not_from_env("env" if settings.youtube_api_key else None)
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             connections.forget(conn, connections.YOUTUBE_KEYS)
             return _connections(conn)
-        finally:
-            conn.close()
 
     @api.post("/connections/setup/apis", dependencies=[Depends(local_changes_only)])
     def post_apis_enabled() -> dict:
         """The user says the three Google APIs are turned on (step 1 of the assistant)."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             connections.save(conn, settings, {connections.APIS_FLAG: "1"})
             return _connections(conn)
-        finally:
-            conn.close()
 
     @api.post("/connections/mailbox", dependencies=[Depends(local_changes_only)])
     def post_mailbox(login: MailboxLogin) -> dict:
         """Test the mailbox (sign in, open INBOX read-only) and save it when that works."""
         _not_from_env(connections.imap_source(settings))
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             try:
                 user, host, port = connections.clean_mailbox(login.user, login.host, login.port)
             except connections.SetupError as exc:
@@ -1208,30 +1129,24 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                     "imap_password": password,
                 },
             )
-            with conn:  # read the mailbox again soon, and drop an old error
+            with transaction(conn):  # read the mailbox again soon, and drop an old error
                 conn.execute("DELETE FROM job_runs WHERE job = ?", (emails.JOB,))
             return _connections(conn)
-        finally:
-            conn.close()
 
     @api.delete("/connections/mailbox", dependencies=[Depends(local_changes_only)])
     def delete_mailbox() -> dict:
         """Forget the mailbox saved in the app."""
         _not_from_env(connections.imap_source(settings))
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             connections.forget(conn, connections.IMAP_KEYS)
-            with conn:
+            with transaction(conn):
                 conn.execute("DELETE FROM job_runs WHERE job = ?", (emails.JOB,))
             return _connections(conn)
-        finally:
-            conn.close()
 
     @api.put("/connections/discord", dependencies=[Depends(local_changes_only)])
     def put_discord(setup: DiscordSetup) -> dict:
         """Save the webhook URL and the time of the daily summary. Sends nothing."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             try:
                 time_of_day = discord.clean_time(setup.time)
             except discord.SetupError as exc:
@@ -1247,29 +1162,23 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 raise _bad_request("webhook_url", "Paste the webhook URL copied from Discord.")
             connections.save(conn, settings, values)
             return _connections(conn)
-        finally:
-            conn.close()
 
     @api.delete("/connections/discord", dependencies=[Depends(local_changes_only)])
     def delete_discord() -> dict:
         """Forget the Discord webhook saved in the app: no more daily summary."""
         _not_from_env("env" if settings.discord_webhook_url else None)
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             connections.forget(conn, ("discord_webhook_url",))
-            with conn:
+            with transaction(conn):
                 conn.execute("DELETE FROM job_runs WHERE job = ?", (discord.JOB,))
             return _connections(conn)
-        finally:
-            conn.close()
 
     last_discord_test = [float("-inf")]
 
     @api.post("/connections/discord/test", dependencies=[Depends(local_changes_only)])
     def test_discord(test: DiscordTest) -> dict[str, bool]:
         """Send today's summary now, marked as a test, to the typed or the saved webhook."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             if test.webhook_url.strip():
                 try:
                     url = discord.clean_webhook(test.webhook_url)
@@ -1289,21 +1198,15 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             except discord.DiscordError as exc:
                 raise _bad_request(None, str(exc), status=400) from exc
             return {"sent": True}
-        finally:
-            conn.close()
 
     @api.get("/summary")
     def get_summary() -> dict:
         """Today's summary, the same one Discord gets. Reads the database only."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             return discord.preview(conn)
-        finally:
-            conn.close()
 
     def _fetch_youtube(ref) -> youtube.YouTubeChannel:
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             need_network(conn, "youtube", "youtube_url")
             api_key = current(conn).youtube_api_key
             if not api_key:
@@ -1313,8 +1216,6 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                     status=400,
                 )
             videos.record_usage(conn, 1)
-        finally:
-            conn.close()
         try:
             found = youtube.fetch_channel(ref, api_key)
         except youtube.YouTubeError as exc:
@@ -1330,30 +1231,25 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             ref = parse_youtube(link.youtube_url)
         except LinkError as exc:
             raise _bad_request("youtube_url", str(exc)) from exc
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             _need_channel(conn, channel_id)
-        finally:
-            conn.close()
         found = _fetch_youtube(ref)
-        conn = connect(settings.db_path)
-        try:
-            with conn:
-                if studio.youtube_account(conn, channel_id) is not None:
-                    raise _bad_request(
-                        "youtube_url", "This channel already has a YouTube account.", status=409
-                    )
-                _link_youtube(conn, channel_id, found)
-                studio.fill_channel(conn, channel_id, found)
-            return _list_channels(conn, channel_id, include_archived=True)[0]
-        except sqlite3.IntegrityError as exc:
-            raise _bad_request(
-                "youtube_url",
-                "This account was just added to another channel.",
-                status=409,
-            ) from exc
-        finally:
-            conn.close()
+        with open_db(settings.db_path) as conn:
+            try:
+                with transaction(conn):
+                    if studio.youtube_account(conn, channel_id) is not None:
+                        raise _bad_request(
+                            "youtube_url", "This channel already has a YouTube account.", status=409
+                        )
+                    _link_youtube(conn, channel_id, found)
+                    studio.fill_channel(conn, channel_id, found)
+                return _list_channels(conn, channel_id, include_archived=True)[0]
+            except sqlite3.IntegrityError as exc:
+                raise _bad_request(
+                    "youtube_url",
+                    "This account was just added to another channel.",
+                    status=409,
+                ) from exc
 
     @api.post("/channels", status_code=201)
     def create_channel(new: NewChannel) -> dict:
@@ -1386,62 +1282,59 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         if len(name) > 100:
             raise _bad_request("name", "Keep the name under 100 characters.")
 
-        conn = connect(settings.db_path)
-        try:
-            with conn:  # one transaction: a conflict leaves nothing half-created
-                channel_id = conn.execute(
-                    "INSERT INTO channels (name, email_alias, description, avatar_url, banner_url) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (
-                        name,
-                        new.email_alias,
-                        yt.description if yt else None,
-                        yt.avatar_url if yt else None,
-                        yt.banner_url if yt else None,
-                    ),
-                ).lastrowid
-                if yt:
-                    _link_youtube(conn, channel_id, yt)
-                if tiktok:
-                    _link_account(
-                        conn,
-                        channel_id,
-                        "tiktok",
-                        platform_id=None,
-                        handle=tiktok,
-                        url=f"https://www.tiktok.com/{tiktok}",
-                    )
-                if instagram:
-                    _link_account(
-                        conn,
-                        channel_id,
-                        "instagram",
-                        platform_id=None,
-                        handle=instagram,
-                        url=f"https://www.instagram.com/{instagram[1:]}/",
-                    )
-            return _list_channels(conn, channel_id)[0]
-        except sqlite3.IntegrityError as exc:
-            # Another request linked the same account between our check and our insert.
-            raise _bad_request(
-                "youtube_url" if yt else "tiktok_url" if tiktok else "instagram_url",
-                "One of these accounts was just added to another channel.",
-                status=409,
-            ) from exc
-        finally:
-            conn.close()
+        with open_db(settings.db_path) as conn:
+            try:
+                # One transaction: a conflict leaves nothing half-created.
+                with transaction(conn):
+                    channel_id = conn.execute(
+                        "INSERT INTO channels "
+                        "(name, email_alias, description, avatar_url, banner_url) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (
+                            name,
+                            new.email_alias,
+                            yt.description if yt else None,
+                            yt.avatar_url if yt else None,
+                            yt.banner_url if yt else None,
+                        ),
+                    ).lastrowid
+                    if yt:
+                        _link_youtube(conn, channel_id, yt)
+                    if tiktok:
+                        _link_account(
+                            conn,
+                            channel_id,
+                            "tiktok",
+                            platform_id=None,
+                            handle=tiktok,
+                            url=f"https://www.tiktok.com/{tiktok}",
+                        )
+                    if instagram:
+                        _link_account(
+                            conn,
+                            channel_id,
+                            "instagram",
+                            platform_id=None,
+                            handle=instagram,
+                            url=f"https://www.instagram.com/{instagram[1:]}/",
+                        )
+                return _list_channels(conn, channel_id)[0]
+            except sqlite3.IntegrityError as exc:
+                # Another request linked the same account between our check and our insert.
+                raise _bad_request(
+                    "youtube_url" if yt else "tiktok_url" if tiktok else "instagram_url",
+                    "One of these accounts was just added to another channel.",
+                    status=409,
+                ) from exc
 
     @api.get("/filter-channels")
     def filter_channels() -> list[dict]:
         """The channels of the shared filter. Reads the database only."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             now = int(datetime.now(UTC).timestamp())
             menu = overview.channel_menu(conn, _auto_refresh_status(conn, settings), now)
             found = networks.available(conn)
             return [channel | {"networks": found.get(channel["id"], [])} for channel in menu]
-        finally:
-            conn.close()
 
     @api.get("/overview")
     def get_overview(
@@ -1451,8 +1344,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
         Reads the database only: it never spends API quota.
         """
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             now = int(datetime.now(UTC).timestamp())
             status = _auto_refresh_status(conn, settings)
             data = overview.build(conn, status, now, channel_id, int(period))
@@ -1460,8 +1352,6 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             for card in data["channels"]:
                 card["networks"] = found.get(card["id"], [])
             return data
-        finally:
-            conn.close()
 
     @api.get("/growth")
     def get_growth(channel_id: int | None = None, period: Literal["7", "28", "90"] = "28") -> dict:
@@ -1493,33 +1383,24 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
         Reads the database only: it never spends API quota.
         """
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             return {"channels": comments.list_by_channel(conn, video_id)}
-        finally:
-            conn.close()
 
     @api.get("/emails", dependencies=[Depends(same_site_only)])
     def list_emails() -> dict:
         """Sender, subject and date of the unread emails of every channel, read from the
         mailbox (read-only) and never stored."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             return emails.inbox(conn, current(conn), mail)
-        finally:
-            conn.close()
 
     @api.get("/inbox-counts")
     def inbox_counts() -> dict[str, int | None]:
         """What waits for an answer, from the database only. None: not known."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             return {
                 "comments": comments.waiting(conn),
                 "emails": emails.stored_unread(conn, current(conn)),
             }
-        finally:
-            conn.close()
 
     @api.get("/search-terms")
     def list_search_terms() -> dict:
@@ -1552,11 +1433,8 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
         Reads the database only: it never spends API quota.
         """
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             return _list_videos(conn, query, settings)
-        finally:
-            conn.close()
 
     @api.get("/videos/{video_id}/reach")
     def video_reach(video_id: int) -> dict:
@@ -1564,11 +1442,8 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
 
         Reads the database only: it never calls Google.
         """
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             return traffic.reach_by_source(conn, video_id=video_id)
-        finally:
-            conn.close()
 
     @api.get("/calendar")
     def calendar(
@@ -1583,17 +1458,13 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         """
         if not timedelta(0) < end - start <= timedelta(days=62):
             raise _bad_request("end", "Ask for two months at most.")
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             return releases.build(conn, start, end, channel_id, network)
-        finally:
-            conn.close()
 
     @api.post("/videos/refresh")
     def refresh_videos() -> dict:
         """Fetch every video's public stats from YouTube now, then list the newest."""
-        conn = connect(settings.db_path)
-        try:
+        with open_db(settings.db_path) as conn:
             if switch.network_on(conn, "youtube"):
                 api_key = current(conn).youtube_api_key
                 if not api_key:
@@ -1611,8 +1482,6 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
                 money.sync_all(conn, current(conn), force=True)  # same
                 comments.sync_all(conn, api_key)  # errors are kept on the account
             return _list_videos(conn, VideoQuery(), settings)
-        finally:
-            conn.close()
 
     # Unknown API paths answer in JSON instead of falling through to the web interface.
     @api.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
