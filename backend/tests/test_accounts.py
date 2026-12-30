@@ -360,13 +360,16 @@ def test_the_owner_removes_a_guest_and_can_invite_them_again(settings, google):
     assert enter(guest, google, GUEST, token) == "/#/"
     (person,) = owner.get("/api/people").json()["people"]
     assert person["email"] == "guest@example.com"
-    assert guest.delete(f"/api/people/{person['id']}").status_code == 403
+    refused = guest.delete(f"/api/people/{person['id']}")
+    assert refused.status_code == 403
     assert guest.get("/api/people").status_code == 403
 
-    assert owner.delete(f"/api/people/{person['id']}").status_code == 200
+    removed = owner.delete(f"/api/people/{person['id']}")
+    assert removed.status_code == 200
 
     assert owner.get("/api/people").json()["people"] == []
-    assert owner.delete(f"/api/people/{person['id']}").status_code == 404
+    twice = owner.delete(f"/api/people/{person['id']}")
+    assert twice.status_code == 404
     assert rows("SELECT 1 FROM sessions WHERE user_id = %s", person["id"]) == []
     assert guest.get("/api/channels").status_code == 401
     assert enter(browser(settings), google, GUEST) == "/#/sign-in?error=refused"
@@ -380,7 +383,9 @@ def test_the_owner_cannot_be_removed(settings, google):
     owner = browser_of_owner(settings, google)
     (row,) = rows("SELECT id FROM users")
 
-    assert owner.delete(f"/api/people/{row['id']}").status_code == 404
+    refused = owner.delete(f"/api/people/{row['id']}")
+
+    assert refused.status_code == 404
     assert owner.get("/api/channels").status_code == 200
 
 

@@ -697,7 +697,8 @@ def test_removing_a_shared_channel_keeps_the_other_users(two_users):
         f"/api/accounts/{mine['tiktok']}/tiktok",
         f"/api/accounts/{mine['instagram']}/instagram",
     ):
-        assert client.delete(address).status_code < 300, address
+        removed = client.delete(address)
+        assert removed.status_code < 300, address
     archive = client.patch(f"/api/channels/{mine['channel']}", json={"archived": True})
     assert archive.status_code == 200
     assert stored(guest_id) != own_before
@@ -725,8 +726,9 @@ def test_disconnecting_never_revokes_what_another_user_may_use(two_users, monkey
 
     def disconnect(who: str) -> None:
         client, mine, _ = two_users[who]
-        assert client.delete(f"/api/channels/{mine['channel']}/google").status_code < 300
-        assert client.delete(f"/api/accounts/{mine['tiktok']}/tiktok").status_code < 300
+        google_gone = client.delete(f"/api/channels/{mine['channel']}/google")
+        tiktok_gone = client.delete(f"/api/accounts/{mine['tiktok']}/tiktok")
+        assert google_gone.status_code < 300 and tiktok_gone.status_code < 300
 
     disconnect("guest")
     assert revoked == []  # the owner follows the same accounts
