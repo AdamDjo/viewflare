@@ -289,8 +289,9 @@ def test_the_owner_revokes_an_invitation(settings, google):
     owner, token = owner_and_invitation(settings, google)
     open_one = owner.get("/api/invitations").json()["invitations"][0]
     assert set(open_one) == {"id", "created_at", "expires_at"}
-    assert owner.delete(f"/api/invitations/{open_one['id']}").status_code == 200
-    assert owner.delete(f"/api/invitations/{open_one['id']}").status_code == 404
+    path = f"/api/invitations/{open_one['id']}"
+    first, again = owner.delete(path), owner.delete(path)
+    assert (first.status_code, again.status_code) == (200, 404)
     assert enter(browser(settings), google, GUEST, token) == "/#/sign-in?error=invitation_invalid"
 
 
@@ -366,7 +367,8 @@ def test_only_the_owner_handles_invitations(settings, google):
     guest = browser(settings)
     assert enter(guest, google, GUEST, token) == "/#/"
     assert guest.get("/api/invitations").status_code == 403
-    assert guest.post("/api/invitations").status_code == 403
+    refused = guest.post("/api/invitations")
+    assert refused.status_code == 403
     assert guest.delete("/api/invitations/1").status_code == 403
 
 

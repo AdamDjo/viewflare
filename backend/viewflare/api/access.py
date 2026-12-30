@@ -44,13 +44,16 @@ class Guard:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
-            return await self.app(scope, receive, send)
+            await self.app(scope, receive, send)
+            return
         # The routed path: `request.url` is rebuilt from the Host header being checked.
         path = scope["path"].removeprefix(scope.get("root_path", ""))
         if not (path == "/api" or path.startswith("/api/")) or path == "/api/health":
-            return await self.app(scope, receive, send)
+            await self.app(scope, receive, send)
+            return
         if scope["type"] == "websocket":  # none exists: a new one starts closed
-            return await send({"type": "websocket.close", "code": 1008})
+            await send({"type": "websocket.close", "code": 1008})
+            return
 
         connection = HTTPConnection(scope)
         # A web site whose name is rebound to 127.0.0.1 must not reach a local app.
@@ -58,10 +61,12 @@ class Guard:
             connection.headers.get("host", "")
         ):
             refusal = _refusal(403, "ViewFlare only answers on this computer.")
-            return await refusal(scope, receive, send)
+            await refusal(scope, receive, send)
+            return
         if scope["method"] not in READING and from_another_page(connection.headers):
             refusal = _refusal(403, "This request came from another web page.")
-            return await refusal(scope, receive, send)
+            await refusal(scope, receive, send)
+            return
 
         if self.settings.accounts and path not in OPEN_PATHS:
             token = connection.cookies.get(self.sessions.cookie, "")
@@ -69,6 +74,7 @@ class Guard:
             # Guests only come in while invitations are allowed.
             if user is None or not (user.is_owner or self.settings.dev_invitations):
                 refusal = _refusal(401, "Sign in to ViewFlare.")
-                return await refusal(scope, receive, send)
+                await refusal(scope, receive, send)
+                return
             scope.setdefault("state", {})["user"] = user
         await self.app(scope, receive, send)

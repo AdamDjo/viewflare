@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 import psycopg
 from fastapi import Response
@@ -95,7 +96,7 @@ class Sessions:
         finally:
             await engine.dispose()
 
-    def run[T](self, work: Callable[[], Awaitable[T]]) -> T:
+    def run(self, work: Callable[[], Awaitable[Any]]) -> Any:
         """Run async work from a plain function."""
         return asyncio.run(work(), loop_factory=asyncio.SelectorEventLoop)
 
