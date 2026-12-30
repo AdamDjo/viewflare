@@ -120,6 +120,11 @@ class Settings:
                 return "set VIEWFLARE_PUBLIC_URL to the https address people open."
             if self.dev_invitations:
                 return "VIEWFLARE_DEV_ALLOW_INVITATIONS is for development on this computer only."
+            if not self.behind_proxy:
+                # Without it every visitor is the proxy, and shares one sign-in limit.
+                return "set VIEWFLARE_BEHIND_PROXY=on: the https address is that of a proxy."
+        if self.behind_proxy and not self.accounts:
+            return "a proxy would open it to others: set VIEWFLARE_ACCOUNTS=on."
         if self.accounts:
             needed = {
                 "VIEWFLARE_OWNER_EMAIL": self.owner_email,
@@ -184,7 +189,8 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
     client = ("VIEWFLARE_SIGN_IN_CLIENT_ID", "VIEWFLARE_SIGN_IN_CLIENT_SECRET")
     if not all(_get(env, name, "") for name in client):
         client = ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
-    public_url = _get(env, "VIEWFLARE_PUBLIC_URL", "").rstrip("/")
+    # A scheme and a host: neither is case sensitive.
+    public_url = _get(env, "VIEWFLARE_PUBLIC_URL", "").rstrip("/").lower()
 
     return Settings(
         host=_get(env, "VIEWFLARE_HOST", DEFAULT_HOST),

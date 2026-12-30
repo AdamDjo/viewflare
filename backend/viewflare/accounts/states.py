@@ -12,7 +12,8 @@ from viewflare.accounts.tokens import digest, new_token
 from viewflare.core.db import Connection, transaction
 
 MAX_AGE = timedelta(minutes=10)
-MAX_PENDING = 500
+# Rows are tiny and live ten minutes: high enough that others cannot push a sign-in out.
+MAX_PENDING = 10_000
 
 
 def create(conn: Connection, invitation: str | None) -> tuple[str, str, str]:

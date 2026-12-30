@@ -41,7 +41,13 @@ def settings(tmp_path):
 
 @pytest.fixture
 def online(settings):
-    return dataclasses.replace(settings, host="0.0.0.0", public_url=ONLINE, dev_invitations=False)
+    return dataclasses.replace(
+        settings,
+        host="0.0.0.0",
+        public_url=ONLINE,
+        behind_proxy=True,
+        dev_invitations=False,
+    )
 
 
 @pytest.fixture
@@ -104,6 +110,8 @@ def rows(query, *params):
         ({"public_url": "http://viewflare.example.com"}, "https"),
         ({"public_url": f"{ONLINE}/app"}, "no path"),
         ({"public_url": ONLINE}, "VIEWFLARE_DEV_ALLOW_INVITATIONS"),
+        ({"public_url": ONLINE, "dev_invitations": False}, "VIEWFLARE_BEHIND_PROXY"),
+        ({"accounts": False, "behind_proxy": True}, "VIEWFLARE_ACCOUNTS"),
         ({"owner_email": ""}, "VIEWFLARE_OWNER_EMAIL"),
         ({"sign_in_client_secret": ""}, "GOOGLE_CLIENT_SECRET"),
     ],
@@ -116,7 +124,7 @@ def test_the_app_refuses_to_start_open_or_half_set_up(settings, changes, said):
 def test_settings_from_the_environment():
     env = {
         "VIEWFLARE_ACCOUNTS": "on",
-        "VIEWFLARE_PUBLIC_URL": f"{ONLINE}/",
+        "VIEWFLARE_PUBLIC_URL": "HTTPS://ViewFlare.Example.com/",
         "VIEWFLARE_OWNER_EMAIL": "Owner@Example.com",
         "GOOGLE_CLIENT_ID": "shared",
         "GOOGLE_CLIENT_SECRET": "shared-secret",
@@ -497,6 +505,27 @@ def test_a_forwarded_address_counts_only_behind_a_proxy(settings, behind_proxy, 
     for number in range(attempts.LIMIT):
         assert start(number) == 200
     assert start(200) == status
+
+
+def test_a_callback_without_a_started_sign_in_is_not_an_attempt(settings):
+    client = browser(settings)
+    for _ in range(attempts.LIMIT + 1):
+        answer = client.get("/api/auth/google/callback?state=a&code=b")
+        assert answer.headers["location"] == "/#/sign-in?error=failed"
+        assert "set-cookie" not in answer.headers
+    begin(client)
+
+
+def test_only_the_last_forwarded_line_counts(settings):
+    client = browser(dataclasses.replace(settings, behind_proxy=True))
+
+    def start(number):
+        lines = [("x-forwarded-for", f"198.51.100.{number}"), ("x-forwarded-for", "192.0.2.9")]
+        return client.post("/api/auth/google/start", json={}, headers=lines).status_code
+
+    for number in range(attempts.LIMIT):
+        assert start(number) == 200
+    assert start(200) == 429
 
 
 def test_an_ipv6_client_is_its_whole_block():

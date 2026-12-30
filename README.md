@@ -103,13 +103,13 @@ GOOGLE_CLIENT_ID=...
 GOOGLE_CLIENT_SECRET=...
 # Online only. With `npm run dev`, use http://localhost:5173 instead.
 VIEWFLARE_PUBLIC_URL=https://your-domain
-# Behind a tunnel or a proxy that appends the visitor's address to X-Forwarded-For.
+# Required online: the tunnel or proxy appends the visitor's address to X-Forwarded-For.
 VIEWFLARE_BEHIND_PROXY=on
 ```
 
-The first person to sign in with the verified address of `VIEWFLARE_OWNER_EMAIL` is the owner. The client can be a separate one (`VIEWFLARE_SIGN_IN_CLIENT_ID` and `VIEWFLARE_SIGN_IN_CLIENT_SECRET`); sign-in reads these values from the environment only, never from Settings.
+The first person to sign in with the verified address of `VIEWFLARE_OWNER_EMAIL` is the owner, tied to that Google account from then on: changing the setting later does not move the ownership. The client can be a separate one (`VIEWFLARE_SIGN_IN_CLIENT_ID` and `VIEWFLARE_SIGN_IN_CLIENT_SECRET`); sign-in reads these values from the environment only, never from Settings.
 
-- **Proxy**: keep the original `Host` header. A Cloudflare tunnel does it and appends the visitor's address; with another proxy, check both. Without `VIEWFLARE_BEHIND_PROXY`, forwarded addresses are ignored and every visitor shares one sign-in limit.
+- **Proxy**: keep the original `Host` header. A Cloudflare tunnel does it and appends the visitor's address; with another proxy, check both.
 - **Sessions** last 14 days and are kept in the database, so signing out ends them for good. Sign-in attempts are limited to 20 per client every 15 minutes.
 - **Server secrets** (API keys, mailbox, Google client) can only be set in `.env` on an online app. For Studio metrics, also register `https://your-domain/api/google/callback`.
 

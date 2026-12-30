@@ -49,7 +49,8 @@ def router(ctx: Context, sessions: Sessions) -> APIRouter:
         address = request.client.host if request.client else ""
         if settings.behind_proxy:
             # The proxy appends the address it saw; what comes before it, anyone can write.
-            forwarded = request.headers.get("x-forwarded-for", "").rsplit(",", 1)[-1].strip()
+            lines = request.headers.getlist("x-forwarded-for")
+            forwarded = lines[-1].rsplit(",", 1)[-1].strip() if lines else ""
             address = forwarded or address
         return attempts.client_key(address)
 
@@ -101,10 +102,15 @@ def router(ctx: Context, sessions: Sessions) -> APIRouter:
             response.delete_cookie(state_cookie, secure=secure, httponly=True, samesite="lax")
             return response
 
+        browser = request.cookies.get(state_cookie)
+        if not browser:
+            # No sign-in started here: not an attempt. Another page can send a browser to
+            # this address (an image is enough), and must not use up its attempts.
+            return RedirectResponse("/#/sign-in?error=failed", 303)
         with open_db(settings.database_url) as conn:
             if not attempts.count(conn, client(request)):
                 return refused("too_many")
-            taken = states.take(conn, state, request.cookies.get(state_cookie, ""))
+            taken = states.take(conn, state, browser)
         if taken is None:
             return refused("failed")
         if error or not code:

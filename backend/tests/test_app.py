@@ -413,6 +413,7 @@ def test_an_app_behind_a_proxy_accepts_its_public_host(tmp_path):
         data_dir=tmp_path,
         host="0.0.0.0",
         public_url="https://viewflare.example.com",
+        behind_proxy=True,
         accounts=True,
         owner_email="owner@example.com",
         sign_in_client_id="id",
