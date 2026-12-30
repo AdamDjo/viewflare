@@ -281,6 +281,7 @@ def finish_connect(
                 tokens.scope,
             ),
         )
+        conn.execute("UPDATE accounts SET comments_stopped = false WHERE id = %s", (account_id,))
         # A new connection reads the reports again, like the overall ones above.
         conn.execute("DELETE FROM reach_source_jobs WHERE account_id = %s", (account_id,))
     return outcome, channel_id
@@ -486,6 +487,12 @@ def disconnect(conn: Connection, settings: Settings, channel_id: int) -> None:
             "(SELECT id FROM videos WHERE account_id = %s)",
             (account["id"],),
         )
+        # First, so a comments refresh that is running waits, then stores nothing.
+        conn.execute(
+            "UPDATE accounts SET comments_stopped = true, comments_synced_at = NULL, "
+            "comments_error = NULL WHERE id = %s",
+            (account["id"],),
+        )
         conn.execute("UPDATE videos SET format = NULL WHERE account_id = %s", (account["id"],))
         for table in (
             "revenue_access",
@@ -497,10 +504,6 @@ def disconnect(conn: Connection, settings: Settings, channel_id: int) -> None:
             "comments_to_answer",
         ):
             conn.execute(f"DELETE FROM {table} WHERE account_id = %s", (account["id"],))
-        conn.execute(
-            "UPDATE accounts SET comments_synced_at = NULL, comments_error = NULL WHERE id = %s",
-            (account["id"],),
-        )
     revocations.attempt(conn, settings, pending)
 
 

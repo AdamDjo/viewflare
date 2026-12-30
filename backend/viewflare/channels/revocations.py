@@ -28,12 +28,13 @@ RETRY_AFTER = timedelta(hours=1)
 # The network no longer knows the token: there is nothing left to revoke.
 _GOOGLE_GONE = {"invalid_token", "invalid_grant"}
 _TIKTOK_GONE = {"invalid_grant", "access_token_invalid"}
-# The platform accounts a user is connected to.
+# The platform accounts a user has a working connection to: a refused one keeps nothing open.
 _CONNECTED = {
     "youtube": "SELECT a.platform_id AS subject FROM google_connections c "
-    "JOIN accounts a ON a.id = c.account_id WHERE c.user_id = viewflare_user_id()",
+    "JOIN accounts a ON a.id = c.account_id WHERE c.user_id = viewflare_user_id() "
+    "AND NOT c.needs_reconnect",
     "tiktok": "SELECT open_id AS subject FROM tiktok_connections "
-    "WHERE user_id = viewflare_user_id()",
+    "WHERE user_id = viewflare_user_id() AND NOT needs_reconnect",
 }
 
 log = logging.getLogger(__name__)
@@ -80,13 +81,15 @@ def attempt(
 ) -> None:
     """Try the requests named in `only`, or all those due. Call it outside a transaction: the
     connection stops acting for its user meanwhile."""
-    if not settings.secret_key or only == []:
+    if only == []:
         return
     now = now or datetime.now(UTC)
     user = conn.user_id
     act_for(conn, SYSTEM)
     try:
-        _drop_expired(conn, now)
+        _drop_expired(conn, now)  # even without the key: 7 days is the limit
+        if not settings.secret_key:
+            return
         if only is None:
             rows = conn.execute(
                 "SELECT * FROM pending_revocations WHERE tried_at IS NULL OR tried_at <= %s "

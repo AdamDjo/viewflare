@@ -31,6 +31,7 @@ from viewflare.content import videos
 from viewflare.core import db
 from viewflare.core.config import Settings
 from viewflare.core.vault import Vault
+from viewflare.inbox import comments
 from viewflare.jobs import scheduler
 from viewflare.platforms import google, tiktok_api, youtube
 
@@ -320,6 +321,37 @@ def test_a_sign_in_connected_again_meanwhile_is_not_revoked(two_users, networks)
     assert rows("SELECT 1 FROM pending_revocations") == []
 
 
+def test_a_refused_connection_of_someone_else_does_not_stop_the_revocation(
+    two_users,  # noqa: F811
+    networks,
+):
+    owner, _, owner_id = two_users["owner"]
+    guest, _, _ = two_users["guest"]
+    usable_tokens(owner)
+    change("UPDATE google_connections SET needs_reconnect = true WHERE user_id = %s", owner_id)
+
+    delete_account(guest)
+
+    assert ("google", "google-token") in networks.revoked
+
+
+def test_a_token_still_to_revoke_is_dropped_after_seven_days_without_the_secret_key(
+    two_users,  # noqa: F811
+    networks,
+):
+    owner, _, _ = two_users["owner"]
+    guest, _, _ = two_users["guest"]
+    only_the_guest_keeps_their_sign_ins(two_users)
+    usable_tokens(owner)
+    networks.down = True
+    delete_account(guest)
+
+    with db.open_db(database.APP_URL, db.SYSTEM) as conn:
+        revocations.attempt(conn, Settings(secret_key=None), now=NOW + timedelta(days=8))
+
+    assert rows("SELECT 1 FROM pending_revocations") == []
+
+
 def test_what_is_still_to_revoke_names_nobody_and_no_user_reads_it(
     two_users,  # noqa: F811
     networks,
@@ -445,6 +477,16 @@ def test_disconnecting_youtube_erases_what_only_its_owner_sees(
 ):
     client, mine, user_id = two_users["guest"]
     public = stored(user_id)
+    waiting = youtube.CommentThread(
+        comment_id="late",
+        author="Viewer",
+        author_channel_id="viewer",
+        text="When?",
+        published_at="2026-12-01T00:00:00Z",
+        likes=0,
+        reply_total=0,
+        reply_authors=(),
+    )
 
     assert client.delete(f"/api/channels/{mine['channel']}/google").status_code == 200
 
@@ -456,8 +498,13 @@ def test_disconnecting_youtube_erases_what_only_its_owner_sees(
     conn = database.connect(user_id)
     studio._store_reach(conn, mine["account"], "")
     studio._write_stats(conn, mine["account"], {"shared-video": (1.0, 2, 3.0)})
+    # Neither can the public API key read the comments to answer again.
+    comments._store(conn, mine["account"], {"shared-video": [waiting]}, ["shared-video"])
+    assert comments.sync_all(conn, "api-key") == []
     conn.close()
     assert stored(user_id)["video_studio_stats"] == []
+    assert stored(user_id)["comments_to_answer"] == []
+    assert rows("SELECT comments_stopped FROM accounts WHERE id = %s", mine["account"]) == [(True,)]
 
 
 def test_disconnecting_instagram_erases_what_only_its_owner_sees(two_users):  # noqa: F811

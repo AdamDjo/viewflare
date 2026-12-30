@@ -43,7 +43,7 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     ),
     "accounts": _columns(
         "id channel_id platform platform_id handle url subscribers videos_synced_at videos_error "
-        "comments_synced_at comments_error archived_at created_at"
+        "comments_synced_at comments_error comments_stopped archived_at created_at"
     ),
     "channel_features": _columns("channel_id feature enabled"),
     "channel_rpm": _columns("channel_id format low high currency"),

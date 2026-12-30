@@ -66,9 +66,15 @@ def _store(
     window: list[str],
 ) -> None:
     """Replace the stored comments of the fetched videos, and drop those of videos that left
-    the window. One transaction."""
+    the window. One transaction. Nothing is stored if YouTube was disconnected meanwhile."""
     with transaction(conn):
         lock(conn, f"comments:{account_id}")  # a manual and a scheduled sync may overlap
+        if not conn.execute(
+            "SELECT 1 FROM accounts WHERE user_id = viewflare_user_id() AND id = %s "
+            "AND NOT comments_stopped FOR SHARE",
+            (account_id,),
+        ).fetchone():
+            return
         for video_id, threads in fetched.items():
             conn.execute(
                 "DELETE FROM comments_to_answer WHERE account_id = %s AND video_platform_id = %s",
@@ -137,13 +143,15 @@ def sync_account(conn: Connection, account: Row, api_key: str, budget: int) -> N
         )
         with transaction(conn):
             conn.execute(
-                "UPDATE accounts SET comments_error = %s WHERE id = %s", (message, account["id"])
+                "UPDATE accounts SET comments_error = %s WHERE id = %s AND NOT comments_stopped",
+                (message, account["id"]),
             )
         raise youtube.YouTubeError(message) from exc
     _store(conn, account["id"], fetched, window)
     with transaction(conn):
         conn.execute(
-            "UPDATE accounts SET comments_synced_at = %s, comments_error = NULL WHERE id = %s",
+            "UPDATE accounts SET comments_synced_at = %s, comments_error = NULL "
+            "WHERE id = %s AND NOT comments_stopped",
             (datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), account["id"]),
         )
 
@@ -160,7 +168,7 @@ def sync_all(conn: Connection, api_key: str, budget: int = videos.REFRESH_BUDGET
         "SELECT accounts.id, accounts.channel_id, accounts.platform_id FROM accounts "
         "JOIN channels ON channels.id = accounts.channel_id "
         "WHERE accounts.user_id = viewflare_user_id() AND accounts.platform = 'youtube' "
-        "AND accounts.platform_id IS NOT NULL "
+        "AND accounts.platform_id IS NOT NULL AND NOT accounts.comments_stopped "
         "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
         "ORDER BY accounts.id"
     ).fetchall()

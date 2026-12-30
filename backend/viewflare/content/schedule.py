@@ -179,6 +179,8 @@ def sync_all(conn: Connection, settings: Settings) -> list[str]:
             log.error("Scheduled videos sync failed (%s)", type(exc).__name__)
             message = f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
         with transaction(conn):
+            if not studio.still_connected(conn, row["id"]):
+                continue
             conn.execute(
                 "INSERT INTO schedule_syncs (account_id, error) VALUES (%s, %s) "
                 "ON CONFLICT (account_id) DO UPDATE SET error = excluded.error",
