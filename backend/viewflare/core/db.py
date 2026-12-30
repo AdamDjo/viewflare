@@ -22,7 +22,7 @@ from dataclasses import dataclass
 import psycopg
 from psycopg.adapt import Loader
 from psycopg.pq import TransactionStatus
-from psycopg.types.string import TextLoader
+from psycopg.types.string import StrDumperUnknown, TextLoader
 
 from viewflare import migrations as migrations_package
 
@@ -87,6 +87,14 @@ class _MomentLoader(Loader):
         return bytes(data).decode().removesuffix("+00").replace(" ", "T") + "Z"
 
 
+class _TextDumper(StrDumperUnknown):
+    """PostgreSQL text cannot hold the NUL character, which a comment or a title sent by a
+    platform may contain: it is left out, so that one of them never stops a sync."""
+
+    def dump(self, obj: str):
+        return super().dump(obj.replace("\x00", ""))
+
+
 class _NumberLoader(Loader):
     """`numeric`, the type of a sum of `bigint`: an int or a float, never a Decimal."""
 
@@ -116,6 +124,7 @@ def connect(database_url: str) -> Connection:
         connect_timeout=CONNECT_TIMEOUT_SECONDS,
         options="-c TimeZone=UTC -c DateStyle=ISO",
     )
+    conn.adapters.register_dumper(str, _TextDumper)
     conn.adapters.register_loader("timestamptz", _MomentLoader)
     conn.adapters.register_loader("numeric", _NumberLoader)
     # JSON is read back as text: the code that wrote it parses it.

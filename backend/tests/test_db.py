@@ -6,7 +6,15 @@ import psycopg
 import pytest
 
 from viewflare.core import db
-from viewflare.core.db import MIGRATIONS, Migration, applied_names, connect, init_db, migrate
+from viewflare.core.db import (
+    MIGRATIONS,
+    Migration,
+    applied_names,
+    connect,
+    init_db,
+    migrate,
+    transaction,
+)
 
 
 def table_names(conn: db.Connection) -> set[str]:
@@ -44,6 +52,16 @@ def test_two_starts_at_once_apply_each_migration_once(empty_database):
         applied = [name for names in pool.map(lambda _: start(), range(4)) for name in names]
 
     assert applied == [m.name for m in MIGRATIONS]
+
+
+def test_a_nul_character_from_a_platform_is_left_out(conn):
+    migrate(conn)
+    with transaction(conn):
+        conn.executemany("INSERT INTO channels (name) VALUES (%s)", [("a\x00b",)])
+    row = conn.execute(
+        "SELECT name FROM channels WHERE name = ANY(%s::text[])", (["a\x00b", "ab"],)
+    )
+    assert row.fetchone()["name"] == "ab"
 
 
 def test_newer_schema_is_refused(conn):

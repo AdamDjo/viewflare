@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const env = `${root}.env`
-const set = /^\s*(export\s+)?VIEWFLARE_DATABASE_URL\s*=\s*['"]?[^\s'"#]/m
+const set = /^[ \t]*(export[ \t]+)?VIEWFLARE_DATABASE_URL[ \t]*=[ \t]*['"]?[^\s'"#]/m
 
 if (process.env.VIEWFLARE_DATABASE_URL?.trim() || (existsSync(env) && set.test(readFileSync(env, 'utf8')))) {
   process.exit(0)
