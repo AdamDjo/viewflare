@@ -19,6 +19,9 @@ class Reused(db.Connection):
     conninfo: str
 
     def close(self) -> None:
+        # Closing twice must not put it back twice: two holders would then share it.
+        if self in self.idle.get(self.conninfo, []):
+            return
         if self.closed or self.broken or self.in_transaction:
             super().close()
             return

@@ -56,3 +56,15 @@ def test_open_db_closes_on_error(closing_connections, db_path):
         use_then_fail()
     with pytest.raises(psycopg.OperationalError):
         seen[0].execute("SELECT 1")
+
+
+def test_a_connection_closed_twice_is_not_shared_by_the_tests(db_path):
+    conn = database.connect()
+    conn.close()
+    conn.close()
+
+    first, second = database.connect(), database.connect()
+
+    assert first is not second
+    first.close()
+    second.close()
