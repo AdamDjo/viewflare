@@ -79,7 +79,7 @@ On a new machine, run `docker compose create --build` before these commands. To 
 - `frontend/`: the web interface (React, TypeScript, Vite, Tailwind, shadcn/ui).
 - `pyproject.toml`: Python dependencies and tool settings, at the root so every command runs from here.
 
-Imports go one way, and `backend/tests/test_layout.py` checks it: `core/` imports no other folder (it only loads `migrations/`), `platforms/` imports only `core/`, only `api/` and `jobs/` may import `jobs/`, only `api/` and `app.py` may import `api/`, and there is no circular import.
+Imports go one way, and `backend/tests/test_layout.py` checks it: `core/` imports no other folder (it only loads `migrations/`), `platforms/` imports only `core/`, only `api/`, `jobs/` and `app.py` may import `jobs/`, only `api/` and `app.py` may import `api/`, and there is no circular import.
 
 ## Quick start
 

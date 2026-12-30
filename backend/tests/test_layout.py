@@ -62,3 +62,8 @@ def test_no_circular_import():
         TopologicalSorter(graph).prepare()
     except CycleError as exc:
         raise AssertionError(" -> ".join(exc.args[1])) from None
+
+
+def test_only_the_entry_points_stay_at_the_top_level():
+    top_level = {path.name for path in PACKAGE.glob("*.py")}
+    assert top_level == {"__init__.py", "__main__.py", "app.py"}
