@@ -160,6 +160,21 @@ def act_for(conn: Connection, user: User) -> None:
     )
 
 
+def another_user_has(conn: Connection, query: str, params: tuple = ()) -> bool:
+    """Whether `query` finds a row for any other user. Only the yes or no comes out: for what
+    a platform shares between them, such as one sign-in. Call it outside a transaction."""
+    mine = conn.user_id
+    others = conn.execute("SELECT id FROM users WHERE id IS DISTINCT FROM %s", (mine,)).fetchall()
+    try:
+        for row in others:
+            act_for(conn, row[0])
+            if conn.execute(query, params or None).fetchone():
+                return True
+        return False
+    finally:
+        act_for(conn, SYSTEM if mine is None else mine)
+
+
 @contextmanager
 def open_db(database_url: str, user: User) -> Iterator[Connection]:
     """A connection to the database for this user (or SYSTEM), closed when the block ends."""

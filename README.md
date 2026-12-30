@@ -89,7 +89,7 @@ ViewFlare has two modes.
 
 Signing in only reads who you are (`openid email profile`). Connecting a YouTube channel stays a separate step with its own permissions.
 
-The owner invites people from **Settings > People**. Each person has their own channels, accounts, figures and Discord summary, and sees nothing of anyone else's: ViewFlare checks it in its code, and PostgreSQL checks it again with row level security. The Google client, the YouTube key and the mailbox are the server's: only the owner sees or changes them, and guests have no Emails tab.
+The owner invites people from **Settings > People**. **Remove access** there signs a person out and stops their updates; their data stays, and a new invitation opens the account again. Each person has their own channels, accounts, figures and Discord summary, and sees nothing of anyone else's: ViewFlare checks it in its code, and PostgreSQL checks it again with row level security. The Google client, the YouTube key and the mailbox are the server's: only the owner sees or changes them, and guests have no Emails tab.
 
 In [Google Cloud Console](https://console.cloud.google.com/apis/credentials):
 

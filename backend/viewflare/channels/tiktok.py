@@ -17,7 +17,7 @@ from viewflare.content import history
 from viewflare.content.videos import REMOVED_KEPT_DAYS
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import Connection, Row, transaction
+from viewflare.core.db import Connection, Row, another_user_has, transaction
 from viewflare.core.vault import Vault, VaultError
 from viewflare.platforms import tiktok_api
 from viewflare.platforms.tiktok_api import TikTokError
@@ -183,10 +183,9 @@ def finish_connect(
 def _forget(conn: Connection, settings: Settings, tokens: tiktok_api.Tokens) -> None:
     """Revoke a refused sign-in, unless it is of an account that is connected: TikTok could
     drop the working sign-in with it."""
-    if not conn.execute(
-        "SELECT 1 FROM tiktok_connections WHERE user_id = viewflare_user_id() AND open_id = %s",
-        (tokens.open_id,),
-    ).fetchone():
+    query = "SELECT 1 FROM tiktok_connections WHERE user_id = viewflare_user_id() AND open_id = %s"
+    mine = conn.execute(query, (tokens.open_id,)).fetchone()
+    if not mine and not another_user_has(conn, query, (tokens.open_id,)):
         tiktok_api.revoke(
             settings.tiktok_client_key, settings.tiktok_client_secret, tokens.access_token
         )
@@ -289,10 +288,14 @@ def disconnect(conn: Connection, settings: Settings, account_id: int) -> None:
         row = conn.execute(
             "DELETE FROM tiktok_connections WHERE user_id = viewflare_user_id() "
             "AND account_id = %s "
-            "RETURNING access_token, refresh_token, access_expires_at",
+            "RETURNING open_id, access_token, refresh_token, access_expires_at",
             (account_id,),
         ).fetchone()
     if row is None or not configured(settings):
+        return
+    # TikTok could drop the sign-in another user has of the same account.
+    query = "SELECT 1 FROM tiktok_connections WHERE user_id = viewflare_user_id() AND open_id = %s"
+    if another_user_has(conn, query, (row["open_id"],)):
         return
     vault = Vault(settings.secret_key)
     try:

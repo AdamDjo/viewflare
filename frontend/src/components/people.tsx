@@ -1,17 +1,17 @@
-import { useCallback, useContext, useState } from 'react'
+import { useCallback, useContext, useState, type ReactNode } from 'react'
 import { Copy, LoaderCircle, MoreHorizontal, Plus, Trash2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
-import { api, toApiError, type Invitation } from '@/lib/api'
+import { api, toApiError, type Invitation, type Person } from '@/lib/api'
 import { SignedInUser } from '@/lib/session'
 import { useRequest } from '@/lib/use-request'
 
 const day = (moment: string) => new Date(moment).toLocaleDateString('en', { day: 'numeric', month: 'short' })
 
-/** Settings > People, for the owner in accounts mode: who is invited. */
+/** Settings > People, for the owner in accounts mode: who has access, and who is invited. */
 export function People({ say }: { say: (text: string) => void }) {
   if (!useContext(SignedInUser)?.is_owner) return null
   return <Invitations say={say} />
@@ -21,6 +21,18 @@ function Invitations({ say }: { say: (text: string) => void }) {
   const { state, reload, refresh } = useRequest(useCallback((signal: AbortSignal) => api.invitations(signal), []))
   const [creating, setCreating] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  const people = useRequest(useCallback((signal: AbortSignal) => api.people(signal), []))
+
+  async function remove(id: number) {
+    setFailure(null)
+    try {
+      await api.removePerson(id)
+      say('Access removed.')
+    } catch (caught) {
+      setFailure(toApiError(caught).message)
+    }
+    people.refresh()
+  }
 
   async function revoke(id: number) {
     setFailure(null)
@@ -46,6 +58,21 @@ function Invitations({ say }: { say: (text: string) => void }) {
           </Button>
         )}
       </div>
+      {people.state.status === 'error' && (
+        <p role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+          Can't load the people.
+          <Button variant="outline" size="sm" onClick={people.reload}>
+            Try again
+          </Button>
+        </p>
+      )}
+      {people.state.status === 'success' && people.state.data.people.length > 0 && (
+        <ul aria-label="People with access" className="frame flex flex-col divide-y divide-border px-4">
+          {people.state.data.people.map((person) => (
+            <PersonRow key={person.id} person={person} onRemove={() => void remove(person.id)} />
+          ))}
+        </ul>
+      )}
       {state.status === 'error' && (
         <p role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
           Can't load the invitations.
@@ -75,6 +102,7 @@ function Invitations({ say }: { say: (text: string) => void }) {
           onClose={() => {
             setCreating(false)
             refresh()
+            people.refresh()
           }}
         />
       )}
@@ -82,27 +110,45 @@ function Invitations({ say }: { say: (text: string) => void }) {
   )
 }
 
+function PersonRow({ person, onRemove }: { person: Person; onRemove: () => void }) {
+  const label = person.name ?? person.email
+  return (
+    <Row title={label} detail={person.name ? person.email : 'Has access'} menu={`Actions for ${label}`}>
+      <DropdownMenuItem onSelect={onRemove}>
+        <Trash2 aria-hidden="true" />
+        Remove access
+      </DropdownMenuItem>
+    </Row>
+  )
+}
+
 function InvitationRow({ invitation, onRevoke }: { invitation: Invitation; onRevoke: () => void }) {
   const label = `Invitation of ${day(invitation.created_at)}`
   return (
+    <Row title={label} detail={`Expires ${day(invitation.expires_at)}`} menu={`Actions for the ${label.toLowerCase()}`}>
+      <DropdownMenuItem onSelect={onRevoke}>
+        <Trash2 aria-hidden="true" />
+        Revoke
+      </DropdownMenuItem>
+    </Row>
+  )
+}
+
+function Row({ title, detail, menu, children }: { title: string; detail: string; menu: string; children: ReactNode }) {
+  return (
     <li className="flex min-h-12 items-center gap-3 py-2">
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="font-medium">{label}</span>
-        <span className="text-sm text-muted-foreground">Expires {day(invitation.expires_at)}</span>
+        <span className="truncate font-medium">{title}</span>
+        <span className="truncate text-sm text-muted-foreground">{detail}</span>
       </span>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon">
             <MoreHorizontal aria-hidden="true" />
-            <span className="sr-only">Actions for the {label.toLowerCase()}</span>
+            <span className="sr-only">{menu}</span>
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={onRevoke}>
-            <Trash2 aria-hidden="true" />
-            Revoke
-          </DropdownMenuItem>
-        </DropdownMenuContent>
+        <DropdownMenuContent align="end">{children}</DropdownMenuContent>
       </DropdownMenu>
     </li>
   )

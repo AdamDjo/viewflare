@@ -56,7 +56,11 @@ def sign_in(
             except exceptions.UserNotExists:
                 user = await _new_account(session, manager)
             if not user.is_active:
-                raise Refused("refused")
+                # Removed by the owner: only a new invitation opens the account again.
+                if user.is_superuser or not invitation_hash:
+                    raise Refused("refused")
+                await _use_invitation(session)
+                user.is_active = True
             if name:
                 user.name = name
             strategy = sessions.strategy(session)
@@ -65,6 +69,22 @@ def sign_in(
             expired = datetime.now(UTC) - timedelta(seconds=LIFETIME_SECONDS)
             await session.execute(delete(Session).where(Session.created_at < expired))
             return await strategy.write_token(user)
+
+    async def _use_invitation(session) -> int:
+        if not invitation_hash:
+            raise Refused("invitation_needed")
+        # The row stays locked until the account exists: a second use waits, then finds it used.
+        used = await session.execute(
+            text(
+                "UPDATE invitations SET used_at = now() WHERE token_hash = :hash "
+                "AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now() RETURNING id"
+            ),
+            {"hash": invitation_hash},
+        )
+        invitation_id = used.scalar_one_or_none()
+        if invitation_id is None:
+            raise Refused("invitation_invalid")
+        return invitation_id
 
     async def _new_account(session, manager) -> User:
         if email.casefold() == settings.owner_email:
@@ -79,19 +99,7 @@ def sign_in(
                 owner.email, owner.is_verified = email, True
                 await session.flush()
                 return await manager.user_db.add_oauth_account(owner, identity)
-        if not invitation_hash:
-            raise Refused("invitation_needed")
-        # The row stays locked until the account exists: a second use waits, then finds it used.
-        used = await session.execute(
-            text(
-                "UPDATE invitations SET used_at = now() WHERE token_hash = :hash "
-                "AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now() RETURNING id"
-            ),
-            {"hash": invitation_hash},
-        )
-        invitation_id = used.scalar_one_or_none()
-        if invitation_id is None:
-            raise Refused("invitation_invalid")
+        invitation_id = await _use_invitation(session)
         try:
             user = await manager.oauth_callback(
                 PROVIDER,

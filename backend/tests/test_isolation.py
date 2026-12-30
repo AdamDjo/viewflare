@@ -23,8 +23,9 @@ from test_accounts import GUEST, OWNER, browser, enter, invite
 
 from viewflare.core import db, roles
 from viewflare.core.config import Settings
+from viewflare.core.vault import Vault
 from viewflare.jobs.scheduler import AutoRefresh
-from viewflare.platforms import youtube
+from viewflare.platforms import google, tiktok_api, youtube
 
 UNKNOWN = 999_999
 # Tables that row level security does not cover: see AGENTS.md for why.
@@ -408,6 +409,8 @@ OWNER_ROUTES = {
     "GET /api/invitations": lambda i: [("/api/invitations", {})],
     "POST /api/invitations": lambda i: [("/api/invitations", {})],
     "DELETE /api/invitations/{invitation_id}": lambda i: [("/api/invitations/1", {})],
+    "GET /api/people": lambda i: [("/api/people", {})],
+    "DELETE /api/people/{person_id}": lambda i: [("/api/people/1", {})],
 }
 # Answers 404 for every unknown address.
 CATCH_ALL = {f"{method} /api/{{path:path}}" for method in ("GET", "POST", "PUT", "PATCH", "DELETE")}
@@ -703,6 +706,32 @@ def test_removing_a_shared_channel_keeps_the_other_users(two_users):
         conn.execute("DELETE FROM channels")
 
     assert stored(owner_id) == before
+
+
+# --- One sign-in at a platform, shared by two users ------------------------------------------
+
+
+def test_disconnecting_never_revokes_what_another_user_may_use(two_users, monkeypatch):
+    revoked = []
+    monkeypatch.setattr(google, "revoke", lambda token: revoked.append("google"))
+    monkeypatch.setattr(tiktok_api, "revoke", lambda *args: revoked.append("tiktok"))
+    vault = Vault(two_users["owner"][0].app.state.settings.secret_key)
+    with admin() as conn:  # tokens that can be read, and need no renewal before a revocation
+        conn.execute("UPDATE google_connections SET refresh_token = %s", (vault.encrypt("t"),))
+        conn.execute(
+            "UPDATE tiktok_connections SET access_token = %s, access_expires_at = %s",
+            (vault.encrypt("t"), 2**40),
+        )
+
+    def disconnect(who: str) -> None:
+        client, mine, _ = two_users[who]
+        assert client.delete(f"/api/channels/{mine['channel']}/google").status_code < 300
+        assert client.delete(f"/api/accounts/{mine['tiktok']}/tiktok").status_code < 300
+
+    disconnect("guest")
+    assert revoked == []  # the owner follows the same accounts
+    disconnect("owner")  # the last one
+    assert sorted(revoked) == ["google", "tiktok"]
 
 
 # --- The migration -----------------------------------------------------------------------

@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from viewflare.channels import connections
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import Connection, Row, lock, transaction
+from viewflare.core.db import Connection, Row, another_user_has, lock, transaction
 from viewflare.core.vault import Vault, VaultError
 from viewflare.platforms import google, youtube
 
@@ -224,7 +224,7 @@ def finish_connect(
             row["code_verifier"],
         )
         if not google.has_required_scopes(tokens.scope) or not tokens.refresh_token:
-            google.revoke(tokens.refresh_token or tokens.access_token)
+            _revoke(conn, tokens.refresh_token or tokens.access_token)
             raise StudioError(
                 "Google did not give both read-only permissions. Connect again and keep "
                 "every box ticked.",
@@ -237,19 +237,19 @@ def finish_connect(
             else:
                 picked = google.own_channel(tokens.access_token)
         except google.GoogleError:
-            google.revoke(tokens.refresh_token)
+            _revoke(conn, tokens.refresh_token)
             raise
     except google.GoogleError as exc:
         raise StudioError(str(exc)) from exc
     if account is not None and owned != account["platform_id"]:
-        google.revoke(tokens.refresh_token)  # do not keep access to the wrong channel
+        _revoke(conn, tokens.refresh_token, owned)  # not kept for the wrong channel
         raise StudioError(
             "This Google account is not the owner of that YouTube channel. Pick the right "
             "account, or the brand account of the channel, then connect again.",
             "wrong_channel",
         )
     if account is None and picked is None:
-        google.revoke(tokens.refresh_token)
+        _revoke(conn, tokens.refresh_token)
         raise StudioError("This Google account has no YouTube channel.", "no_channel")
     outcome = "connected"
     into = state.partition(_INTO)[2]
@@ -444,6 +444,19 @@ def fill_channel(conn: Connection, channel_id: int, found: youtube.YouTubeChanne
     )
 
 
+def _revoke(conn: Connection, token: str, channel: str | None = None) -> None:
+    """Ask Google to forget a sign-in, unless another user may be using it: Google drops the
+    whole grant. Without `channel`, any Google connection of theirs counts."""
+    query = (
+        "SELECT 1 FROM google_connections c JOIN accounts a ON a.id = c.account_id "
+        "WHERE c.user_id = viewflare_user_id()"
+    )
+    if channel is not None:
+        query += " AND a.platform_id = %s"
+    if not another_user_has(conn, query, () if channel is None else (channel,)):
+        google.revoke(token)
+
+
 def disconnect(conn: Connection, settings: Settings, channel_id: int) -> None:
     """Forget the Google connection of a channel: revoke the token, delete what it fetched."""
     account = youtube_account(conn, channel_id)
@@ -457,7 +470,11 @@ def disconnect(conn: Connection, settings: Settings, channel_id: int) -> None:
     if settings.secret_key:
         # A token that can't be read can't be revoked; it is deleted all the same.
         with contextlib.suppress(VaultError):
-            google.revoke(Vault(settings.secret_key).decrypt(row["refresh_token"]))
+            _revoke(
+                conn,
+                Vault(settings.secret_key).decrypt(row["refresh_token"]),
+                account["platform_id"],
+            )
     with transaction(conn):
         conn.execute("DELETE FROM google_connections WHERE account_id = %s", (account["id"],))
         conn.execute("DELETE FROM video_reach_days WHERE account_id = %s", (account["id"],))

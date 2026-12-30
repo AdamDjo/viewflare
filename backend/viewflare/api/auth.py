@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from viewflare.accounts import attempts, invitations, sign_in, states
+from viewflare.accounts import attempts, invitations, sign_in, states, users
 from viewflare.accounts.sessions import Sessions
 from viewflare.accounts.users import CurrentUser
 from viewflare.api.deps import Context, SignedIn, bad_request
@@ -160,5 +160,17 @@ def router(ctx: Context, sessions: Sessions) -> APIRouter:
             if not invitations.revoke(conn, invitation_id):
                 raise bad_request(None, "This invitation is no longer open.", status=404)
         return {"revoked": True}
+
+    @api.get("/people")
+    def list_people(user: Owner) -> dict:
+        with open_db(settings.database_url, user.id) as conn:
+            return {"people": users.guests(conn)}
+
+    @api.delete("/people/{person_id}")
+    def remove_person(person_id: int, user: Owner) -> dict:
+        with open_db(settings.database_url, user.id) as conn:
+            if not users.remove_guest(conn, person_id):
+                raise bad_request(None, "This person has no access to remove.", status=404)
+        return {"removed": True}
 
     return api
