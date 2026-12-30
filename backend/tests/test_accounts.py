@@ -357,7 +357,8 @@ def test_only_the_owner_handles_invitations(settings, google):
 def test_the_owner_removes_a_guest_and_can_invite_them_again(settings, google):
     owner, token = owner_and_invitation(settings, google)
     guest = browser(settings)
-    assert enter(guest, google, GUEST, token) == "/#/"
+    joined = enter(guest, google, GUEST, token)
+    assert joined == "/#/"
     (person,) = owner.get("/api/people").json()["people"]
     assert person["email"] == "guest@example.com"
     refused = guest.delete(f"/api/people/{person['id']}")
@@ -372,9 +373,12 @@ def test_the_owner_removes_a_guest_and_can_invite_them_again(settings, google):
     assert twice.status_code == 404
     assert rows("SELECT 1 FROM sessions WHERE user_id = %s", person["id"]) == []
     assert guest.get("/api/channels").status_code == 401
-    assert enter(browser(settings), google, GUEST) == "/#/sign-in?error=refused"
+    shut_out = enter(browser(settings), google, GUEST)
+    assert shut_out == "/#/sign-in?error=refused"
     again = browser(settings)
-    assert enter(again, google, GUEST, invite(owner)) == "/#/"
+    link = invite(owner)
+    back = enter(again, google, GUEST, link)
+    assert back == "/#/"
     assert again.get("/api/channels").status_code == 200
     assert len(rows("SELECT 1 FROM users")) == 2
 

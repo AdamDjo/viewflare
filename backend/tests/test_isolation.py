@@ -231,9 +231,12 @@ def two_users(settings, monkeypatch):
     """The owner and a guest, both signed in, each with data in every personal table."""
     google = FakeGoogle(monkeypatch)
     owner = browser(settings)
-    assert enter(owner, google, OWNER) == "/#/"
+    signed_in = enter(owner, google, OWNER)
+    assert signed_in == "/#/"
     guest = browser(settings)
-    assert enter(guest, google, GUEST, invite(owner)) == "/#/"
+    link = invite(owner)
+    joined = enter(guest, google, GUEST, link)
+    assert joined == "/#/"
     with admin() as conn:
         ids = dict(conn.execute("SELECT email, id FROM users").fetchall())
         # Identifiers that cannot be mistaken for a count in an answer.
@@ -471,7 +474,8 @@ def walk(two_users, attacker: str, victim: str) -> None:
     if attacker == "guest":
         for route, requests in OWNER_ROUTES.items():
             for address, arguments in requests(theirs):
-                assert send(client, route, address, arguments).status_code == 403, route
+                refused = send(client, route, address, arguments)
+                assert refused.status_code == 403, route
 
     for route, requests in OWN.items():
         for address, arguments in requests(theirs):
@@ -510,7 +514,8 @@ def test_the_cases_reach_real_rows(two_users):
     client, mine, _ = two_users["owner"]
     # Before the walk's own changes: one of them archives the channel.
     for route in ("GET /api/videos", "GET /api/channels", "GET /api/comments"):
-        assert MARKS["owner"][0] in send(client, route, route.split()[1], {}).text, route
+        listed = send(client, route, route.split()[1], {})
+        assert MARKS["owner"][0] in listed.text, route
 
     for route, requests in AIMED.items():
         if "callback" in route:
