@@ -369,7 +369,8 @@ def test_only_the_owner_handles_invitations(settings, google):
     assert guest.get("/api/invitations").status_code == 403
     refused = guest.post("/api/invitations")
     assert refused.status_code == 403
-    assert guest.delete("/api/invitations/1").status_code == 403
+    revoked = guest.delete("/api/invitations/1")
+    assert revoked.status_code == 403
 
 
 # --- State ---------------------------------------------------------------------------------
