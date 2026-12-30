@@ -14,7 +14,6 @@ from test_switch import NOW, add_channel, iso
 from viewflare.app import create_app
 from viewflare.channels import instagram
 from viewflare.core.config import Settings
-from viewflare.core.db import connect
 from viewflare.jobs import scheduler
 from viewflare.platforms import instagram_api
 from viewflare.platforms.instagram_api import InstagramError
@@ -117,7 +116,7 @@ def client(settings):
 
 @pytest.fixture
 def conn(client, settings):
-    conn = connect(settings.database_url)
+    conn = database.connect()
     yield conn
     conn.close()
 

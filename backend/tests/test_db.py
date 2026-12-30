@@ -29,6 +29,16 @@ def conn(empty_database):
     connection.close()
 
 
+def migrate_for_a_user(conn: db.Connection) -> None:
+    """Every row of a user's data names one: the owner, as whom the connection then works."""
+    migrate(conn)
+    owner = conn.execute(
+        "INSERT INTO users (email, hashed_password, is_superuser, is_verified)"
+        " VALUES ('owner@example.com', 'x', true, true) RETURNING id"
+    ).fetchone()[0]
+    db.act_for(conn, owner)
+
+
 def test_first_run_creates_the_schema(empty_database, conn):
     init_db(empty_database)
 
@@ -45,7 +55,7 @@ def test_migrate_is_idempotent(empty_database, conn):
 
 def test_two_starts_at_once_apply_each_migration_once(empty_database):
     def start() -> list[str]:
-        with db.open_db(empty_database) as conn:
+        with db.open_db(empty_database, db.SYSTEM) as conn:
             return migrate(conn)
 
     with ThreadPoolExecutor(4) as pool:
@@ -55,7 +65,7 @@ def test_two_starts_at_once_apply_each_migration_once(empty_database):
 
 
 def test_a_nul_character_from_a_platform_is_left_out(conn):
-    migrate(conn)
+    migrate_for_a_user(conn)
     with transaction(conn):
         conn.executemany("INSERT INTO channels (name) VALUES (%s)", [("a\x00b",)])
     row = conn.execute(
@@ -72,14 +82,14 @@ def test_newer_schema_is_refused(conn):
 
 
 def test_account_is_unique_per_platform_id(conn):
-    migrate(conn)
+    migrate_for_a_user(conn)
     conn.execute("INSERT INTO accounts (platform, platform_id) VALUES ('youtube', 'UC123')")
     with pytest.raises(psycopg.IntegrityError):
         conn.execute("INSERT INTO accounts (platform, platform_id) VALUES ('youtube', 'UC123')")
 
 
 def test_deleting_a_channel_keeps_its_accounts(conn):
-    migrate(conn)
+    migrate_for_a_user(conn)
     channel_id = conn.execute(
         "INSERT INTO channels (name) VALUES ('Test') RETURNING id"
     ).fetchone()[0]
@@ -106,7 +116,7 @@ def test_failed_migration_leaves_no_partial_schema(conn):
 
 
 def test_pending_account_needs_a_handle_and_is_unique(conn):
-    migrate(conn)
+    migrate_for_a_user(conn)
     with pytest.raises(psycopg.IntegrityError):
         conn.execute("INSERT INTO accounts (platform) VALUES ('tiktok')")
     conn.execute("INSERT INTO accounts (platform, handle) VALUES ('tiktok', '@a')")

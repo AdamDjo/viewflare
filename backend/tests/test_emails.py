@@ -9,7 +9,7 @@ from test_videos import add_channel
 from viewflare.analytics import overview
 from viewflare.core import features
 from viewflare.core.config import Settings
-from viewflare.core.db import connect, init_db
+from viewflare.core.db import init_db
 from viewflare.inbox import emails
 from viewflare.jobs import scheduler
 
@@ -74,7 +74,7 @@ def setup_channels(tmp_path):
     lore = add_channel(tmp_path, "Lore", "UC1")
     raid = add_channel(tmp_path, "Raid", "UC2")
     plain = add_channel(tmp_path, "Plain", "UC3")
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         conn.execute(
             "UPDATE channels SET email_alias = 'Lore.Media@example.com' WHERE id = %s", (lore,)

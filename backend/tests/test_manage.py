@@ -5,7 +5,6 @@ from fastapi.testclient import TestClient
 
 from viewflare.app import create_app
 from viewflare.core.config import Settings
-from viewflare.core.db import connect
 
 
 def make_client(tmp_path) -> TestClient:
@@ -23,7 +22,7 @@ def add_channel(client: TestClient, name: str, tiktok: str) -> dict:
 
 def account_rows(tmp_path) -> list[tuple]:
     """Each account's identity: what statistics will be keyed on."""
-    conn = connect(database.URL)
+    conn = database.connect()
     rows = conn.execute(
         "SELECT id, platform, platform_id, handle, created_at FROM accounts ORDER BY id"
     ).fetchall()
@@ -119,7 +118,7 @@ def test_archive_and_restore_account(tmp_path):
 def test_archive_twice_keeps_the_first_date(tmp_path):
     with make_client(tmp_path) as client:
         channel = add_channel(client, "Lore", "lore")
-        conn = connect(database.URL)
+        conn = database.connect()
         conn.execute("UPDATE channels SET archived_at = '2026-01-01 00:00:00'")
         conn.commit()
         conn.close()
@@ -156,7 +155,7 @@ def test_account_of_archived_channel_still_cannot_join_another(tmp_path):
 
 def test_adding_an_archived_orphan_account_restores_it(tmp_path):
     with make_client(tmp_path) as client:
-        conn = connect(database.URL)
+        conn = database.connect()
         account_id = conn.execute(
             "INSERT INTO accounts (platform, handle, archived_at) "
             "VALUES ('tiktok', '@lore', now()) RETURNING id"
@@ -168,7 +167,7 @@ def test_adding_an_archived_orphan_account_restores_it(tmp_path):
 
 
 def set_unread(tmp_path, channel_id: int) -> None:
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         conn.execute(
             "UPDATE channels SET emails_unread = 4, emails_checked_at = '2026-12-06T10:00:00Z' "
@@ -179,7 +178,7 @@ def set_unread(tmp_path, channel_id: int) -> None:
 
 
 def unread_columns(tmp_path, channel_id: int) -> tuple:
-    conn = connect(database.URL)
+    conn = database.connect()
     row = conn.execute(
         "SELECT emails_unread, emails_checked_at FROM channels WHERE id = %s", (channel_id,)
     ).fetchone()
@@ -236,7 +235,7 @@ def test_email_suggestion_comes_from_the_description(tmp_path):
     with make_client(tmp_path) as client:
         channel = add_channel(client, "Lore", "lore")
         assert client.get("/api/channels").json()[0]["email_suggestion"] is None
-        conn = connect(database.URL)
+        conn = database.connect()
         with conn.transaction():
             conn.execute(
                 "UPDATE channels SET description = %s WHERE id = %s",

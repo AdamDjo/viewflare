@@ -55,7 +55,7 @@ def sign_in(
                 user = await manager.get_by_oauth_account(PROVIDER, subject)
             except exceptions.UserNotExists:
                 user = await _new_account(session, manager)
-            if not user.is_active or not (user.is_superuser or settings.dev_invitations):
+            if not user.is_active:
                 raise Refused("refused")
             if name:
                 user.name = name
@@ -79,7 +79,7 @@ def sign_in(
                 owner.email, owner.is_verified = email, True
                 await session.flush()
                 return await manager.user_db.add_oauth_account(owner, identity)
-        if not settings.dev_invitations or not invitation_hash:
+        if not invitation_hash:
             raise Refused("invitation_needed")
         # The row stays locked until the account exists: a second use waits, then finds it used.
         used = await session.execute(

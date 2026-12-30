@@ -11,7 +11,6 @@ from test_overview import NOW, make_video
 from viewflare.analytics import launch_history, launches, overview
 from viewflare.content.history import DAY, HOUR
 from viewflare.core import features
-from viewflare.core.db import connect
 from viewflare.jobs import discord, scheduler
 from viewflare.platforms import google
 
@@ -147,7 +146,7 @@ def clock(monkeypatch):
 
 
 def _run(tmp_path, sql: str, *values) -> None:
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         conn.execute(sql, values)
     conn.close()
@@ -176,7 +175,7 @@ def connected(client, fake_google, tmp_path) -> int:
 
 
 def _sync(tmp_path, **kwargs) -> list[str]:
-    conn = connect(database.URL)
+    conn = database.connect()
     try:
         return launch_history.sync_all(conn, test_studio.settings_for(tmp_path), **kwargs)
     finally:
@@ -193,7 +192,7 @@ def _stored(tmp_path) -> dict[str, tuple]:
 
 
 def _estimates(tmp_path) -> list[int]:
-    conn = connect(database.URL)
+    conn = database.connect()
     try:
         return sorted(launch_history.estimates(conn).values())
     finally:
@@ -310,7 +309,7 @@ def test_a_changed_release_time_is_asked_again(connected, fake_google, tmp_path,
 
 
 def test_no_call_without_the_alert_or_without_google(connected, fake_google, tmp_path):
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         features.set_enabled(conn, connected, {launches.FEATURE: False})
     conn.close()
@@ -351,7 +350,7 @@ def test_a_refused_connection_asks_to_reconnect(connected, fake_google, tmp_path
 
 def test_the_hourly_refresh_fetches_them(connected, fake_google, tmp_path, monkeypatch):
     monkeypatch.setattr(scheduler.videos, "refresh_youtube_videos", lambda *a: _no_refresh())
-    conn = connect(database.URL)
+    conn = database.connect()
     scheduler.run_once(conn, "key", test_studio.settings_for(tmp_path))
     conn.close()
 
@@ -366,7 +365,7 @@ def test_the_overview_and_the_summary_use_them(connected, tmp_path):
     _sync(tmp_path)
     now = int(TODAY.timestamp())
     published = now - 30 * HOUR
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         video_id = conn.execute(
             "INSERT INTO videos (account_id, platform_id, title, published_at, views, synced_at) "

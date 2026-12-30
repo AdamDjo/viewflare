@@ -107,7 +107,8 @@ def connect(
                 []
                 if channel_id is None
                 else conn.execute(
-                    "SELECT id, platform_id, handle FROM accounts WHERE channel_id = %s "
+                    "SELECT id, platform_id, handle FROM accounts WHERE user_id = "
+                    "viewflare_user_id() AND channel_id = %s "
                     "AND platform = 'instagram' AND archived_at IS NULL ORDER BY id",
                     (channel_id,),
                 ).fetchall()
@@ -154,7 +155,8 @@ def _choice(conn: Connection, profile: instagram_api.Profile) -> dict:
     """One account to pick from, with the channel that already holds it, if any."""
     holder = conn.execute(
         "SELECT c.name FROM accounts a JOIN channels c ON c.id = a.channel_id "
-        "WHERE a.platform = 'instagram' AND (a.platform_id = %s "
+        "WHERE a.user_id = viewflare_user_id() AND a.platform = 'instagram' "
+        "AND (a.platform_id = %s "
         "OR (a.platform_id IS NULL AND lower(a.handle) = %s))",
         (profile.user_id, f"@{profile.username}".lower()),
     ).fetchone()
@@ -208,7 +210,8 @@ def _check_free(conn: Connection, channel_id: int, profile: instagram_api.Profil
     """Refuse an account held by another channel or archived; else its row ID, if it has one."""
     holder = conn.execute(
         "SELECT a.id, a.channel_id, a.archived_at, c.name FROM accounts a "
-        "LEFT JOIN channels c ON c.id = a.channel_id WHERE a.platform = 'instagram' "
+        "LEFT JOIN channels c ON c.id = a.channel_id WHERE a.user_id = viewflare_user_id() "
+        "AND a.platform = 'instagram' "
         "AND (a.platform_id = %s OR (a.platform_id IS NULL AND lower(a.handle) = %s)) "
         "ORDER BY a.platform_id IS NULL, a.channel_id IS DISTINCT FROM %s",
         (profile.user_id, f"@{profile.username}".lower(), channel_id),
@@ -225,7 +228,11 @@ def _check_free(conn: Connection, channel_id: int, profile: instagram_api.Profil
 def disconnect(conn: Connection, account_id: int) -> None:
     """Forget the token. The posts and their history stay."""
     with transaction(conn):
-        conn.execute("DELETE FROM instagram_connections WHERE account_id = %s", (account_id,))
+        conn.execute(
+            "DELETE FROM instagram_connections WHERE user_id = viewflare_user_id() "
+            "AND account_id = %s",
+            (account_id,),
+        )
 
 
 def states(conn: Connection) -> dict[int, dict]:
@@ -245,7 +252,7 @@ def states(conn: Connection) -> dict[int, dict]:
             "SELECT i.account_id, a.channel_id, i.needs_reconnect, i.synced_at, i.error, "
             "(SELECT count(*) FROM videos v WHERE v.account_id = i.account_id "
             "AND v.removed_at IS NULL) AS posts FROM instagram_connections i "
-            "JOIN accounts a ON a.id = i.account_id"
+            "JOIN accounts a ON a.id = i.account_id WHERE i.user_id = viewflare_user_id()"
         )
     }
 
@@ -255,7 +262,8 @@ def states(conn: Connection) -> dict[int, dict]:
 _ACTIVE = (
     "SELECT i.*, a.platform_id, a.channel_id FROM instagram_connections i "
     "JOIN accounts a ON a.id = i.account_id JOIN channels c ON c.id = a.channel_id "
-    "WHERE NOT i.needs_reconnect AND a.archived_at IS NULL AND c.archived_at IS NULL "
+    "WHERE i.user_id = viewflare_user_id() AND NOT i.needs_reconnect "
+    "AND a.archived_at IS NULL AND c.archived_at IS NULL "
     "ORDER BY i.account_id"
 )
 
@@ -272,7 +280,9 @@ def is_due(conn: Connection, now: datetime) -> bool:
         for a in accounts
     ):
         return True  # just connected
-    run = conn.execute("SELECT started_at FROM job_runs WHERE job = %s", (JOB,)).fetchone()
+    run = conn.execute(
+        "SELECT started_at FROM job_runs WHERE user_id = viewflare_user_id() AND job = %s", (JOB,)
+    ).fetchone()
     if run is None:
         return True
     since = now - datetime.fromisoformat(run["started_at"])
@@ -284,14 +294,15 @@ def run_once(conn: Connection, settings: Settings) -> None:
     with transaction(conn):
         conn.execute(
             "INSERT INTO job_runs (job, started_at) VALUES (%s, %s) "
-            "ON CONFLICT (job) DO UPDATE SET started_at = excluded.started_at, "
+            "ON CONFLICT (user_id, job) DO UPDATE SET started_at = excluded.started_at, "
             "finished_at = NULL, ok = NULL, message = NULL",
             (JOB, _iso(datetime.now(UTC))),
         )
     errors = sync_all(conn, settings)
     with transaction(conn):
         conn.execute(
-            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE job = %s",
+            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE user_id = "
+            "viewflare_user_id() AND job = %s",
             (_iso(datetime.now(UTC)), not errors, errors[0] if errors else None, JOB),
         )
 

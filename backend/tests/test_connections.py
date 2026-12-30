@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from viewflare.app import create_app
 from viewflare.channels import connections
 from viewflare.core.config import Settings
-from viewflare.core.db import connect, init_db
+from viewflare.core.db import init_db
 from viewflare.core.vault import KEY_FILE_NAME, Vault, VaultError, load_or_create_key
 from viewflare.inbox import emails
 from viewflare.jobs import scheduler
@@ -97,8 +97,8 @@ def test_env_key_wins_and_no_file_is_created(tmp_path):
     with make_client(tmp_path, secret_key=ENV_KEY) as client:
         client.put("/api/connections/google", json={"client_id": "a", "client_secret": "b"})
     assert not (tmp_path / "data" / KEY_FILE_NAME).exists()
-    conn = connect(database.URL)
-    stored = conn.execute("SELECT value FROM app_settings WHERE key = 'google_client_secret'")
+    conn = database.connect()
+    stored = conn.execute("SELECT value FROM server_settings WHERE key = 'google_client_secret'")
     assert Vault(ENV_KEY).decrypt(stored.fetchone()[0]) == "b"
 
 
@@ -117,7 +117,7 @@ def test_secrets_are_encrypted_in_the_database(client, tmp_path):
     client.put(
         "/api/connections/google", json={"client_id": CLIENT_ID, "client_secret": CLIENT_SECRET}
     )
-    rows = dict(connect(database.URL).execute("SELECT key, value FROM app_settings"))
+    rows = dict(database.connect().execute("SELECT key, value FROM server_settings"))
     assert rows["google_client_id"] == CLIENT_ID  # not a secret
     assert CLIENT_SECRET not in rows["google_client_secret"]
 
@@ -158,7 +158,7 @@ def test_nothing_set_up_by_default(client):
 def test_saved_values_are_used_without_a_restart(tmp_path):
     with make_client(tmp_path) as client:
         client.put("/api/connections/google", json={"client_id": "a", "client_secret": "b"})
-        conn = connect(database.URL)
+        conn = database.connect()
         settings = connections.effective(conn, client.app.state.settings)
     assert settings.google_configured and settings.google_client_id == "a"
 
@@ -172,7 +172,7 @@ def test_env_values_win_over_saved_ones(tmp_path):
         google_client_secret="env-secret",
     )
     init_db(settings.database_url)
-    conn = connect(settings.database_url)
+    conn = database.connect()
     connections.save(conn, settings, {"google_client_id": "x", "google_client_secret": "y"})
     now = connections.effective(conn, settings)
     assert (now.google_client_id, now.google_client_secret) == ("env-id", "env-secret")
@@ -206,7 +206,7 @@ def test_values_set_in_env_cannot_be_changed_from_the_app(tmp_path, check):
 def test_a_changed_key_makes_saved_secrets_unreadable_not_fatal(tmp_path):
     settings = Settings(database_url=database.URL, data_dir=tmp_path, secret_key=ENV_KEY)
     init_db(settings.database_url)
-    conn = connect(settings.database_url)
+    conn = database.connect()
     connections.save(conn, settings, {"google_client_id": "a", "google_client_secret": "b"})
     other = Settings(database_url=settings.database_url, secret_key=Fernet.generate_key().decode())
     assert not connections.effective(conn, other).google_configured
@@ -222,7 +222,7 @@ def test_the_scheduler_picks_up_a_mailbox_set_up_later(tmp_path, check, monkeypa
     seen = []
     monkeypatch.setattr(emails, "run_once", lambda conn, settings: seen.append(settings))
     with make_client(tmp_path) as client:
-        refresher = scheduler.AutoRefresh(database.URL, "", client.app.state.settings)
+        refresher = scheduler.AutoRefresh(database.APP_URL, "", client.app.state.settings)
         refresher.tick()
         assert seen == []
         client.post(
@@ -387,7 +387,7 @@ def test_the_test_error_never_holds_the_password():
 
 def test_a_failed_mailbox_run_shows_as_an_error(client, check):
     client.post("/api/connections/mailbox", json={"user": "me@hostinger.com", "password": PASSWORD})
-    conn = connect(client.app.state.settings.database_url)
+    conn = database.connect()
     with conn.transaction():
         conn.execute(
             "INSERT INTO job_runs (job, started_at, finished_at, ok, message) "
@@ -495,7 +495,7 @@ def key_check(monkeypatch):
 
 
 def usage(tmp_path):
-    conn = connect(database.URL)
+    conn = database.connect()
     row = conn.execute("SELECT SUM(units) FROM api_usage WHERE platform = 'youtube'").fetchone()
     return row[0] or 0
 
@@ -512,8 +512,8 @@ def test_a_working_key_is_tested_counted_and_saved_encrypted(client, key_check, 
     assert len(key_check["calls"]) == 1 and key_check["calls"][0][1] == YT_KEY
     assert YT_KEY not in key_check["calls"][0][0]  # sent in a header, not in the address
     assert usage(tmp_path) == 1
-    stored = connect(database.URL).execute(
-        "SELECT value FROM app_settings WHERE key = 'youtube_api_key'"
+    stored = database.connect().execute(
+        "SELECT value FROM server_settings WHERE key = 'youtube_api_key'"
     )
     assert YT_KEY not in stored.fetchone()[0]
 
@@ -546,7 +546,7 @@ def test_env_key_wins_and_cannot_be_replaced(tmp_path, key_check):
 def test_the_saved_key_is_used_without_a_restart(tmp_path, key_check):
     with make_client(tmp_path) as client:
         client.put("/api/connections/youtube", json={"api_key": YT_KEY})
-        conn = connect(database.URL)
+        conn = database.connect()
         assert connections.effective(conn, client.app.state.settings).youtube_api_key == YT_KEY
 
 
@@ -554,7 +554,7 @@ def test_the_scheduler_refreshes_with_a_key_saved_later(tmp_path, key_check, mon
     seen = []
     monkeypatch.setattr(scheduler, "run_once", lambda conn, key, settings: seen.append(key))
     with make_client(tmp_path) as client:
-        refresher = scheduler.AutoRefresh(database.URL, "", client.app.state.settings)
+        refresher = scheduler.AutoRefresh(database.APP_URL, "", client.app.state.settings)
         refresher.tick()
         assert seen == []
         client.put("/api/connections/youtube", json={"api_key": YT_KEY})
@@ -639,7 +639,7 @@ def test_key_tests_are_spaced_out(tmp_path, key_check, monkeypatch):
 def test_no_test_when_the_daily_quota_is_used_up(client, key_check):
     from viewflare.content import videos
 
-    conn = connect(client.app.state.settings.database_url)
+    conn = database.connect()
     videos.record_usage(conn, videos.DAILY_QUOTA)
     answer = client.put("/api/connections/youtube", json={"api_key": YT_KEY})
     assert answer.status_code == 429 and not key_check["calls"]
@@ -656,7 +656,7 @@ def test_a_key_with_odd_characters_is_refused_before_any_call(client, key_check)
 
 def add_channel(tmp_path, name, platform_id="UC1", *, archived=False, connected=None):
     """A channel with a YouTube account; `connected` None, False (broken) or True."""
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         channel = conn.execute(
             "INSERT INTO channels (name, archived_at) VALUES (%s, %s) RETURNING id",
@@ -707,7 +707,7 @@ def test_last_step_needs_google_and_every_channel(client):
     add_channel(root, "B", "UC2")
     client.post("/api/connections/google/file", content=client_file())
     assert states(client)[1] == {"id": "channels", "done": False}
-    conn = connect(client.app.state.settings.database_url)
+    conn = database.connect()
     with conn.transaction():
         conn.execute(
             "INSERT INTO google_connections (account_id, refresh_token, scope) "

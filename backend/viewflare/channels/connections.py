@@ -1,4 +1,9 @@
-"""Google and mailbox settings entered in the app (Settings > Connections).
+"""Settings entered in the app (Settings > Connections), of two kinds.
+
+The server's (Google client, YouTube key, mailbox) are the same for everybody and only the
+owner sees or changes them; they are in `server_settings`. A user's own (Discord) are in
+`app_settings`. The mailbox and the Discord webhook of `.env` are the owner's: for any other
+user they do not exist.
 
 Values set in `.env` win. Otherwise the values saved here are used, so everything works with
 either source and without a restart: callers pass their settings through `effective`.
@@ -27,7 +32,8 @@ YOUTUBE_KEYS = ("youtube_api_key",)
 DISCORD_KEYS = ("discord_webhook_url", "discord_time")
 # Set once the user says the Google Cloud APIs are turned on (step 1 of the assistant).
 APIS_FLAG = "setup_apis_enabled"
-KEYS = (*GOOGLE_KEYS, *IMAP_KEYS, *YOUTUBE_KEYS, *DISCORD_KEYS, APIS_FLAG)
+SERVER_KEYS = (*GOOGLE_KEYS, *IMAP_KEYS, *YOUTUBE_KEYS, APIS_FLAG)
+USER_KEYS = DISCORD_KEYS
 
 # Google's client file is a few hundred bytes; anything bigger is not it.
 MAX_CLIENT_FILE_BYTES = 16 * 1024
@@ -67,12 +73,28 @@ def _vault(settings: Settings) -> Vault | None:
     return Vault(settings.secret_key) if settings.secret_key else None
 
 
+def is_owner(conn: Connection) -> bool:
+    """Whether the connection works for the owner of the server."""
+    return conn.execute("SELECT viewflare_is_owner()").fetchone()[0]
+
+
+def own_base(conn: Connection, settings: Settings) -> Settings:
+    """The `.env` settings as they apply to this user."""
+    if is_owner(conn):
+        return settings
+    return dataclasses.replace(
+        settings, discord_webhook_url="", imap_host="", imap_user="", imap_password=""
+    )
+
+
 def read_stored(conn: Connection, settings: Settings) -> dict[str, str]:
-    """Stored values, decrypted. A secret that cannot be read (changed key) is left out."""
+    """The server's values and the user's own, decrypted. A secret that cannot be read
+    (changed key) is left out, and so is the mailbox for anyone but the owner."""
     vault = _vault(settings)
+    owner = is_owner(conn)
     values: dict[str, str] = {}
-    for row in conn.execute("SELECT key, value, secret FROM app_settings"):
-        if row["key"] not in KEYS:
+    for row in _rows(conn):
+        if row["key"] in IMAP_KEYS and not owner:
             continue
         if row["secret"]:
             if vault is None:
@@ -86,6 +108,17 @@ def read_stored(conn: Connection, settings: Settings) -> dict[str, str]:
     return values
 
 
+def _rows(conn: Connection) -> list:
+    """Every stored value of this server and this user."""
+    server = conn.execute("SELECT key, value, secret FROM server_settings").fetchall()
+    own = conn.execute(
+        "SELECT key, value, secret FROM app_settings WHERE user_id = viewflare_user_id()"
+    ).fetchall()
+    return [row for row in server if row["key"] in SERVER_KEYS] + [
+        row for row in own if row["key"] in USER_KEYS
+    ]
+
+
 def save(conn: Connection, settings: Settings, values: dict[str, str]) -> None:
     vault = _vault(settings)
     if vault is None:
@@ -93,21 +126,32 @@ def save(conn: Connection, settings: Settings, values: dict[str, str]) -> None:
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     with transaction(conn):
         for key, value in values.items():
-            if key not in KEYS:
-                raise KeyError(key)
+            table, unique = _table(key)
             secret = key in SECRET_KEYS
             conn.execute(
-                "INSERT INTO app_settings (key, value, secret, updated_at) "
-                "VALUES (%s, %s, %s, %s) ON CONFLICT (key) DO UPDATE SET "
+                f"INSERT INTO {table} (key, value, secret, updated_at) "
+                f"VALUES (%s, %s, %s, %s) ON CONFLICT ({unique}) DO UPDATE SET "
                 "value = excluded.value, secret = excluded.secret, "
                 "updated_at = excluded.updated_at",
                 (key, vault.encrypt(value) if secret else value, secret, now),
             )
 
 
+def _table(key: str) -> tuple[str, str]:
+    """Where a setting lives, and what is unique there."""
+    if key in SERVER_KEYS:
+        return "server_settings", "key"
+    if key in USER_KEYS:
+        return "app_settings", "user_id, key"
+    raise KeyError(key)
+
+
 def forget(conn: Connection, keys: tuple[str, ...]) -> None:
     with transaction(conn):
-        conn.executemany("DELETE FROM app_settings WHERE key = %s", [(key,) for key in keys])
+        for key in keys:
+            table = _table(key)[0]
+            mine = " AND user_id = viewflare_user_id()" if table == "app_settings" else ""
+            conn.execute(f"DELETE FROM {table} WHERE key = %s{mine}", (key,))
 
 
 # --- Resolution: .env first, then what was saved in the app ------------------------------
@@ -122,7 +166,9 @@ def imap_source(settings: Settings) -> str | None:
 
 
 def effective(conn: Connection, settings: Settings) -> Settings:
-    """The settings to use now: `.env` values as they are, the saved ones where `.env` is empty."""
+    """The settings to use now for this user: `.env` values as they are, the saved ones where
+    `.env` is empty."""
+    settings = own_base(conn, settings)
     stored = read_stored(conn, settings)
     changes: dict[str, object] = {}
     if not settings.youtube_api_key and stored.get("youtube_api_key"):
@@ -147,12 +193,14 @@ def effective(conn: Connection, settings: Settings) -> Settings:
 
 def _google_problem(conn: Connection) -> str | None:
     broken = conn.execute(
-        "SELECT COUNT(*) FROM google_connections WHERE needs_reconnect"
+        "SELECT COUNT(*) FROM google_connections WHERE user_id = viewflare_user_id() "
+        "AND needs_reconnect"
     ).fetchone()[0]
     if broken:
         return "A channel must be connected to Google again."
     failed = conn.execute(
-        "SELECT studio_error FROM google_connections WHERE studio_error IS NOT NULL "
+        "SELECT studio_error FROM google_connections WHERE user_id = viewflare_user_id() "
+        "AND studio_error IS NOT NULL "
         "ORDER BY account_id LIMIT 1"
     ).fetchone()
     return failed["studio_error"] if failed else None
@@ -166,15 +214,14 @@ LOST_MESSAGE = (
 def _unreadable_secrets(conn: Connection, settings: Settings) -> set[str]:
     """Keys of saved secrets that exist but cannot be decrypted with the current key."""
     readable = read_stored(conn, settings)
-    return {
-        row["key"]
-        for row in conn.execute("SELECT key FROM app_settings WHERE secret")
-        if row["key"] not in readable
-    }
+    return {row["key"] for row in _rows(conn) if row["secret"] and row["key"] not in readable}
 
 
 def status(conn: Connection, base: Settings) -> dict:
-    """The state of both connections. Never a secret: only whether one is set."""
+    """The state of the connections. Never a secret: only whether one is set. A user who is
+    not the owner learns only what they can use, never what the server is set up with."""
+    owner = is_owner(conn)
+    base = own_base(conn, base)
     now = effective(conn, base)
     stored = read_stored(conn, base)
 
@@ -216,15 +263,60 @@ def status(conn: Connection, base: Settings) -> dict:
         "key_set": bool(now.youtube_api_key),
     }
     channels = channel_states(conn)
+    discord = _discord(conn, base, now, stored, lost)
+    if not owner:
+        return _guest_status(google_from, _google_problem(conn), youtube_from, discord, channels)
     return {
+        "server": True,
         "google": google,
         "mailbox": mailbox,
         "youtube": youtube,
-        "discord": _discord(conn, base, now, stored, lost),
+        "discord": discord,
         "channels": channels,
         "setup": _setup(stored, youtube_from, google_from, channels)
         # The assistant sets up YouTube: it must not open by itself when that is off.
         | ({} if switch.network_on(conn, "youtube") else {"nothing_set_up": False}),
+    }
+
+
+def _guest_status(
+    google_from: str | None,
+    google_error: str | None,
+    youtube_from: str | None,
+    discord: dict,
+    channels: list[dict],
+) -> dict:
+    """The same shape, with nothing of the server's: no source, no ID, no address. The only
+    errors shown come from the user's own connections."""
+    return {
+        "server": False,
+        "google": {
+            "state": "error" if google_error else ("ready" if google_from else "not_set_up"),
+            "source": None,
+            "error": google_error,
+            "client_id": "",
+            "secret_set": False,
+            "redirect_uri": "",
+        },
+        "mailbox": {
+            "state": "not_set_up",
+            "source": None,
+            "error": None,
+            "user": "",
+            "host": "",
+            "port": DEFAULT_IMAP_PORT,
+            "password_set": False,
+            "stored_password": False,
+        },
+        "youtube": {
+            "state": "ready" if youtube_from else "not_set_up",
+            "source": None,
+            "error": None,
+            "key_set": False,
+        },
+        "discord": discord,
+        "channels": channels,
+        "setup": {"steps": [], "done": 0, "total": 0, "nothing_set_up": False, "minutes": 0},
     }
 
 
@@ -266,7 +358,8 @@ def channel_states(conn: Connection) -> list[dict]:
         "AND accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
         "AND accounts.archived_at IS NULL "
         "LEFT JOIN google_connections g ON g.account_id = accounts.id "
-        "WHERE channels.archived_at IS NULL ORDER BY channels.created_at, channels.id, accounts.id"
+        "WHERE channels.user_id = viewflare_user_id() AND channels.archived_at IS NULL "
+        "ORDER BY channels.created_at, channels.id, accounts.id"
     ):
         states.setdefault(
             row["id"],

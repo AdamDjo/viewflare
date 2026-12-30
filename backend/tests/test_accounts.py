@@ -33,7 +33,6 @@ def settings(tmp_path):
         data_dir=tmp_path,
         accounts=True,
         owner_email="owner@example.com",
-        dev_invitations=True,
         sign_in_client_id="client-id",
         sign_in_client_secret="client-secret",
     )
@@ -46,7 +45,6 @@ def online(settings):
         host="0.0.0.0",
         public_url=ONLINE,
         behind_proxy=True,
-        dev_invitations=False,
     )
 
 
@@ -93,7 +91,7 @@ def owner_and_invitation(settings, google):
 
 
 def rows(query, *params):
-    with open_db(database.URL) as conn:
+    with open_db(database.APP_URL, database.OWNER) as conn:
         return [dict(row) for row in conn.execute(query, params or None)]
 
 
@@ -109,8 +107,7 @@ def rows(query, *params):
         ({"host": "0.0.0.0", "public_url": "http://localhost:8000"}, "VIEWFLARE_PUBLIC_URL"),
         ({"public_url": "http://viewflare.example.com"}, "https"),
         ({"public_url": f"{ONLINE}/app"}, "no path"),
-        ({"public_url": ONLINE}, "VIEWFLARE_DEV_ALLOW_INVITATIONS"),
-        ({"public_url": ONLINE, "dev_invitations": False}, "VIEWFLARE_BEHIND_PROXY"),
+        ({"public_url": ONLINE}, "VIEWFLARE_BEHIND_PROXY"),
         ({"accounts": False, "behind_proxy": True}, "VIEWFLARE_ACCOUNTS"),
         ({"owner_email": ""}, "VIEWFLARE_OWNER_EMAIL"),
         ({"sign_in_client_secret": ""}, "GOOGLE_CLIENT_SECRET"),
@@ -202,7 +199,7 @@ def test_no_route_outside_the_api(settings, tmp_path):
 
 
 def test_the_owner_signs_in_and_takes_over_the_local_owner(settings, google):
-    with open_db(database.URL) as conn:
+    with open_db(database.APP_URL, database.OWNER) as conn:
         local = users.owner(conn)
     client = browser(settings)
     answer = client.post("/api/auth/google/start", json={})
@@ -279,7 +276,7 @@ def test_an_invitation_is_used_once(settings, google):
 )
 def test_an_expired_or_revoked_invitation_is_refused(settings, google, ended):
     _, token = owner_and_invitation(settings, google)
-    with open_db(database.URL) as conn:
+    with open_db(database.APP_URL, database.OWNER) as conn:
         conn.execute(f"UPDATE invitations SET {ended}")
     assert enter(browser(settings), google, GUEST, token) == "/#/sign-in?error=invitation_invalid"
     assert len(rows("SELECT 1 FROM users")) == 1
@@ -346,22 +343,6 @@ def test_two_uses_of_one_invitation_at_once_make_one_account(settings, google):
     assert len(rows("SELECT 1 FROM users")) == 2
 
 
-def test_guests_stay_out_until_data_is_kept_apart(settings, google):
-    _, token = owner_and_invitation(settings, google)
-    guest = browser(settings)
-    assert enter(guest, google, GUEST, token) == "/#/"
-    closed = dataclasses.replace(settings, dev_invitations=False)
-    owner = browser_of_owner(closed, google)
-    assert owner.post("/api/invitations").status_code == 409
-    assert owner.get("/api/invitations").json()["enabled"] is False
-    # An account made before loses its way in, with its session too.
-    again = browser(closed)
-    again.cookies.set("viewflare_session", guest.cookies["viewflare_session"])
-    assert again.get("/api/channels").status_code == 401
-    assert again.get("/api/auth/session").json()["user"] is None
-    assert enter(browser(closed), google, GUEST) == "/#/sign-in?error=refused"
-
-
 def test_only_the_owner_handles_invitations(settings, google):
     owner, token = owner_and_invitation(settings, google)
     guest = browser(settings)
@@ -400,7 +381,7 @@ def test_a_state_of_another_browser_is_refused(settings, google):
 def test_an_old_state_is_refused(settings, google):
     client = browser(settings)
     state = begin(client)
-    with open_db(database.URL) as conn:
+    with open_db(database.APP_URL, database.OWNER) as conn:
         conn.execute("UPDATE sign_in_states SET created_at = now() - interval '11 minutes'")
     assert come_back(client, google, OWNER, state).headers["location"].endswith("failed")
 
@@ -452,7 +433,7 @@ def test_every_session_of_a_user_can_be_ended(settings, google):
 def test_an_expired_session_is_refused(settings, google):
     client = browser_of_owner(settings, google)
     old = datetime.now(UTC) - timedelta(seconds=LIFETIME_SECONDS + 60)
-    with open_db(database.URL) as conn:
+    with open_db(database.APP_URL, database.OWNER) as conn:
         conn.execute("UPDATE sessions SET created_at = %s", (old,))
     assert client.get("/api/channels").status_code == 401
     assert client.get("/api/auth/session").json()["user"] is None
@@ -538,7 +519,7 @@ def test_an_ipv6_client_is_its_whole_block():
 
 
 def test_an_invitation_lasts_a_week(settings):
-    with open_db(database.URL) as conn:
+    with open_db(database.APP_URL, database.OWNER) as conn:
         made = invitations.create(conn, users.owner(conn).id)
     left = datetime.fromisoformat(made["expires_at"]) - datetime.now(UTC)
     assert timedelta(days=6) < left <= invitations.LIFETIME

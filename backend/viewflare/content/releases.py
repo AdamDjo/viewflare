@@ -22,7 +22,8 @@ NETWORKS = ("youtube", "instagram", "tiktok")
 
 _ACCOUNTS = (
     "JOIN channels ON channels.id = accounts.channel_id "
-    "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL"
+    "WHERE accounts.user_id = viewflare_user_id() AND accounts.archived_at IS NULL "
+    "AND channels.archived_at IS NULL"
 )
 
 

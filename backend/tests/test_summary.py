@@ -11,7 +11,6 @@ from test_videos import LORE, add_channel, make_client
 
 from viewflare.analytics import channel_analytics, overview, verdict
 from viewflare.content.history import DAY
-from viewflare.core.db import connect
 
 END = date(2026, 6, 30)
 
@@ -125,7 +124,7 @@ def database(tmp_path):
     with make_client(tmp_path):
         first = add_channel(tmp_path, "Lore", LORE)
         second = add_channel(tmp_path, "Other", "UC-other")
-    conn = connect(test_database.URL)
+    conn = test_database.connect()
     accounts = dict(conn.execute("SELECT channel_id, id FROM accounts").fetchall())
     yield conn, accounts[first], accounts[second]
     conn.close()

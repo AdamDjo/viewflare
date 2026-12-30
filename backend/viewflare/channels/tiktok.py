@@ -79,9 +79,7 @@ def _require_configured(settings: Settings) -> Vault:
 # --- Connect and disconnect --------------------------------------------------------------
 
 
-def begin_connect(
-    conn: Connection, settings: Settings, channel_id: int | None, user_id: int | None = None
-) -> str:
+def begin_connect(conn: Connection, settings: Settings, channel_id: int | None) -> str:
     """TikTok's sign-in URL, for a channel or (without `channel_id`) for a new one."""
     _require_on(conn)
     _require_configured(settings)
@@ -91,17 +89,20 @@ def begin_connect(
     now = _now()
     with transaction(conn):
         conn.execute(
-            "DELETE FROM tiktok_oauth_states WHERE created_at < %s", (now - STATE_MAX_AGE_SECONDS,)
+            "DELETE FROM tiktok_oauth_states WHERE user_id = viewflare_user_id() "
+            "AND created_at < %s",
+            (now - STATE_MAX_AGE_SECONDS,),
         )
         conn.execute(
-            "DELETE FROM tiktok_oauth_states WHERE state NOT IN "
-            "(SELECT state FROM tiktok_oauth_states ORDER BY created_at DESC LIMIT %s)",
+            "DELETE FROM tiktok_oauth_states WHERE user_id = viewflare_user_id() "
+            "AND state NOT IN (SELECT state FROM tiktok_oauth_states "
+            "WHERE user_id = viewflare_user_id() ORDER BY created_at DESC LIMIT %s)",
             (MAX_PENDING_STATES - 1,),
         )
         conn.execute(
-            "INSERT INTO tiktok_oauth_states (state, channel_id, code_verifier, created_at, "
-            "user_id) VALUES (%s, %s, %s, %s, %s)",
-            (state, channel_id, verifier, now, user_id),
+            "INSERT INTO tiktok_oauth_states (state, channel_id, code_verifier, created_at) "
+            "VALUES (%s, %s, %s, %s)",
+            (state, channel_id, verifier, now),
         )
     return tiktok_api.authorization_url(
         settings.tiktok_client_key, settings.tiktok_redirect_uri, state, verifier
@@ -109,24 +110,27 @@ def begin_connect(
 
 
 def _need_open_channel(conn: Connection, channel_id: int) -> None:
-    row = conn.execute("SELECT archived_at FROM channels WHERE id = %s", (channel_id,)).fetchone()
+    row = conn.execute(
+        "SELECT archived_at FROM channels WHERE user_id = viewflare_user_id() AND id = %s",
+        (channel_id,),
+    ).fetchone()
     if row is None:
         raise ConnectError("This channel no longer exists.")
     if row["archived_at"] is not None:
         raise ConnectError("Restore this channel first.")
 
 
-def cancel_connect(conn: Connection, state: str, user_id: int | None = None) -> None:
+def cancel_connect(conn: Connection, state: str) -> None:
     """Forget a sign-in the user gave up on."""
     with transaction(conn):
         conn.execute(
-            "DELETE FROM tiktok_oauth_states WHERE state = %s AND user_id IS NOT DISTINCT FROM %s",
-            (state, user_id),
+            "DELETE FROM tiktok_oauth_states WHERE user_id = viewflare_user_id() AND state = %s",
+            (state,),
         )
 
 
 def finish_connect(
-    conn: Connection, settings: Settings, state: str, code: str, user_id: int | None = None
+    conn: Connection, settings: Settings, state: str, code: str
 ) -> tuple[str, int, int]:
     """Handle TikTok's reply: check the state, exchange the code, store the tokens.
 
@@ -138,9 +142,9 @@ def finish_connect(
     vault = _require_configured(settings)
     with transaction(conn):  # single use, and atomic: two callbacks can't both take the same state
         row = conn.execute(
-            "DELETE FROM tiktok_oauth_states WHERE state = %s AND user_id IS NOT DISTINCT FROM %s "
+            "DELETE FROM tiktok_oauth_states WHERE user_id = viewflare_user_id() AND state = %s "
             "RETURNING channel_id, code_verifier, created_at",
-            (state, user_id),
+            (state,),
         ).fetchone()
     if row is None or _now() - row["created_at"] > STATE_MAX_AGE_SECONDS:
         raise ConnectError("This sign-in link expired. Start again.", "expired")
@@ -180,7 +184,8 @@ def _forget(conn: Connection, settings: Settings, tokens: tiktok_api.Tokens) -> 
     """Revoke a refused sign-in, unless it is of an account that is connected: TikTok could
     drop the working sign-in with it."""
     if not conn.execute(
-        "SELECT 1 FROM tiktok_connections WHERE open_id = %s", (tokens.open_id,)
+        "SELECT 1 FROM tiktok_connections WHERE user_id = viewflare_user_id() AND open_id = %s",
+        (tokens.open_id,),
     ).fetchone():
         tiktok_api.revoke(
             settings.tiktok_client_key, settings.tiktok_client_secret, tokens.access_token
@@ -201,7 +206,8 @@ def _store_connection(
     if channel_id is not None:
         _need_open_channel(conn, channel_id)
         linked = conn.execute(
-            "SELECT id, platform_id, handle FROM accounts WHERE channel_id = %s "
+            "SELECT id, platform_id, handle FROM accounts WHERE user_id = viewflare_user_id() "
+            "AND channel_id = %s "
             "AND platform = 'tiktok' AND archived_at IS NULL ORDER BY id",
             (channel_id,),
         ).fetchall()
@@ -220,7 +226,8 @@ def _store_connection(
         raise ConnectError(f"You signed in as {handle}, not {others}.", "wrong_account")
     holder = conn.execute(
         "SELECT a.id, a.channel_id, a.archived_at, c.name FROM accounts a "
-        "LEFT JOIN channels c ON c.id = a.channel_id WHERE a.platform = 'tiktok' "
+        "LEFT JOIN channels c ON c.id = a.channel_id WHERE a.user_id = viewflare_user_id() "
+        "AND a.platform = 'tiktok' "
         "AND (a.platform_id = %s OR (a.platform_id IS NULL AND lower(a.handle) = lower(%s))) "
         "ORDER BY a.platform_id IS NULL, a.channel_id IS DISTINCT FROM %s",
         (profile.user_id, handle, channel_id),
@@ -280,7 +287,8 @@ def disconnect(conn: Connection, settings: Settings, account_id: int) -> None:
     """Forget the tokens, and ask TikTok to forget them too. The videos and history stay."""
     with transaction(conn):
         row = conn.execute(
-            "DELETE FROM tiktok_connections WHERE account_id = %s "
+            "DELETE FROM tiktok_connections WHERE user_id = viewflare_user_id() "
+            "AND account_id = %s "
             "RETURNING access_token, refresh_token, access_expires_at",
             (account_id,),
         ).fetchone()
@@ -318,7 +326,7 @@ def states(conn: Connection) -> dict[int, dict]:
             "SELECT t.account_id, a.channel_id, t.needs_reconnect, t.synced_at, t.error, "
             "(SELECT count(*) FROM videos v WHERE v.account_id = t.account_id "
             "AND v.removed_at IS NULL) AS videos FROM tiktok_connections t "
-            "JOIN accounts a ON a.id = t.account_id"
+            "JOIN accounts a ON a.id = t.account_id WHERE t.user_id = viewflare_user_id()"
         )
     }
 
@@ -328,7 +336,8 @@ def states(conn: Connection) -> dict[int, dict]:
 _ACTIVE = (
     "SELECT t.*, a.channel_id FROM tiktok_connections t "
     "JOIN accounts a ON a.id = t.account_id JOIN channels c ON c.id = a.channel_id "
-    "WHERE NOT t.needs_reconnect AND a.archived_at IS NULL AND c.archived_at IS NULL "
+    "WHERE t.user_id = viewflare_user_id() AND NOT t.needs_reconnect "
+    "AND a.archived_at IS NULL AND c.archived_at IS NULL "
     "ORDER BY t.account_id"
 )
 
@@ -345,7 +354,9 @@ def is_due(conn: Connection, settings: Settings, now: datetime) -> bool:
         for a in accounts
     ):
         return True  # just connected
-    run = conn.execute("SELECT started_at FROM job_runs WHERE job = %s", (JOB,)).fetchone()
+    run = conn.execute(
+        "SELECT started_at FROM job_runs WHERE user_id = viewflare_user_id() AND job = %s", (JOB,)
+    ).fetchone()
     if run is None:
         return True
     since = now - datetime.fromisoformat(run["started_at"])
@@ -357,14 +368,15 @@ def run_once(conn: Connection, settings: Settings) -> None:
     with transaction(conn):
         conn.execute(
             "INSERT INTO job_runs (job, started_at) VALUES (%s, %s) "
-            "ON CONFLICT (job) DO UPDATE SET started_at = excluded.started_at, "
+            "ON CONFLICT (user_id, job) DO UPDATE SET started_at = excluded.started_at, "
             "finished_at = NULL, ok = NULL, message = NULL",
             (JOB, _iso(datetime.now(UTC))),
         )
     errors = sync_all(conn, settings)
     with transaction(conn):
         conn.execute(
-            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE job = %s",
+            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE user_id = "
+            "viewflare_user_id() AND job = %s",
             (_iso(datetime.now(UTC)), not errors, errors[0] if errors else None, JOB),
         )
 

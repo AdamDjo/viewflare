@@ -230,7 +230,8 @@ def sync_all(conn: Connection, settings: Settings, *, force: bool = False) -> li
         "FROM google_connections g JOIN accounts ON accounts.id = g.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         "LEFT JOIN traffic_syncs t ON t.account_id = g.account_id "
-        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.archived_at IS NULL "
+        "AND channels.archived_at IS NULL "
         "ORDER BY accounts.id"
     ).fetchall():
         if row["channel_id"] in off or row["needs_reconnect"]:
@@ -276,7 +277,8 @@ def list_by_channel(conn: Connection) -> list[dict]:
         "JOIN channels ON channels.id = accounts.channel_id "
         "LEFT JOIN google_connections g ON g.account_id = accounts.id "
         "LEFT JOIN traffic_syncs t ON t.account_id = accounts.id "
-        "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.platform = 'youtube' "
+        "AND accounts.platform_id IS NOT NULL "
         "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
         "ORDER BY channels.created_at, channels.id, accounts.id"
     ).fetchall()
@@ -345,6 +347,7 @@ def reach_by_source(
         raise ValueError("Give a channel or a video.")
     where = ["videos.id = %s" if video_id is not None else "accounts.channel_id = %s"]
     where.append("accounts.platform = 'youtube'")
+    where.append("accounts.user_id = viewflare_user_id()")
     values: list = [video_id if video_id is not None else channel_id]
     for day, operator in ((start, ">="), (end, "<=")):
         if day:
@@ -357,7 +360,8 @@ def reach_by_source(
         "FROM video_reach_source_days r JOIN accounts ON accounts.id = r.account_id "
         "LEFT JOIN videos ON videos.account_id = r.account_id "
         "AND videos.platform_id = r.video_platform_id "
-        f"WHERE accounts.archived_at IS NULL AND {' AND '.join(where)} "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.archived_at IS NULL "
+        f"AND {' AND '.join(where)} "
         "GROUP BY videos.format, videos.duration_seconds, r.source "
         "ORDER BY videos.format NULLS FIRST, videos.duration_seconds NULLS FIRST, r.source",
         values,

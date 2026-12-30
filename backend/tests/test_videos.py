@@ -1,3 +1,4 @@
+import threading
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
 
@@ -8,7 +9,6 @@ from fastapi.testclient import TestClient
 from viewflare.app import create_app
 from viewflare.content import videos
 from viewflare.core.config import Settings
-from viewflare.core.db import connect
 from viewflare.platforms import youtube
 
 LORE = "UC" + "a" * 22
@@ -114,7 +114,7 @@ def make_client(tmp_path, api_key: str = "test-key") -> TestClient:
 
 def add_channel(tmp_path, name: str, platform_id: str | None, *, archived: bool = False) -> int:
     """Insert a channel with one YouTube account straight into the database."""
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         channel_id = conn.execute(
             "INSERT INTO channels (name, archived_at) VALUES (%s, %s) RETURNING id",
@@ -246,11 +246,10 @@ def test_one_failing_channel_keeps_its_videos_and_does_not_stop_others(tmp_path,
 
 
 def test_refresh_stops_at_the_daily_budget(tmp_path, fake_youtube):
-    db_path = database.URL
     with make_client(tmp_path):
         add_channel(tmp_path, "Lore", LORE)
         add_channel(tmp_path, "Raid", RAID)
-        conn = connect(db_path)
+        conn = database.connect()
         videos.refresh_youtube_videos(conn, "test-key", budget=3)
         accounts = conn.execute(
             "SELECT videos_synced_at, videos_error FROM accounts ORDER BY id"
@@ -304,11 +303,12 @@ def test_quota_day_follows_pacific_time():
 def test_a_second_refresh_is_refused_while_one_runs(tmp_path, fake_youtube):
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
-        assert videos._refresh_lock.acquire(blocking=False)
+        refresh_lock = videos._refresh_locks.setdefault(database.OWNER, threading.Lock())
+        assert refresh_lock.acquire(blocking=False)
         try:
             response = client.post("/api/videos/refresh")
         finally:
-            videos._refresh_lock.release()
+            refresh_lock.release()
 
     assert response.status_code == 409
     assert "already refreshing" in response.json()["detail"]["message"]

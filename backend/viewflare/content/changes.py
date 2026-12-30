@@ -133,7 +133,8 @@ def list_by_channel(conn: Connection, video_id: int | None = None) -> list[dict]
     accounts = conn.execute(
         "SELECT accounts.id, channels.id AS channel_id, channels.name FROM accounts "
         "JOIN channels ON channels.id = accounts.channel_id "
-        "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.platform = 'youtube' "
+        "AND accounts.platform_id IS NOT NULL "
         "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
         "ORDER BY channels.created_at, channels.id, accounts.id"
     ).fetchall()

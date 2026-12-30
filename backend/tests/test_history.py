@@ -1,5 +1,6 @@
 """History of video stats: snapshots, the figures computed from them, and the hourly refresh."""
 
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -12,7 +13,7 @@ from viewflare.app import create_app
 from viewflare.content import history, videos
 from viewflare.content.history import DAY, HOUR
 from viewflare.core.config import Settings
-from viewflare.core.db import connect, init_db
+from viewflare.core.db import init_db
 from viewflare.jobs import scheduler
 from viewflare.platforms import youtube
 
@@ -42,7 +43,7 @@ def fake_youtube(monkeypatch):
 @pytest.fixture
 def conn(tmp_path):
     init_db(test_database.URL)
-    connection = connect(test_database.URL)
+    connection = test_database.connect()
     with connection.transaction():
         connection.execute("INSERT INTO accounts (platform, platform_id) VALUES ('youtube', 'UC1')")
     yield connection
@@ -82,31 +83,31 @@ def snapshots(conn, platform_id: str) -> list[int]:
     ]
 
 
-def age_history(path, seconds: int) -> None:
+def age_history(seconds: int) -> None:
     """Pretend every stored snapshot was taken `seconds` earlier."""
-    connection = connect(path)
+    connection = test_database.connect()
     with connection.transaction():
         connection.execute("UPDATE video_snapshots SET taken_at = taken_at - %s", (seconds,))
     connection.close()
 
 
-def refresh_a_day_ago(client, path) -> None:
+def refresh_a_day_ago(client) -> None:
     """Two refreshes, 24 and 22 hours ago: they surround "24 hours before" the next one,
     whatever second it happens in."""
     client.post("/api/videos/refresh")
-    age_history(path, 2 * HOUR)
+    age_history(2 * HOUR)
     client.post("/api/videos/refresh")
-    age_history(path, 22 * HOUR)
+    age_history(22 * HOUR)
 
 
 def test_every_refresh_adds_a_snapshot(tmp_path, fake_youtube):
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
-        refresh_a_day_ago(client, test_database.URL)
+        refresh_a_day_ago(client)
         fake_youtube.uploads[LORE][0]["statistics"]["viewCount"] = "1120"
         body = client.post("/api/videos/refresh").json()
 
-    connection = connect(test_database.URL)
+    connection = test_database.connect()
     assert snapshots(connection, "one") == [1000, 1000, 1120]
     likes = connection.execute("SELECT count(likes) FROM video_snapshots").fetchone()[0]
     connection.close()
@@ -128,7 +129,7 @@ def test_first_refresh_has_nothing_to_compare_yet(tmp_path, fake_youtube):
 def test_sort_by_the_last_24_hours_puts_unknown_last(tmp_path, fake_youtube):
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
-        refresh_a_day_ago(client, test_database.URL)
+        refresh_a_day_ago(client)
         fake_youtube.uploads[LORE][1]["statistics"]["viewCount"] = "900"
         add_channel(tmp_path, "Raid", RAID)
         client.post("/api/videos/refresh")
@@ -143,7 +144,7 @@ def test_figures_about_now_are_hidden_when_the_last_refresh_is_old(tmp_path, fak
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
         client.post("/api/videos/refresh")
-        connection = connect(test_database.URL)
+        connection = test_database.connect()
         with connection.transaction():
             connection.execute(
                 "UPDATE videos SET views_24h = 500, rising = true, synced_at = %s",
@@ -159,17 +160,17 @@ def test_a_removed_video_keeps_its_history_if_it_comes_back(tmp_path, fake_youtu
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
         client.post("/api/videos/refresh")
-        age_history(test_database.URL, HOUR)
+        age_history(HOUR)
         fake_youtube.missing = {"two"}
         gone = client.post("/api/videos/refresh").json()
         fake_youtube.missing = set()
-        age_history(test_database.URL, HOUR)
+        age_history(HOUR)
         back = client.post("/api/videos/refresh").json()
 
     assert ids(gone) == ["one"]
     assert gone["total"] == gone["channels"][0]["accounts"][0]["video_count"] == 1
     assert sorted(ids(back)) == ["one", "two"]
-    connection = connect(test_database.URL)
+    connection = test_database.connect()
     assert snapshots(connection, "two") == [200, 200]
     connection.close()
 
@@ -180,7 +181,7 @@ def test_a_video_gone_for_a_month_is_deleted_with_its_history(tmp_path, fake_you
         client.post("/api/videos/refresh")
         fake_youtube.missing = {"two"}
         client.post("/api/videos/refresh")
-        connection = connect(test_database.URL)
+        connection = test_database.connect()
         with connection.transaction():
             connection.execute(
                 "UPDATE videos SET removed_at = %s WHERE removed_at IS NOT NULL",
@@ -202,11 +203,11 @@ def test_moving_an_account_keeps_its_history(tmp_path, fake_youtube):
         add_channel(tmp_path, "Lore", LORE)
         other = add_channel(tmp_path, "Other", None)
         client.post("/api/videos/refresh")
-        age_history(test_database.URL, HOUR)
+        age_history(HOUR)
         client.patch("/api/accounts/1", json={"channel_id": other})
         client.post("/api/videos/refresh")
 
-    connection = connect(test_database.URL)
+    connection = test_database.connect()
     assert snapshots(connection, "one") == [1000, 1000]
     connection.close()
 
@@ -300,7 +301,7 @@ def test_a_hidden_count_has_no_figures(conn):
 def database(tmp_path, fake_youtube):
     init_db(test_database.URL)
     add_channel(tmp_path, "Lore", LORE)
-    connection = connect(test_database.URL)
+    connection = test_database.connect()
     yield connection
     connection.close()
 
@@ -339,24 +340,25 @@ def test_an_unexpected_error_is_recorded_without_its_details(database, monkeypat
 def test_an_automatic_run_waits_while_a_manual_refresh_runs(database):
     scheduler.run_once(database, "test-key")
     before = scheduler.last_run(database)
-    assert videos._refresh_lock.acquire(blocking=False)
+    refresh_lock = videos._refresh_locks.setdefault(test_database.OWNER, threading.Lock())
+    assert refresh_lock.acquire(blocking=False)
     try:
         assert scheduler.run_once(database, "test-key") is False
     finally:
-        videos._refresh_lock.release()
+        refresh_lock.release()
 
     assert scheduler.last_run(database) == before
 
 
 def test_the_schedule_is_hourly_and_survives_a_restart(tmp_path, database, fake_youtube):
-    refresher = scheduler.AutoRefresh(test_database.URL, "test-key")
+    refresher = scheduler.AutoRefresh(test_database.APP_URL, "test-key")
     refresher.tick()
     refresher.tick()
     assert fake_youtube.calls.count("channels") == 1
 
     with database.transaction():
         database.execute("UPDATE job_runs SET started_at = %s", (iso(NOW - HOUR - 60),))
-    scheduler.AutoRefresh(test_database.URL, "test-key").tick()
+    scheduler.AutoRefresh(test_database.APP_URL, "test-key").tick()
     assert fake_youtube.calls.count("channels") == 2
 
 
@@ -453,7 +455,7 @@ def test_refresh_cost_matches_the_quota_spent(database):
 
 
 def test_pages_can_read_while_a_refresh_writes(tmp_path, database):
-    reader = connect(test_database.URL)
+    reader = test_database.connect()
     with database.transaction():
         database.execute("LOCK TABLE channels IN EXCLUSIVE MODE")
         database.execute("UPDATE channels SET name = 'Busy'")

@@ -23,6 +23,7 @@ import { Input } from '@/components/ui/input'
 import { api, type Account, type Channel, type Feature } from '@/lib/api'
 import { PLATFORM_LABELS } from '@/lib/format'
 import { hasYouTube, useNetworkOn } from '@/lib/networks'
+import { useIsGuest } from '@/lib/session'
 import type { Act } from '@/lib/use-channel-actions'
 
 function accountName(account: Account) {
@@ -53,6 +54,8 @@ export function ChannelMenu({
   // A dialog opened from the menu gives focus back to its button.
   const trigger = useRef<HTMLButtonElement>(null)
   const on = useNetworkOn()
+  // Emails are read from the server's mailbox, which is the owner's.
+  const guest = useIsGuest()
   const missing =
     (on('youtube') && !hasYouTube(channel)) ||
     (on('instagram') && !channel.accounts.some((a) => a.platform === 'instagram' && !a.archived_at))
@@ -79,10 +82,12 @@ export function ChannelMenu({
           <Pencil aria-hidden="true" />
           Rename
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onEditEmail}>
-          <Mail aria-hidden="true" />
-          Channel email
-        </DropdownMenuItem>
+        {!guest && (
+          <DropdownMenuItem onSelect={onEditEmail}>
+            <Mail aria-hidden="true" />
+            Channel email
+          </DropdownMenuItem>
+        )}
         {money && (
           <DropdownMenuItem onSelect={() => setEditingRpm(true)}>
             <CircleDollarSign aria-hidden="true" />

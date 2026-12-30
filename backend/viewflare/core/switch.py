@@ -17,14 +17,20 @@ from viewflare.core.db import Connection, lock, transaction
 
 def off_channels(conn: Connection) -> set[int]:
     """IDs of the channels that are off."""
-    return {row["id"] for row in conn.execute("SELECT id FROM channels WHERE off_at IS NOT NULL")}
+    return {
+        row["id"]
+        for row in conn.execute(
+            "SELECT id FROM channels WHERE user_id = viewflare_user_id() AND off_at IS NOT NULL"
+        )
+    }
 
 
 def set_on(conn: Connection, channel_id: int, on: bool) -> None:
     """Turn a channel on or off. Runs in the caller's transaction."""
     conn.execute(
         "UPDATE channels SET off_at = CASE WHEN %s THEN NULL "
-        "ELSE coalesce(off_at, date_trunc('second', now())) END WHERE id = %s",
+        "ELSE coalesce(off_at, date_trunc('second', now())) END WHERE user_id = "
+        "viewflare_user_id() AND id = %s",
         (on, channel_id),
     )
 
@@ -37,7 +43,10 @@ _JOBS = {"youtube": "videos", "instagram": "instagram", "tiktok": "tiktok"}
 
 
 def off_networks(conn: Connection) -> set[str]:
-    rows = conn.execute("SELECT key FROM app_settings WHERE key LIKE %s", (f"{_KEY}%",))
+    rows = conn.execute(
+        "SELECT key FROM app_settings WHERE user_id = viewflare_user_id() AND key LIKE %s",
+        (f"{_KEY}%",),
+    )
     return {row["key"].removeprefix(_KEY) for row in rows}
 
 
@@ -48,7 +57,9 @@ def network_on(conn: Connection, network: str) -> bool:
 def switchable(conn: Connection) -> list[str]:
     """The networks Settings offers. TikTok has no way to be added in the app yet, so its
     switch only shows once there is a TikTok account to hide."""
-    tiktok = conn.execute("SELECT 1 FROM accounts WHERE platform = 'tiktok'").fetchone()
+    tiktok = conn.execute(
+        "SELECT 1 FROM accounts WHERE user_id = viewflare_user_id() AND platform = 'tiktok'"
+    ).fetchone()
     return [n for n in NETWORKS if n != "tiktok" or tiktok or n in off_networks(conn)]
 
 
@@ -61,13 +72,19 @@ def network_states(conn: Connection) -> list[dict]:
 def set_network(conn: Connection, network: str, on: bool) -> bool:
     """Turn a network on or off. False when it is the last one on: that one stays."""
     with transaction(conn):
-        lock(conn, "networks")  # two switches at once must not turn everything off
+        lock(conn, f"networks:{conn.user_id}")  # two switches at once must not turn everything off
         off = off_networks(conn)
         if on:
             if network in off:
-                conn.execute("DELETE FROM app_settings WHERE key = %s", (_KEY + network,))
+                conn.execute(
+                    "DELETE FROM app_settings WHERE user_id = viewflare_user_id() AND key = %s",
+                    (_KEY + network,),
+                )
                 # Read it again at the next tick, rather than show old figures as today's.
-                conn.execute("DELETE FROM job_runs WHERE job = %s", (_JOBS[network],))
+                conn.execute(
+                    "DELETE FROM job_runs WHERE user_id = viewflare_user_id() AND job = %s",
+                    (_JOBS[network],),
+                )
         elif network not in off:
             if not set(switchable(conn)) - off - {network}:
                 return False
@@ -91,7 +108,7 @@ def hidden_channels(conn: Connection) -> set[int]:
     networks: dict[int, set[str]] = {}
     for row in conn.execute(
         "SELECT channel_id, platform FROM accounts "
-        "WHERE channel_id IS NOT NULL AND archived_at IS NULL"
+        "WHERE user_id = viewflare_user_id() AND channel_id IS NOT NULL AND archived_at IS NULL"
     ):
         networks.setdefault(row["channel_id"], set()).add(row["platform"])
     return {channel for channel, used in networks.items() if used <= off}

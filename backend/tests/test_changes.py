@@ -8,7 +8,6 @@ from test_videos import LORE, FakeYouTube, add_channel, make_client, video_item
 
 from viewflare.content import changes
 from viewflare.core import features
-from viewflare.core.db import connect
 from viewflare.jobs import scheduler
 from viewflare.platforms import youtube
 
@@ -21,7 +20,7 @@ def fake(monkeypatch):
 
 
 def refresh(tmp_path):
-    conn = connect(database.URL)
+    conn = database.connect()
     try:
         scheduler.videos.refresh_youtube_videos(conn, "test-key")
     finally:
@@ -29,7 +28,7 @@ def refresh(tmp_path):
 
 
 def rows(tmp_path, sql, params=()):
-    conn = connect(database.URL)
+    conn = database.connect()
     try:
         return [dict(r) for r in conn.execute(sql, params)]
     finally:
@@ -74,7 +73,7 @@ def test_a_new_title_and_a_new_thumbnail_are_recorded_once(tmp_path, fake):
 def test_nothing_is_recorded_when_the_feature_is_off_for_the_channel(tmp_path, fake):
     with make_client(tmp_path):
         channel = add_channel(tmp_path, "Lore", LORE)
-        conn = connect(database.URL)
+        conn = database.connect()
         with conn.transaction():
             features.set_enabled(conn, channel, {"change_log": False})
         conn.close()
@@ -143,7 +142,7 @@ def test_ctr_says_not_enough_data_when_a_side_is_missing(days):
 
 
 def add_google(tmp_path, with_days=True):
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         account = conn.execute("SELECT id FROM accounts").fetchone()["id"]
         conn.execute(
@@ -207,7 +206,7 @@ def test_a_channel_without_changes_or_with_the_feature_off_is_not_listed(tmp_pat
         rename(fake, title="A better title")
         refresh(tmp_path)
         assert len(client.get("/api/changes").json()["channels"]) == 1
-        conn = connect(database.URL)
+        conn = database.connect()
         with conn.transaction():
             features.set_enabled(conn, channel, {"change_log": False})
         conn.close()

@@ -7,6 +7,10 @@ starts with `viewflare_test_`: tests never touch the development data.
 
 import os
 
+from psycopg.conninfo import make_conninfo
+
+from viewflare.core import db
+
 SERVER = os.environ.get("VIEWFLARE_TEST_SERVER", "").rstrip("/") or (
     "postgresql://viewflare:viewflare@127.0.0.1:54329"
 )
@@ -15,3 +19,16 @@ NAME = f"{PREFIX}{os.getpid()}"
 URL = f"{SERVER}/{NAME}"
 # Only used to create and drop the databases of the run.
 ADMIN_URL = f"{SERVER}/postgres"
+# The login the app and most tests use, bound by row level security, unlike the one above.
+APP_PASSWORD = "viewflare-test"
+APP_ROLE = f"{NAME}_app"
+APP_URL = make_conninfo(URL, user=APP_ROLE, password=APP_PASSWORD)
+# The owner of the install, inserted before every test: the user most of them act as.
+OWNER = 1
+
+
+def connect(user: int = OWNER) -> db.Connection:
+    """The app's own login, working for this user, to close by hand."""
+    conn = db.connect(APP_URL)
+    db.act_for(conn, user)
+    return conn

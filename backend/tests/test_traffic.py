@@ -4,7 +4,6 @@ import database
 import test_studio
 
 from viewflare.analytics import traffic
-from viewflare.core.db import connect
 from viewflare.platforms import google
 
 # The Studio tests' fake Google and app, shared as fixtures.
@@ -13,7 +12,7 @@ fake_google = test_studio.fake_google
 
 
 def _sync(tmp_path, **kwargs) -> list[str]:
-    conn = connect(database.URL)
+    conn = database.connect()
     try:
         return traffic.sync_all(conn, test_studio.settings_for(tmp_path), **kwargs)
     finally:
@@ -75,7 +74,7 @@ def test_old_videos_are_fetched_again_after_a_week(client, fake_google, tmp_path
     channel, account = test_studio.seed(tmp_path)
     test_studio.sign_in(client, channel)
     _sync(tmp_path)
-    conn = connect(database.URL)
+    conn = database.connect()
     week_ago = (datetime.now(UTC) - timedelta(days=8)).strftime("%Y-%m-%dT%H:%M:%SZ")
     with conn.transaction():
         conn.execute("UPDATE traffic_fetches SET fetched_at = %s", (week_ago,))
@@ -87,7 +86,7 @@ def test_old_videos_are_fetched_again_after_a_week(client, fake_google, tmp_path
 
 def test_a_video_released_today_is_not_asked_yet(client, fake_google, tmp_path):
     channel, account = test_studio.seed(tmp_path)
-    conn = connect(database.URL)
+    conn = database.connect()
     today = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     with conn.transaction():
         conn.execute("UPDATE videos SET published_at = %s WHERE platform_id = 'v2'", (today,))

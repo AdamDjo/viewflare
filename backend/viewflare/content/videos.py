@@ -23,7 +23,7 @@ REMOVED_KEPT_DAYS = 30
 
 # One refresh at a time: a second one asked for meanwhile is refused, not queued, so two
 # clicks never spend the quota twice.
-_refresh_lock = threading.Lock()
+_refresh_locks: dict[int | None, threading.Lock] = {}
 
 
 class QuotaExceeded(youtube.YouTubeError):
@@ -138,7 +138,8 @@ def refresh_cost(conn: Connection) -> int:
         "(SELECT count(*) FROM videos WHERE videos.account_id = accounts.id "
         "AND videos.removed_at IS NULL) AS videos FROM accounts "
         "JOIN channels ON channels.id = accounts.channel_id "
-        "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.platform = 'youtube' "
+        "AND accounts.platform_id IS NOT NULL "
         "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL"
     ).fetchall()
     off = features.disabled_channels(conn, "video_stats")
@@ -149,7 +150,8 @@ def refresh_cost(conn: Connection) -> int:
             "SELECT accounts.channel_id FROM google_connections g "
             "JOIN accounts ON accounts.id = g.account_id "
             "JOIN channels ON channels.id = accounts.channel_id "
-            "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+            "WHERE accounts.user_id = viewflare_user_id() AND accounts.archived_at IS NULL "
+            "AND channels.archived_at IS NULL "
             "AND NOT g.needs_reconnect"
         )
     )
@@ -184,13 +186,15 @@ def refresh_youtube_videos(
     result = RefreshResult()
     if not switch.network_on(conn, "youtube"):
         return result
-    if not _refresh_lock.acquire(blocking=False):
+    refresh_lock = _refresh_locks.setdefault(conn.user_id, threading.Lock())
+    if not refresh_lock.acquire(blocking=False):
         raise RefreshRunning("Videos are already refreshing. Wait for it to finish.")
     try:
         accounts = conn.execute(
             "SELECT accounts.id, accounts.channel_id, accounts.platform_id FROM accounts "
             "JOIN channels ON channels.id = accounts.channel_id "
-            "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
+            "WHERE accounts.user_id = viewflare_user_id() AND accounts.platform = 'youtube' "
+            "AND accounts.platform_id IS NOT NULL "
             "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
             "ORDER BY accounts.id"
         ).fetchall()
@@ -232,5 +236,5 @@ def refresh_youtube_videos(
                 )
             result.refreshed += 1
     finally:
-        _refresh_lock.release()
+        refresh_lock.release()
     return result

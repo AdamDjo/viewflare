@@ -9,11 +9,10 @@ from fastapi import APIRouter, Query
 from pydantic import AwareDatetime
 
 from viewflare.analytics import channel_analytics, money, studio, traffic
-from viewflare.api.deps import Context, bad_request
+from viewflare.api.deps import Context, SignedIn, bad_request, no_youtube_key
 from viewflare.content import releases, schedule, video_list, videos
 from viewflare.content.video_list import VideoQuery
 from viewflare.core import switch
-from viewflare.core.db import open_db
 from viewflare.inbox import comments
 from viewflare.jobs import scheduler
 
@@ -22,27 +21,28 @@ def router(ctx: Context) -> APIRouter:
     api = APIRouter(prefix="/api")
 
     @api.get("/videos")
-    def list_videos(query: Annotated[VideoQuery, Query()]) -> dict:
+    def list_videos(user: SignedIn, query: Annotated[VideoQuery, Query()]) -> dict:
         """One page of videos of every active YouTube account, filtered and sorted.
 
         Reads the database only: it never spends API quota.
         """
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             return video_list.list_videos(
                 conn, query, scheduler.auto_refresh_status(conn, ctx.settings)
             )
 
     @api.get("/videos/{video_id}/reach")
-    def video_reach(video_id: int) -> dict:
+    def video_reach(user: SignedIn, video_id: int) -> dict:
         """Thumbnail impressions and click-through rate of one video, by traffic source.
 
         Reads the database only: it never calls Google.
         """
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             return traffic.reach_by_source(conn, video_id=video_id)
 
     @api.get("/calendar")
     def calendar(
+        user: SignedIn,
         start: AwareDatetime,
         end: AwareDatetime,
         channel_id: int | None = None,
@@ -54,19 +54,17 @@ def router(ctx: Context) -> APIRouter:
         """
         if not timedelta(0) < end - start <= timedelta(days=62):
             raise bad_request("end", "Ask for two months at most.")
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             return releases.build(conn, start, end, channel_id, network)
 
     @api.post("/videos/refresh")
-    def refresh_videos() -> dict:
+    def refresh_videos(user: SignedIn) -> dict:
         """Fetch every video's public stats from YouTube now, then list the newest."""
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             if switch.network_on(conn, "youtube"):
                 api_key = ctx.current(conn).youtube_api_key
                 if not api_key:
-                    raise bad_request(
-                        None, "Add your YouTube key in Settings, under Connections.", status=400
-                    )
+                    raise bad_request(None, no_youtube_key(user), status=400)
                 try:
                     videos.refresh_youtube_videos(conn, api_key)
                 except videos.RefreshRunning as exc:

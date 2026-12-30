@@ -735,7 +735,8 @@ def _channel(
 def _channels(conn: Connection, days: int, channel_id: int | None) -> list[tuple]:
     where = "AND id = %s " if channel_id is not None else ""
     channels = conn.execute(
-        f"SELECT id, name, avatar_url FROM channels WHERE archived_at IS NULL {where}"
+        "SELECT id, name, avatar_url FROM channels WHERE user_id = viewflare_user_id() "
+        f"AND archived_at IS NULL {where}"
         "ORDER BY created_at, id",
         () if channel_id is None else (channel_id,),
     ).fetchall()
@@ -744,7 +745,8 @@ def _channels(conn: Connection, days: int, channel_id: int | None) -> list[tuple
         "SELECT a.id, a.channel_id, coalesce(g.needs_reconnect, false) AS needs_reconnect, "
         "g.account_id IS NOT NULL AS connected FROM accounts a "
         "LEFT JOIN google_connections g ON g.account_id = a.id "
-        "WHERE a.platform = 'youtube' AND a.platform_id IS NOT NULL "
+        "WHERE a.user_id = viewflare_user_id() AND a.platform = 'youtube' "
+        "AND a.platform_id IS NOT NULL "
         "AND a.archived_at IS NULL ORDER BY a.id"
     ).fetchall()
     return [

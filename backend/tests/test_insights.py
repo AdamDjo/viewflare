@@ -8,7 +8,6 @@ from viewflare.analytics import insights
 from viewflare.content.history import DAY
 from viewflare.content.videos import QUOTA_TIMEZONE
 from viewflare.core import features
-from viewflare.core.db import connect
 
 
 def _seed(conn, channel_id):
@@ -65,7 +64,7 @@ def test_insights_shows_actions_then_best_and_honors_each_switch(tmp_path):
     with make_client(tmp_path) as client:
         channel = add_channel(tmp_path, "Lore", LORE)
         add_channel(tmp_path, "Archived", RAID, archived=True)
-        with connect(database.URL) as conn:
+        with database.connect() as conn:
             _seed(conn, channel)
         response = client.get("/api/insights")
         assert response.status_code == 200
@@ -77,17 +76,17 @@ def test_insights_shows_actions_then_best_and_honors_each_switch(tmp_path):
         assert best["common"] == "Videos of 8 to 15 minutes"
         assert [video["score"] for video in best["videos"]] == [2.4, 1.8]
 
-        with connect(database.URL) as conn:
+        with database.connect() as conn:
             conn.execute("UPDATE videos SET synced_at = %s WHERE title = 'Best'", (iso(NOW + 1),))
             (card,) = insights.build(conn, NOW + 1)
             assert [video["title"] for video in card["findings"][-1]["videos"]] == ["Runner up"]
 
-        with connect(database.URL) as conn:
+        with database.connect() as conn:
             features.set_enabled(conn, channel, {insights.REACH: False, insights.BEST: False})
         (card,) = client.get("/api/insights").json()["channels"]
         assert [finding["kind"] for finding in card["findings"]] == ["clicks", "watch"]
 
-        with connect(database.URL) as conn:
+        with database.connect() as conn:
             features.set_enabled(conn, channel, {"studio_metrics": False})
         (card,) = client.get("/api/insights").json()["channels"]
         assert (card["studio_state"], card["findings"]) == ("studio_off", [])
@@ -96,7 +95,7 @@ def test_insights_shows_actions_then_best_and_honors_each_switch(tmp_path):
 def test_gaps_and_reconnect_stay_unknown(tmp_path):
     with make_client(tmp_path):
         channel = add_channel(tmp_path, "Lore", LORE)
-        with connect(database.URL) as conn:
+        with database.connect() as conn:
             account = _seed(conn, channel)
             conn.execute(
                 "DELETE FROM video_reach_days WHERE video_platform_id = 'Hidden' AND day = "

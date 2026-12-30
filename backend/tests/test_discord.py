@@ -12,7 +12,7 @@ from test_videos import add_channel
 from viewflare.app import create_app
 from viewflare.core import features
 from viewflare.core.config import Settings
-from viewflare.core.db import connect, init_db
+from viewflare.core.db import init_db
 from viewflare.jobs import discord, scheduler
 from viewflare.platforms import discord_api
 
@@ -94,7 +94,7 @@ def channels(tmp_path):
     init_db(database.URL)
     lore = add_channel(tmp_path, "Lore", "UC1")
     raid = add_channel(tmp_path, "Raid", "UC2")
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         conn.execute(
             "UPDATE channels SET email_alias = 'lore@example.com', emails_unread = 2 WHERE id = %s",
@@ -269,7 +269,7 @@ def test_the_scheduler_sends_at_the_set_time(tmp_path, webhook, monkeypatch):
     db = database.URL
     init_db(db)
     settings = Settings(database_url=db, data_dir=tmp_path, discord_webhook_url=WEBHOOK)
-    refresher = scheduler.AutoRefresh(db, "", settings)
+    refresher = scheduler.AutoRefresh(database.APP_URL, "", settings)
     monkeypatch.setattr(discord, "is_due", lambda conn, at, now=None: at == "08:00")
     refresher.tick()
     assert len(webhook.sent) == 1
@@ -303,7 +303,7 @@ def test_save_the_webhook_encrypted_and_never_show_it(tmp_path, webhook):
         # A blank URL keeps the saved one and only changes the time.
         assert client.put("/api/connections/discord", json={"time": "09:00"}).status_code == 200
     raw = (
-        connect(database.URL)
+        database.connect()
         .execute("SELECT value, secret FROM app_settings WHERE key = 'discord_webhook_url'")
         .fetchone()
     )
@@ -404,7 +404,7 @@ def test_a_bad_env_webhook_never_shows_up_in_errors(tmp_path, webhook):
 
 def test_the_test_message_stays_within_discord_limit(tmp_path, webhook):
     with make_client(tmp_path) as client:
-        conn = connect(database.URL)
+        conn = database.connect()
         with conn.transaction():
             for index in range(40):
                 conn.execute("INSERT INTO channels (name) VALUES (%s)", (f"C{index} " + "x" * 60,))

@@ -605,6 +605,8 @@ export type ConnectionSource = 'env' | 'app' | null
 
 /** State of Google and the mailbox. Secrets never come back: only whether one is set. */
 export type Connections = {
+  /** False for a guest: the server's Google, YouTube and mailbox settings are the owner's. */
+  server: boolean
   google: {
     state: ConnectionState
     source: ConnectionSource
@@ -776,7 +778,7 @@ export type Session = {
 
 export type Invitation = { id: number; created_at: string; expires_at: string }
 
-export type InvitationList = { enabled: boolean; invitations: Invitation[] }
+export type InvitationList = { invitations: Invitation[] }
 
 const SIGNED_OUT = 'viewflare:signed-out'
 

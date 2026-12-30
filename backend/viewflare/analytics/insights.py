@@ -202,7 +202,8 @@ def build(conn: Connection, now: int) -> list[dict]:
     channels = [
         channel
         for channel in conn.execute(
-            "SELECT id, name, avatar_url FROM channels WHERE archived_at IS NULL "
+            "SELECT id, name, avatar_url FROM channels WHERE user_id = viewflare_user_id() "
+            "AND archived_at IS NULL "
             "ORDER BY created_at, id"
         )
         if channel["id"] not in off
@@ -214,7 +215,8 @@ def build(conn: Connection, now: int) -> list[dict]:
         "g.account_id IS NOT NULL AND NOT g.needs_reconnect AS connected "
         "FROM accounts a JOIN channels c ON c.id = a.channel_id "
         "LEFT JOIN google_connections g ON g.account_id = a.id "
-        "WHERE a.platform = 'youtube' AND a.platform_id IS NOT NULL "
+        "WHERE a.user_id = viewflare_user_id() AND a.platform = 'youtube' "
+        "AND a.platform_id IS NOT NULL "
         "AND a.archived_at IS NULL AND c.archived_at IS NULL ORDER BY a.id"
     ):
         accounts[row["channel_id"]][row["id"]] = bool(row["connected"])

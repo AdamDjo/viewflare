@@ -3,7 +3,6 @@ import pytest
 from test_studio import CHANNEL, SOURCE_URL, client, fake_google, rows, seed, settings_for, sign_in
 
 from viewflare.analytics import studio, traffic
-from viewflare.core.db import connect
 from viewflare.platforms import google
 
 __all__ = ["client", "fake_google"]  # fixtures shared with the Studio tests
@@ -38,7 +37,7 @@ def offer(fake, csv_text: str, created: str = "2026-12-03T00:00:00Z") -> None:
 
 
 def sync(tmp_path) -> list[str]:
-    conn = connect(database.URL)
+    conn = database.connect()
     try:
         return studio.sync_all(conn, settings_for(tmp_path), force=True)
     finally:
@@ -46,7 +45,7 @@ def sync(tmp_path) -> list[str]:
 
 
 def read(tmp_path, **scope) -> dict:
-    conn = connect(database.URL)
+    conn = database.connect()
     try:
         return traffic.reach_by_source(conn, **scope)
     finally:
@@ -65,7 +64,7 @@ def stored(tmp_path) -> list[tuple]:
 
 
 def set_formats(tmp_path) -> None:
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         conn.execute("UPDATE videos SET format = 'video' WHERE platform_id = 'v1'")
         conn.execute("UPDATE videos SET format = 'short' WHERE platform_id = 'v2'")

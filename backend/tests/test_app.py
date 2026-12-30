@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from viewflare.app import create_app
 from viewflare.core.config import Settings
-from viewflare.core.db import MIGRATIONS, applied_names, connect, open_db
+from viewflare.core.db import MIGRATIONS, SYSTEM, applied_names, open_db
 from viewflare.platforms import youtube
 
 CHANNEL_ID = "UC" + "x" * 22
@@ -53,7 +53,7 @@ def test_startup_creates_database(tmp_path, empty_database):
     settings = Settings(database_url=empty_database, data_dir=tmp_path)
     with (
         TestClient(create_app(settings), base_url="http://localhost"),
-        open_db(empty_database) as c,
+        open_db(empty_database, SYSTEM) as c,
     ):
         assert applied_names(c) == {migration.name for migration in MIGRATIONS}
 
@@ -75,7 +75,7 @@ def test_channels_lists_active_channels_only(tmp_path):
     with make_client(tmp_path) as client:
         assert client.get("/api/channels").json() == []
 
-        conn = connect(database.URL)
+        conn = database.connect()
         conn.execute("INSERT INTO channels (name, email_alias) VALUES ('Lore', 'lore@x.test')")
         conn.execute("INSERT INTO channels (name, archived_at) VALUES ('Old', now())")
         conn.commit()
@@ -269,7 +269,7 @@ def test_same_pending_handle_cannot_join_two_channels(tmp_path):
 
 def test_orphan_account_is_reused_with_its_history(tmp_path, youtube_calls):
     with make_client(tmp_path, api_key="test-key") as client:
-        conn = connect(database.URL)
+        conn = database.connect()
         account_id = conn.execute(
             "INSERT INTO accounts (platform, platform_id) VALUES ('youtube', %s) RETURNING id",
             (CHANNEL_ID,),
@@ -280,7 +280,7 @@ def test_orphan_account_is_reused_with_its_history(tmp_path, youtube_calls):
         response = client.post("/api/channels", json={"youtube_url": "@lorehunter"})
 
     assert response.status_code == 201
-    conn = connect(database.URL)
+    conn = database.connect()
     rows = conn.execute("SELECT id, channel_id FROM accounts").fetchall()
     conn.close()
     assert [tuple(row) for row in rows] == [(account_id, response.json()["id"])]
@@ -318,7 +318,7 @@ def test_unknown_api_path_is_json_404_even_with_interface(tmp_path):
 def test_account_of_an_archived_channel_says_so(tmp_path):
     with make_client(tmp_path) as client:
         client.post("/api/channels", json={"name": "Old", "tiktok_url": "tiktok.com/@clips"})
-        conn = connect(database.URL)
+        conn = database.connect()
         conn.execute("UPDATE channels SET archived_at = now()")
         conn.commit()
         conn.close()

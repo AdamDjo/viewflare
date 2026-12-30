@@ -58,6 +58,8 @@ docker compose exec db rm /tmp/viewflare.dump
 
 (With `VIEWFLARE_SECRET_KEY` in `.env` there is no `secret.key` file: keep a copy of `.env` instead.)
 
+The dump holds everybody's data. Take it as the database's own user, as above, or another superuser: a role that row level security applies to cannot dump the tables.
+
 To restore, which **replaces** the current data:
 
 ```sh
@@ -87,7 +89,7 @@ ViewFlare has two modes.
 
 Signing in only reads who you are (`openid email profile`). Connecting a YouTube channel stays a separate step with its own permissions.
 
-> **Each user's data is not kept apart yet**: everyone who is signed in would see and change everything. Until it is, only the owner can sign in. `VIEWFLARE_DEV_ALLOW_INVITATIONS=1` opens invitations for development on this computer only; never use it with real data or real people.
+The owner invites people from **Settings > People**. Each person has their own channels, accounts, figures and Discord summary, and sees nothing of anyone else's: ViewFlare checks it in its code, and PostgreSQL checks it again with row level security. The Google client, the YouTube key and the mailbox are the server's: only the owner sees or changes them, and guests have no Emails tab.
 
 In [Google Cloud Console](https://console.cloud.google.com/apis/credentials):
 
@@ -157,6 +159,8 @@ Open http://localhost:5173. Press Ctrl+C to stop. Keys and accounts are added in
 `npm run dev` first starts a PostgreSQL database in Docker (`compose.dev.yaml`, on `127.0.0.1:54329`, apart from the database of `docker compose up`), then the app on your computer. The database keeps running when you stop the app: `docker compose -f compose.dev.yaml stop` stops it. `VIEWFLARE_DATABASE_URL` points to another database instead. A `.env` file is optional: copy `.env.example` only for a server or to override what Settings holds.
 
 To run without Docker (`python -m viewflare`), set `VIEWFLARE_DATABASE_URL` to your own PostgreSQL database.
+
+`VIEWFLARE_DATABASE_URL` names the user who owns the tables. ViewFlare uses it only to set the database up at start, then works as a second user it creates, `<database>_app`, which can only reach the rows of the person it is serving. The owner therefore needs the right to create roles: a superuser has it, otherwise run `ALTER ROLE <owner> CREATEROLE;` once.
 
 ### Setup assistant
 

@@ -5,7 +5,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from psycopg import IntegrityError
 
-from viewflare.api.deps import Context, bad_request
+from viewflare.accounts.users import CurrentUser
+from viewflare.api.deps import Context, SignedIn, bad_request, no_youtube_key
 from viewflare.api.models import (
     AccountUpdate,
     ChannelUpdate,
@@ -17,7 +18,6 @@ from viewflare.api.models import (
 from viewflare.channels import records
 from viewflare.content import videos
 from viewflare.core import features
-from viewflare.core.db import open_db
 from viewflare.platforms import youtube
 from viewflare.platforms.links import LinkError, parse_instagram, parse_tiktok, parse_youtube
 
@@ -26,13 +26,13 @@ def router(ctx: Context) -> APIRouter:
     api = APIRouter(prefix="/api")
 
     @api.get("/channels")
-    def channels(include_archived: bool = False) -> list[dict]:
+    def channels(user: SignedIn, include_archived: bool = False) -> list[dict]:
         """Channels with their accounts, oldest first. Archived ones only when asked for."""
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             return records.list_channels(conn, include_archived=include_archived)
 
     @api.patch("/channels/{channel_id}")
-    def update_channel(channel_id: int, update: ChannelUpdate) -> dict:
+    def update_channel(user: SignedIn, channel_id: int, update: ChannelUpdate) -> dict:
         """Rename, archive or restore a channel. Its accounts and their history stay linked."""
         name = update.name.strip() if update.name is not None else None
         if update.name is not None:
@@ -43,51 +43,49 @@ def router(ctx: Context) -> APIRouter:
         alias = update.email_alias.strip() if update.email_alias is not None else None
         if alias and not records.is_email(alias):
             raise bad_request("email_alias", "This is not an email address.")
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             return records.update(conn, channel_id, name, alias, update.archived)
 
     @api.put("/channels/{channel_id}/switch", dependencies=[Depends(ctx.same_site_only)])
-    def switch_channel(channel_id: int, update: SwitchUpdate) -> dict:
+    def switch_channel(user: SignedIn, channel_id: int, update: SwitchUpdate) -> dict:
         """Turn a channel on or off. Its figures keep being recorded either way."""
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             return records.set_on(conn, channel_id, update.on)
 
     @api.get("/channels/{channel_id}/features")
-    def get_channel_features(channel_id: int) -> dict[str, bool]:
+    def get_channel_features(user: SignedIn, channel_id: int) -> dict[str, bool]:
         """Which features are on for a channel. A feature nobody switched is on."""
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             records.require(conn, channel_id)
             return features.enabled_for(conn, channel_id)
 
     @api.patch("/channels/{channel_id}/features")
-    def update_channel_features(channel_id: int, update: FeatureUpdate) -> dict[str, bool]:
+    def update_channel_features(
+        user: SignedIn, channel_id: int, update: FeatureUpdate
+    ) -> dict[str, bool]:
         """Switch features on or off for a channel; returns the state of all of them."""
         unknown = sorted(set(update.features) - set(features.REGISTRY))
         if unknown:
             raise bad_request("features", f"Unknown feature: {unknown[0]}.")
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             return records.set_features(conn, channel_id, update.features)
 
     @api.patch("/accounts/{account_id}")
-    def update_account(account_id: int, update: AccountUpdate) -> dict:
+    def update_account(user: SignedIn, account_id: int, update: AccountUpdate) -> dict:
         """Move an account to another channel, or archive or restore it.
 
         The account row, found by its ID and keyed by (platform, platform_id), is never
         recreated, so every statistic recorded for it stays attached.
         """
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             return records.update_account(conn, account_id, update.channel_id, update.archived)
 
-    def _fetch_youtube(ref) -> youtube.YouTubeChannel:
-        with open_db(ctx.settings.database_url) as conn:
+    def _fetch_youtube(user: CurrentUser, ref) -> youtube.YouTubeChannel:
+        with ctx.db(user) as conn:
             ctx.need_network(conn, "youtube", "youtube_url")
             api_key = ctx.current(conn).youtube_api_key
             if not api_key:
-                raise bad_request(
-                    "youtube_url",
-                    "Add your YouTube key in Settings, under Connections.",
-                    status=400,
-                )
+                raise bad_request("youtube_url", no_youtube_key(user), status=400)
             videos.record_usage(conn, 1)
         try:
             found = youtube.fetch_channel(ref, api_key)
@@ -98,16 +96,16 @@ def router(ctx: Context) -> APIRouter:
         return found
 
     @api.post("/channels/{channel_id}/youtube", dependencies=[Depends(ctx.same_site_only)])
-    def add_youtube(channel_id: int, link: YouTubeLink) -> dict:
+    def add_youtube(user: SignedIn, channel_id: int, link: YouTubeLink) -> dict:
         """Add a YouTube account to a channel that has none, from its link (public stats)."""
         try:
             ref = parse_youtube(link.youtube_url)
         except LinkError as exc:
             raise bad_request("youtube_url", str(exc)) from exc
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             records.require(conn, channel_id)
-        found = _fetch_youtube(ref)
-        with open_db(ctx.settings.database_url) as conn:
+        found = _fetch_youtube(user, ref)
+        with ctx.db(user) as conn:
             try:
                 return records.add_youtube(conn, channel_id, found)
             except IntegrityError as exc:
@@ -118,7 +116,7 @@ def router(ctx: Context) -> APIRouter:
                 ) from exc
 
     @api.post("/channels", status_code=201)
-    def create_channel(new: NewChannel) -> dict:
+    def create_channel(user: SignedIn, new: NewChannel) -> dict:
         """Create a channel from its links. YouTube details are fetched from the YouTube API."""
         try:
             yt_ref = parse_youtube(new.youtube_url) if new.youtube_url else None
@@ -140,7 +138,7 @@ def router(ctx: Context) -> APIRouter:
         if new.email_alias and not records.is_email(new.email_alias):
             raise bad_request("email_alias", "This is not an email address.")
 
-        yt = _fetch_youtube(yt_ref) if yt_ref else None
+        yt = _fetch_youtube(user, yt_ref) if yt_ref else None
 
         name = new.name or (yt.title if yt else None)
         if not name:
@@ -148,7 +146,7 @@ def router(ctx: Context) -> APIRouter:
         if len(name) > 100:
             raise bad_request("name", "Keep the name under 100 characters.")
 
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             try:
                 return records.create(conn, name, new.email_alias, yt, tiktok, instagram)
             except IntegrityError as exc:

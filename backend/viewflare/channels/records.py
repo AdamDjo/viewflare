@@ -42,7 +42,12 @@ def first_email(text: str | None) -> str | None:
 
 def require(conn: Connection, channel_id: int) -> None:
     """Refuse a channel that does not exist."""
-    if conn.execute("SELECT 1 FROM channels WHERE id = %s", (channel_id,)).fetchone() is None:
+    if (
+        conn.execute(
+            "SELECT 1 FROM channels WHERE user_id = viewflare_user_id() AND id = %s", (channel_id,)
+        ).fetchone()
+        is None
+    ):
         raise Refused(None, "This channel no longer exists.", status=404)
 
 
@@ -54,9 +59,11 @@ def list_channels(
     Archived channels and accounts are left out unless `include_archived` is set.
     """
     if channel_id is not None:
-        where, params = "id = %s", (channel_id,)
+        where, params = "user_id = viewflare_user_id() AND id = %s", (channel_id,)
     else:
-        where, params = ("true" if include_archived else "archived_at IS NULL"), ()
+        where, params = "user_id = viewflare_user_id()", ()
+        if not include_archived:
+            where += " AND archived_at IS NULL"
     channels = [
         dict(row) | {"accounts": []}
         for row in conn.execute(
@@ -78,7 +85,8 @@ def list_channels(
         archived = "" if include_archived else "AND archived_at IS NULL"
         for row in conn.execute(
             f"SELECT id, channel_id, platform, platform_id, handle, url, {_ARCHIVED_AT} "
-            f"FROM accounts WHERE channel_id IN ({marks}) {archived} ORDER BY platform, id",
+            f"FROM accounts WHERE user_id = viewflare_user_id() AND channel_id IN ({marks}) "
+            f"{archived} ORDER BY platform, id",
             list(by_id),
         ):
             account = dict(row)
@@ -120,7 +128,7 @@ def _link_account(
         "SELECT accounts.id, accounts.channel_id, channels.name, channels.archived_at "
         "FROM accounts "
         "LEFT JOIN channels ON channels.id = accounts.channel_id "
-        f"WHERE platform = %s AND {key[0]}",
+        f"WHERE accounts.user_id = viewflare_user_id() AND platform = %s AND {key[0]}",
         (platform, key[1]),
     ).fetchone()
     if existing is not None and existing["channel_id"] == channel_id:
@@ -273,11 +281,18 @@ def update_account(
     recreated, so every statistic recorded for it stays attached.
     """
     with transaction(conn):
-        if conn.execute("SELECT 1 FROM accounts WHERE id = %s", (account_id,)).fetchone() is None:
+        if (
+            conn.execute(
+                "SELECT 1 FROM accounts WHERE user_id = viewflare_user_id() AND id = %s",
+                (account_id,),
+            ).fetchone()
+            is None
+        ):
             raise Refused(None, "This account no longer exists.", status=404)
         if channel_id is not None:
             target = conn.execute(
-                "SELECT archived_at FROM channels WHERE id = %s", (channel_id,)
+                "SELECT archived_at FROM channels WHERE user_id = viewflare_user_id() AND id = %s",
+                (channel_id,),
             ).fetchone()
             if target is None:
                 raise Refused("channel_id", "This channel no longer exists.", 404)
@@ -297,7 +312,7 @@ def update_account(
             )
     row = conn.execute(
         f"SELECT id, channel_id, platform, platform_id, handle, url, {_ARCHIVED_AT} "
-        "FROM accounts WHERE id = %s",
+        "FROM accounts WHERE user_id = viewflare_user_id() AND id = %s",
         (account_id,),
     ).fetchone()
     return dict(row)

@@ -6,8 +6,6 @@ import database
 import pytest
 from test_studio import client
 
-from viewflare.core.db import connect
-
 __all__ = ["client"]  # a fixture shared with the Studio tests
 
 END = date(2026, 12, 20)
@@ -25,7 +23,7 @@ class Db:
         self.path = path
 
     def run(self, sql: str, *values) -> int:
-        conn = connect(self.path)
+        conn = database.connect()
         try:
             with conn.transaction():
                 returns_id = sql.startswith(
@@ -113,7 +111,7 @@ class Db:
 
 @pytest.fixture
 def db(client, tmp_path) -> Db:
-    return Db(database.URL)
+    return Db(database.APP_URL)
 
 
 def growth(client, channel=None, period="7") -> list[dict]:

@@ -68,7 +68,7 @@ def build(conn: Connection, now: int) -> list[ChannelSummary]:
     found: list[ChannelSummary] = []
     for row in conn.execute(
         "SELECT id, name, email_alias, emails_unread FROM channels "
-        "WHERE archived_at IS NULL ORDER BY created_at, id"
+        "WHERE user_id = viewflare_user_id() AND archived_at IS NULL ORDER BY created_at, id"
     ):
         if row["id"] in off:
             continue
@@ -98,7 +98,8 @@ def build(conn: Connection, now: int) -> list[ChannelSummary]:
         "SELECT accounts.channel_id, COUNT(*) AS total, COUNT(*) FILTER (WHERE "
         "c.is_question) AS questions "
         "FROM comments_to_answer c JOIN accounts ON accounts.id = c.account_id "
-        "WHERE accounts.archived_at IS NULL GROUP BY accounts.channel_id"
+        "WHERE accounts.user_id = viewflare_user_id() "
+        "AND accounts.archived_at IS NULL GROUP BY accounts.channel_id"
     ):
         channel = by_id.get(row["channel_id"])
         if channel is not None and channel.comments is not None:
@@ -252,7 +253,7 @@ def run_once(
     with transaction(conn):
         conn.execute(
             "INSERT INTO job_runs (job, started_at) VALUES (%s, %s) "
-            "ON CONFLICT (job) DO UPDATE SET started_at = excluded.started_at, "
+            "ON CONFLICT (user_id, job) DO UPDATE SET started_at = excluded.started_at, "
             "finished_at = NULL, ok = NULL, message = NULL",
             (discord_api.JOB, _iso(now)),
         )
@@ -266,6 +267,7 @@ def run_once(
         ok, message = False, f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
     with transaction(conn):
         conn.execute(
-            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE job = %s",
+            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE user_id = "
+            "viewflare_user_id() AND job = %s",
             (_iso(datetime.now(UTC)), ok, message, discord_api.JOB),
         )

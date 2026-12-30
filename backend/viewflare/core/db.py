@@ -3,6 +3,10 @@
 Every access goes through `open_db` and `transaction`. A connection is in autocommit mode, so a
 read never leaves a transaction open: only a `transaction` block starts one.
 
+A connection is opened for someone: the user whose rows it reads and writes (row level
+security, and the `user_id = viewflare_user_id()` of the queries), or `SYSTEM`, which sees no
+personal row at all.
+
 Each migration is one file in `viewflare/migrations/`, named `<id>_<short_name>.py`, with an
 `SQL` string. The database remembers which ones ran, by name, in `schema_migrations`; the
 missing ones are applied in name order, each in its own transaction. Never edit a migration
@@ -18,6 +22,7 @@ import re
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Final
 
 import psycopg
 from psycopg.adapt import Loader
@@ -25,6 +30,7 @@ from psycopg.pq import TransactionStatus
 from psycopg.types.string import StrDumperUnknown, TextLoader
 
 from viewflare import migrations as migrations_package
+from viewflare.core import roles
 
 logger = logging.getLogger(__name__)
 
@@ -103,8 +109,19 @@ class _NumberLoader(Loader):
         return int(text) if text.lstrip("-").isdigit() else float(text)
 
 
+class _System:
+    """No user: for the work on the tables that hold nobody's data."""
+
+
+SYSTEM: Final = _System()
+User = int | _System
+
+
 class Connection(psycopg.Connection):
     """A psycopg connection with the two shortcuts the app uses."""
+
+    # The user it was opened for, as `open_db` set it; None for SYSTEM.
+    user_id: int | None = None
 
     def executemany(self, query: str, params: Iterable[Sequence]) -> None:
         with self.cursor() as cursor:
@@ -132,11 +149,23 @@ def connect(database_url: str) -> Connection:
     return conn
 
 
+def act_for(conn: Connection, user: User) -> None:
+    """Set who the connection works for, replacing whoever used it before."""
+    if user is not SYSTEM and type(user) is not int:
+        raise TypeError("Open the database for a user's ID, or for SYSTEM.")
+    conn.user_id = None if user is SYSTEM else user
+    conn.execute(
+        "SELECT set_config('viewflare.user_id', %s, false)",
+        ("" if conn.user_id is None else str(conn.user_id),),
+    )
+
+
 @contextmanager
-def open_db(database_url: str) -> Iterator[Connection]:
-    """A connection to the database, closed when the block ends."""
+def open_db(database_url: str, user: User) -> Iterator[Connection]:
+    """A connection to the database for this user (or SYSTEM), closed when the block ends."""
     conn = connect(database_url)
     try:
+        act_for(conn, user)
         yield conn
     finally:
         conn.close()
@@ -226,7 +255,17 @@ def _apply(conn: Connection, available: list[Migration], dev_mode: bool) -> list
     return applied_now
 
 
-def init_db(database_url: str, *, dev_mode: bool = False) -> None:
-    """Create the schema on first run and bring it up to date."""
-    with open_db(database_url) as conn:
-        migrate(conn, dev_mode=dev_mode)
+def init_db(database_url: str, *, dev_mode: bool = False, app_password: str | None = None) -> None:
+    """Create the schema on first run and bring it up to date, as its owner. With
+    `app_password`, also set up the login the app runs as (see roles.py)."""
+    conn = connect(database_url)
+    try:
+        conn.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", (MIGRATION_LOCK,))
+        try:
+            migrate(conn, dev_mode=dev_mode)
+            if app_password is not None:
+                roles.ensure_app_role(conn, app_password)
+        finally:
+            conn.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (MIGRATION_LOCK,))
+    finally:
+        conn.close()

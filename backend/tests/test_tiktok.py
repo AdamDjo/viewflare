@@ -18,7 +18,6 @@ from test_switch import NOW, add_channel, iso
 from viewflare.app import create_app
 from viewflare.channels import tiktok
 from viewflare.core.config import Settings, load_settings
-from viewflare.core.db import connect
 from viewflare.core.vault import Vault
 from viewflare.jobs import scheduler
 from viewflare.platforms import tiktok_api
@@ -127,7 +126,7 @@ def client(settings):
 
 @pytest.fixture
 def conn(client, settings):
-    conn = connect(settings.database_url)
+    conn = database.connect()
     yield conn
     conn.close()
 
@@ -428,7 +427,7 @@ def test_disconnect_renews_an_expired_token_to_revoke_it(client, conn, fake):
 def test_without_app_keys_nothing_calls_tiktok(fake, settings, missing):
     without = dataclasses.replace(settings, **{missing: ""})
     with TestClient(create_app(without), base_url="http://localhost") as client:
-        conn = connect(without.database_url)
+        conn = database.connect()
         channel = channel_with(conn)
         assert client.get("/api/tiktok").json()["configured"] is False
         assert client.post(f"/api/channels/{channel}/tiktok/connect").status_code == 400

@@ -7,6 +7,7 @@ import { api, type CommentChannel, type Inbox, type InboxChannel, type Platform 
 import { appHref } from '@/lib/filter'
 import { dates } from '@/lib/format'
 import { useNetworkOn } from '@/lib/networks'
+import { useIsGuest } from '@/lib/session'
 import { announceInboxRead } from '@/lib/setup-events'
 import { useRequest, type RequestState } from '@/lib/use-request'
 import { ApiError } from '@/pages/overview'
@@ -20,7 +21,9 @@ const names = (channels: { name: string }[]) => new Intl.ListFormat('en').format
 /** Who is waiting for an answer: comments, and unread emails, across the chosen channels. */
 export function InboxPage({ channel: only, network }: { channel?: number; network?: Platform }) {
   const loadComments = useCallback((signal: AbortSignal) => api.comments(signal), [])
-  const loadEmails = useCallback((signal: AbortSignal) => api.emails(signal), [])
+  // A guest has no emails: the mailbox is the owner's.
+  const guest = useIsGuest()
+  const loadEmails = useCallback((signal: AbortSignal) => (guest ? Promise.resolve(null) : api.emails(signal)), [guest])
   const comments = useRequest(loadComments, RELOAD_MS)
   const emails = useRequest(loadEmails, RELOAD_MS)
   // Reading the mailbox also refreshes the stored counts, which the menu shows.
@@ -34,7 +37,7 @@ export function InboxPage({ channel: only, network }: { channel?: number; networ
       ? chosen(comments.state.data.channels).reduce((sum, c) => sum + c.total, 0)
       : undefined
   const emailCount =
-    emails.state.status === 'success'
+    emails.state.status === 'success' && emails.state.data
       ? chosen(emails.state.data.channels).reduce((sum, c) => sum + (c.unread ?? 0), 0)
       : undefined
 
@@ -43,10 +46,22 @@ export function InboxPage({ channel: only, network }: { channel?: number; networ
 
   const emailList = (
     <Loaded state={emails.state} retry={emails.reload}>
-      {(data) => <Emails data={data} channels={chosen(data.channels)} all={only === undefined} />}
+      {(data) => data && <Emails data={data} channels={chosen(data.channels)} all={only === undefined} />}
     </Loaded>
   )
   // One section needs no tab.
+  if (guest) {
+    if (noComments) return <Empty>No comments here: only YouTube comments are read.</Empty>
+    return (
+      <Loaded state={comments.state} retry={comments.reload}>
+        {(data) => (
+          <div className="flex flex-col gap-4">
+            <Comments channels={chosen(data.channels)} all={only === undefined} />
+          </div>
+        )}
+      </Loaded>
+    )
+  }
   if (noComments) return <div className="flex flex-col gap-4">{emailList}</div>
 
   return (

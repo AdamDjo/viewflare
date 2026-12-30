@@ -48,7 +48,11 @@ def _figures(conn: Connection, accounts: list[int], today: date) -> dict:
     marks = _marks(accounts)
     subscribers = [
         row[0]
-        for row in conn.execute(f"SELECT subscribers FROM accounts WHERE id IN ({marks})", accounts)
+        for row in conn.execute(
+            "SELECT subscribers FROM accounts WHERE user_id = viewflare_user_id() "
+            f"AND id IN ({marks})",
+            accounts,
+        )
     ]
     since = (today - timedelta(days=UPLOAD_DAYS)).isoformat()
     uploads = conn.execute(

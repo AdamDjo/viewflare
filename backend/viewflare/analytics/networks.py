@@ -26,7 +26,8 @@ METRICS = ("views", "likes", "comments", "shares", "saves")
 # A connected YouTube account, or another network with at least one listed post.
 _LISTED = (
     "FROM accounts JOIN channels ON channels.id = accounts.channel_id "
-    "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+    "WHERE accounts.user_id = viewflare_user_id() AND accounts.archived_at IS NULL "
+    "AND channels.archived_at IS NULL "
     "AND accounts.platform_id IS NOT NULL AND (accounts.platform = 'youtube' OR EXISTS "
     "(SELECT 1 FROM videos WHERE videos.account_id = accounts.id AND videos.removed_at IS NULL))"
 )
@@ -75,7 +76,8 @@ def summaries(conn: Connection, now: int, days: int) -> dict[int, list[dict]]:
     where = (
         "FROM videos JOIN accounts ON accounts.id = videos.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
-        f"WHERE accounts.platform IN ({marks}) AND accounts.archived_at IS NULL "
+        f"WHERE accounts.user_id = viewflare_user_id() AND accounts.platform IN ({marks}) "
+        "AND accounts.archived_at IS NULL "
         "AND channels.archived_at IS NULL AND videos.removed_at IS NULL"
     )
     posts: dict[tuple[int, str], list[Row]] = defaultdict(list)

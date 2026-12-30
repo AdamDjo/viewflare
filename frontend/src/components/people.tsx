@@ -39,7 +39,7 @@ function Invitations({ say }: { say: (text: string) => void }) {
         <h2 id="people-heading" className="font-heading text-2xl leading-none font-extrabold uppercase">
           People
         </h2>
-        {state.status === 'success' && state.data.enabled && (
+        {state.status === 'success' && (
           <Button variant="outline" onClick={() => setCreating(true)}>
             <Plus aria-hidden="true" />
             Invite someone
@@ -54,10 +54,7 @@ function Invitations({ say }: { say: (text: string) => void }) {
           </Button>
         </p>
       )}
-      {state.status === 'success' && !state.data.enabled && (
-        <p className="text-sm text-muted-foreground">Invitations open once each person's data is kept apart.</p>
-      )}
-      {state.status === 'success' && state.data.enabled && state.data.invitations.length === 0 && (
+      {state.status === 'success' && state.data.invitations.length === 0 && (
         <p className="text-sm text-muted-foreground">No open invitation.</p>
       )}
       {state.status === 'success' && state.data.invitations.length > 0 && (

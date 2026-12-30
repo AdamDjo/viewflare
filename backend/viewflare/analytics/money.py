@@ -219,7 +219,8 @@ def sync_all(
         "FROM google_connections g JOIN accounts ON accounts.id = g.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         "LEFT JOIN money_syncs s ON s.account_id = g.account_id "
-        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.archived_at IS NULL "
+        "AND channels.archived_at IS NULL "
         "ORDER BY accounts.id"
     ).fetchall():
         if row["channel_id"] in off or row["needs_reconnect"]:
@@ -305,7 +306,8 @@ def _accounts(conn: Connection, channel_id: int) -> list[int]:
     return [
         row["id"]
         for row in conn.execute(
-            "SELECT id FROM accounts WHERE channel_id = %s AND platform = 'youtube' "
+            "SELECT id FROM accounts WHERE user_id = viewflare_user_id() AND channel_id = %s "
+            "AND platform = 'youtube' "
             "AND platform_id IS NOT NULL AND archived_at IS NULL ORDER BY id",
             (channel_id,),
         )
@@ -354,7 +356,8 @@ def _lenders(conn: Connection) -> list[dict]:
     off = switch.off_channels(conn) | features.disabled_channels(conn, FEATURE)
     lenders = []
     for channel in conn.execute(
-        "SELECT id, name FROM channels WHERE archived_at IS NULL ORDER BY id"
+        "SELECT id, name FROM channels WHERE user_id = viewflare_user_id() "
+        "AND archived_at IS NULL ORDER BY id"
     ).fetchall():
         accounts = _accounts(conn, channel["id"])
         span = None if channel["id"] in off else _revenue_span(conn, accounts)
@@ -585,7 +588,8 @@ def build(
     off = switch.off_channels(conn)
     lenders = _lenders(conn)
     channels = conn.execute(
-        "SELECT id, name, avatar_url FROM channels WHERE archived_at IS NULL "
+        "SELECT id, name, avatar_url FROM channels WHERE user_id = viewflare_user_id() "
+        "AND archived_at IS NULL "
         "AND (%s::bigint IS NULL OR id = %s) ORDER BY id",
         (channel_id, channel_id),
     ).fetchall()
