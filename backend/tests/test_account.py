@@ -392,7 +392,8 @@ def test_the_erasures_run_with_the_automatic_refresh_off(two_users, monkeypatch)
 def remove_guest(two_users) -> str:  # noqa: F811
     owner, _, _ = two_users["owner"]
     guest_id = two_users["guest"][2]
-    assert owner.delete(f"/api/people/{guest_id}").status_code == 200
+    removed = owner.delete(f"/api/people/{guest_id}")
+    assert removed.status_code == 200
     (person,) = owner.get("/api/people").json()["people"]
     return person["erased_at"]
 
@@ -488,7 +489,8 @@ def test_disconnecting_youtube_erases_what_only_its_owner_sees(
         reply_authors=(),
     )
 
-    assert client.delete(f"/api/channels/{mine['channel']}/google").status_code == 200
+    removed = client.delete(f"/api/channels/{mine['channel']}/google")
+    assert removed.status_code == 200
 
     left = stored(user_id)
     assert {table: left[table] for table in PRIVATE_YOUTUBE if left[table]} == {}
@@ -521,7 +523,8 @@ def test_disconnecting_instagram_erases_what_only_its_owner_sees(two_users):  # 
         "SELECT user_id, id, 1, 1, 3, 4, 5 FROM videos WHERE platform_id = 'post'"
     )
 
-    assert client.delete(f"/api/accounts/{mine['instagram']}/instagram").status_code == 200
+    removed = client.delete(f"/api/accounts/{mine['instagram']}/instagram")
+    assert removed.status_code == 200
 
     assert rows(
         "SELECT views, likes, reach, shares, saves, avg_watch_seconds, insights_at FROM videos "
