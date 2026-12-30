@@ -226,11 +226,26 @@ def _check_free(conn: Connection, channel_id: int, profile: instagram_api.Profil
 
 
 def disconnect(conn: Connection, account_id: int) -> None:
-    """Forget the token. The posts and their history stay."""
+    """Forget the token, and what only the owner of the account can see: reach, saves,
+    shares and watch time. The posts, their views, likes and comments stay."""
     with transaction(conn):
         conn.execute(
             "DELETE FROM instagram_connections WHERE user_id = viewflare_user_id() "
             "AND account_id = %s",
+            (account_id,),
+        )
+        conn.execute(
+            "UPDATE videos SET reach = NULL, saves = NULL, shares = NULL, "
+            "avg_watch_seconds = NULL, insights_at = NULL WHERE user_id = viewflare_user_id() "
+            "AND account_id = (SELECT id FROM accounts WHERE user_id = viewflare_user_id() "
+            "AND id = %s AND platform = 'instagram')",
+            (account_id,),
+        )
+        conn.execute(
+            "UPDATE video_snapshots SET reach = NULL, saves = NULL, shares = NULL, "
+            "avg_watch_seconds = NULL WHERE user_id = viewflare_user_id() AND video_id IN "
+            "(SELECT v.id FROM videos v JOIN accounts a ON a.id = v.account_id "
+            "WHERE v.user_id = viewflare_user_id() AND a.id = %s AND a.platform = 'instagram')",
             (account_id,),
         )
 
@@ -437,6 +452,14 @@ def _store(
 ) -> None:
     synced_at = _iso(now)
     with transaction(conn):
+        # Disconnected while it was read: what was fetched must not come back. The lock makes a
+        # disconnection wait for this write, then erase it.
+        if not conn.execute(
+            "SELECT 1 FROM instagram_connections WHERE user_id = viewflare_user_id() "
+            "AND account_id = %s FOR KEY SHARE",
+            (account_id,),
+        ).fetchone():
+            return
         conn.executemany(
             "INSERT INTO videos (account_id, platform_id, media_type, title, published_at, "
             "thumbnail_url, likes, comments, synced_at) VALUES (%s, %s, %s, %s, %s, %s, %s, "

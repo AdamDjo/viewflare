@@ -8,14 +8,13 @@ delay of one to two days, and the click-through rate only from the day of the co
 
 from __future__ import annotations
 
-import contextlib
 import csv
 import io
 import logging
 import math
 from datetime import UTC, datetime, timedelta
 
-from viewflare.channels import connections
+from viewflare.channels import connections, revocations
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
 from viewflare.core.db import Connection, Row, another_user_has, lock, transaction
@@ -462,21 +461,25 @@ def disconnect(conn: Connection, settings: Settings, channel_id: int) -> None:
     account = youtube_account(conn, channel_id)
     if account is None:
         return
-    row = conn.execute(
-        "SELECT refresh_token FROM google_connections WHERE account_id = %s", (account["id"],)
-    ).fetchone()
-    if row is None:
-        return
-    if settings.secret_key:
-        # A token that can't be read can't be revoked; it is deleted all the same.
-        with contextlib.suppress(VaultError):
-            _revoke(
-                conn,
-                Vault(settings.secret_key).decrypt(row["refresh_token"]),
-                account["platform_id"],
-            )
+    pending = []
     with transaction(conn):
-        conn.execute("DELETE FROM google_connections WHERE account_id = %s", (account["id"],))
+        row = conn.execute(
+            "DELETE FROM google_connections WHERE user_id = viewflare_user_id() "
+            "AND account_id = %s RETURNING refresh_token",
+            (account["id"],),
+        ).fetchone()
+        if row is None:
+            return
+        if settings.secret_key:
+            pending.append(
+                revocations.queue(
+                    conn,
+                    settings.secret_key,
+                    "youtube",
+                    account["platform_id"],
+                    row["refresh_token"],
+                )
+            )
         conn.execute("DELETE FROM video_reach_days WHERE account_id = %s", (account["id"],))
         conn.execute(
             "DELETE FROM video_studio_stats WHERE video_id IN "
@@ -490,8 +493,27 @@ def disconnect(conn: Connection, settings: Settings, channel_id: int) -> None:
             "money_syncs",
             "scheduled_videos",
             "schedule_syncs",
+            # Public comments, but who is waiting for an answer is the owner's business.
+            "comments_to_answer",
         ):
             conn.execute(f"DELETE FROM {table} WHERE account_id = %s", (account["id"],))
+        conn.execute(
+            "UPDATE accounts SET comments_synced_at = NULL, comments_error = NULL WHERE id = %s",
+            (account["id"],),
+        )
+    revocations.attempt(conn, settings, pending)
+
+
+def still_connected(conn: Connection, account_id: int) -> bool:
+    """Whether the account is still connected, to ask inside the transaction that stores what
+    Google sent: a disconnection made meanwhile then stays erased. It waits for the write."""
+    return bool(
+        conn.execute(
+            "SELECT 1 FROM google_connections WHERE user_id = viewflare_user_id() "
+            "AND account_id = %s FOR KEY SHARE",
+            (account_id,),
+        ).fetchone()
+    )
 
 
 def connection_states(conn: Connection) -> dict[int, dict]:
@@ -576,6 +598,8 @@ def _store_reach(conn: Connection, account_id: int, csv_text: str) -> None:
         (account_id, video, day, impressions, clicks) for video, day, impressions, clicks in parsed
     ]
     with transaction(conn):
+        if not still_connected(conn, account_id):
+            return
         conn.executemany(
             "INSERT INTO video_reach_days "
             "(account_id, video_platform_id, day, impressions, clicks) "
@@ -725,6 +749,8 @@ def _write_stats(conn: Connection, account_id: int, analytics: dict) -> None:
             continue  # Google has nothing yet for this video
         rows.append((video["id"], ctr, impressions, duration, percentage, gained, now))
     with transaction(conn):
+        if not still_connected(conn, account_id):
+            return
         conn.executemany(
             "INSERT INTO video_studio_stats (video_id, ctr, impressions, avg_view_seconds, "
             "avg_view_percentage, subscribers_gained, updated_at) VALUES (%s, %s, %s, %s, "

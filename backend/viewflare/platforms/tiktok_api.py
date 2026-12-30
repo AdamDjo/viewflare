@@ -218,14 +218,26 @@ def refresh(client_key: str, client_secret: str, refresh_token: str) -> Tokens:
     )
 
 
+def revoke_or_raise(client_key: str, client_secret: str, access_token: str) -> None:
+    """Tell TikTok to forget the sign-in. Raises TikTokError when it did not."""
+    raw = send(
+        "POST",
+        REVOKE_URL,
+        form={"client_key": client_key, "client_secret": client_secret, "token": access_token},
+    )
+    try:
+        data = json.loads(raw or b"{}")
+    except ValueError:
+        raise _unreadable() from None
+    code = _error_code(data) if isinstance(data, dict) else None
+    if code is not None:  # an error can come with a 200
+        raise _refused(None, code)
+
+
 def revoke(client_key: str, client_secret: str, access_token: str) -> None:
     """Tell TikTok to forget the sign-in. Best effort: a failure is not an error."""
     with contextlib.suppress(TikTokError):
-        send(
-            "POST",
-            REVOKE_URL,
-            form={"client_key": client_key, "client_secret": client_secret, "token": access_token},
-        )
+        revoke_or_raise(client_key, client_secret, access_token)
 
 
 def has_required_scopes(granted: str) -> bool:

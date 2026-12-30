@@ -128,6 +128,8 @@ def sync_account(conn: Connection, settings: Settings, account_id: int) -> str |
         "SELECT 1 FROM revenue_access WHERE account_id = %s", (account_id,)
     ).fetchone()
     with transaction(conn):
+        if not studio.still_connected(conn, account_id):
+            return None
         conn.execute(
             "INSERT INTO money_syncs (account_id, tried_at) VALUES (%s, %s) "
             "ON CONFLICT (account_id) DO UPDATE SET tried_at = excluded.tried_at",
@@ -176,6 +178,8 @@ def sync_account(conn: Connection, settings: Settings, account_id: int) -> str |
         # No row is no answer, never zero: what was stored stays.
         error = None if found else "Google has sent no revenue yet."
         with transaction(conn):
+            if not studio.still_connected(conn, account_id):
+                return failed
             lock(conn, f"revenue_days:{account_id}")
             conn.executemany(
                 "DELETE FROM revenue_days WHERE account_id = %s AND day = %s",

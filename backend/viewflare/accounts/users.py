@@ -19,19 +19,22 @@ class CurrentUser:
 
 
 def guests(conn: Connection) -> list[dict]:
-    """The people the owner let in and has not removed."""
+    """Everyone the owner let in. A removed one stays listed, with `erased_at`, until their
+    data is erased 7 days after the removal."""
     rows = conn.execute(
-        "SELECT id, email, name FROM users WHERE is_active AND NOT is_superuser ORDER BY id"
+        "SELECT id, email, name, removed_at + interval '7 days' AS erased_at FROM users "
+        "WHERE NOT is_superuser AND (is_active OR removed_at IS NOT NULL) ORDER BY id"
     )
     return [dict(row) for row in rows]
 
 
 def remove_guest(conn: Connection, user_id: int) -> bool:
-    """Close a guest's account: no sign-in, no session, no background work. Their data stays,
-    and a new invitation opens it again. False for anyone who is not a current guest."""
+    """Close a guest's account: no sign-in, no session, no background work. Their data is
+    erased 7 days later (see accounts/erasure.py), unless a new invitation opens the account
+    again before. False for anyone who is not a current guest."""
     with transaction(conn):
         closed = conn.execute(
-            "UPDATE users SET is_active = false "
+            "UPDATE users SET is_active = false, removed_at = date_trunc('second', now()) "
             "WHERE id = %s AND is_active AND NOT is_superuser RETURNING id",
             (user_id,),
         ).fetchone()
@@ -39,6 +42,24 @@ def remove_guest(conn: Connection, user_id: int) -> bool:
             return False
         conn.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
     return True
+
+
+def account(conn: Connection) -> dict:
+    """The choices of the person this connection works for."""
+    row = conn.execute(
+        "SELECT news_opt_in, news_choice_at FROM users WHERE id = viewflare_user_id()"
+    ).fetchone()
+    return {"on": bool(row["news_opt_in"]), "chosen_at": row["news_choice_at"]}
+
+
+def choose_news(conn: Connection, on: bool) -> None:
+    """Keep whether this person wants news by email, and when they said so. Nothing is sent."""
+    with transaction(conn):
+        conn.execute(
+            "UPDATE users SET news_opt_in = %s, news_choice_at = date_trunc('second', now()) "
+            "WHERE id = viewflare_user_id() AND news_opt_in IS DISTINCT FROM %s",
+            (on, on),
+        )
 
 
 def owner(conn: Connection) -> CurrentUser:

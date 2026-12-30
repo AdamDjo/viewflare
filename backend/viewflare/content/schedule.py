@@ -122,6 +122,8 @@ def sync_account(conn: Connection, settings: Settings, account_id: int) -> None:
     token = studio._access_token(conn, settings, vault, row)
     uploads, scheduled = _read(conn, token, account_id)
     with transaction(conn):
+        if not studio.still_connected(conn, account_id):
+            return
         lock(conn, f"scheduled:{account_id}")
         conn.execute("DELETE FROM scheduled_videos WHERE account_id = %s", (account_id,))
         conn.executemany(
