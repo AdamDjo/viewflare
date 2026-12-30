@@ -228,7 +228,9 @@ def test_the_same_error_on_many_accounts_is_one_line():
     assert [item["title"] for item in urgent] == ["3 accounts could not be refreshed"]
 
 
-@pytest.mark.parametrize(("synced", "shown"), [(iso(NOW - 2 * HOUR), 1), (iso(NOW), 0)])
+@pytest.mark.parametrize(
+    ("synced", "shown"), [(iso(NOW - 2 * HOUR), 1), (iso(NOW), 0)], ids=["before", "after"]
+)
 def test_a_failed_run_is_forgotten_after_a_later_refresh(synced, shown):
     accounts = [{"videos_error": None, "channel_name": "A", "videos_synced_at": synced}]
     run = {
