@@ -10,7 +10,9 @@ from dotenv import load_dotenv
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
-DEFAULT_DB_PATH = "data/viewflare.db"
+DEFAULT_DATA_DIR = "data"
+# The database `npm run dev` starts (compose.dev.yaml): on this computer only, throwaway password.
+DEV_DATABASE_URL = "postgresql://viewflare:viewflare@127.0.0.1:54329/viewflare_dev"
 DEFAULT_IMAP_PORT = 993
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 
@@ -19,7 +21,10 @@ LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 class Settings:
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
-    db_path: Path = Path(DEFAULT_DB_PATH)
+    # Secret: a PostgreSQL URL may hold a password.
+    database_url: str = field(default=DEV_DATABASE_URL, repr=False)
+    # Holds the encryption key, when VIEWFLARE_SECRET_KEY does not give one.
+    data_dir: Path = Path(DEFAULT_DATA_DIR)
     # Secret: kept out of repr so it never lands in a log or traceback.
     youtube_api_key: str = field(default="", repr=False)
     # Off unless asked for, so tests and scripts never start fetching on their own;
@@ -122,7 +127,8 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
     return Settings(
         host=_get(env, "VIEWFLARE_HOST", DEFAULT_HOST),
         port=port,
-        db_path=Path(_get(env, "VIEWFLARE_DB_PATH", DEFAULT_DB_PATH)),
+        database_url=_get(env, "VIEWFLARE_DATABASE_URL", DEV_DATABASE_URL),
+        data_dir=Path(_get(env, "VIEWFLARE_DATA_DIR", DEFAULT_DATA_DIR)),
         youtube_api_key=_get(env, "YOUTUBE_API_KEY", ""),
         auto_refresh=auto_refresh == "on",
         dev_mode=_get(env, "VIEWFLARE_DEV_MODE", "").lower() in ("1", "true", "on", "yes"),

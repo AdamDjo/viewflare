@@ -48,20 +48,22 @@ WEB_DIR = Path(__file__).parent / "web"
 def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> FastAPI:
     settings = settings or load_settings()
     if not settings.secret_key:
-        # No key in .env: keep one in a file next to the database, created on first start.
+        # No key in .env: keep one in a file of the data folder, created on first start.
         try:
-            key = load_or_create_key(settings.db_path.parent)
+            key = load_or_create_key(settings.data_dir)
         except VaultError as exc:
             raise SystemExit(f"ViewFlare cannot start: {exc}") from None
         settings = dataclasses.replace(settings, secret_key=key)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        init_db(settings.db_path, dev_mode=settings.dev_mode)
+        init_db(settings.database_url, dev_mode=settings.dev_mode)
         refresher = None
         if settings.auto_refresh:
             # Always started: Google and the mailbox can be set up in Settings later on.
-            refresher = scheduler.AutoRefresh(settings.db_path, settings.youtube_api_key, settings)
+            refresher = scheduler.AutoRefresh(
+                settings.database_url, settings.youtube_api_key, settings
+            )
             refresher.start()
         try:
             yield

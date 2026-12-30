@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
+import database
 import pytest
 import test_studio
 from test_launches import five_peers, launch, new
@@ -146,15 +147,15 @@ def clock(monkeypatch):
 
 
 def _run(tmp_path, sql: str, *values) -> None:
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         conn.execute(sql, values)
     conn.close()
 
 
 def _publish(tmp_path, video: str, moment: int) -> None:
     text = datetime.fromtimestamp(moment, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    _run(tmp_path, "UPDATE videos SET published_at = ? WHERE platform_id = ?", text, video)
+    _run(tmp_path, "UPDATE videos SET published_at = %s WHERE platform_id = %s", text, video)
 
 
 @pytest.fixture
@@ -175,7 +176,7 @@ def connected(client, fake_google, tmp_path) -> int:
 
 
 def _sync(tmp_path, **kwargs) -> list[str]:
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     try:
         return launch_history.sync_all(conn, test_studio.settings_for(tmp_path), **kwargs)
     finally:
@@ -192,7 +193,7 @@ def _stored(tmp_path) -> dict[str, tuple]:
 
 
 def _estimates(tmp_path) -> list[int]:
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     try:
         return sorted(launch_history.estimates(conn).values())
     finally:
@@ -287,7 +288,7 @@ def test_a_video_with_hourly_history_or_removed_is_not_asked(connected, fake_goo
     ((video_id,),) = test_studio.rows(tmp_path, "SELECT id FROM videos WHERE platform_id = 'v1'")
     _run(
         tmp_path,
-        "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (?, ?, 50)",
+        "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (%s, %s, 50)",
         video_id,
         at(11, 11, 9),
     )
@@ -309,8 +310,8 @@ def test_a_changed_release_time_is_asked_again(connected, fake_google, tmp_path,
 
 
 def test_no_call_without_the_alert_or_without_google(connected, fake_google, tmp_path):
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         features.set_enabled(conn, connected, {launches.FEATURE: False})
     conn.close()
     assert _sync(tmp_path) == []
@@ -350,7 +351,7 @@ def test_a_refused_connection_asks_to_reconnect(connected, fake_google, tmp_path
 
 def test_the_hourly_refresh_fetches_them(connected, fake_google, tmp_path, monkeypatch):
     monkeypatch.setattr(scheduler.videos, "refresh_youtube_videos", lambda *a: _no_refresh())
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     scheduler.run_once(conn, "key", test_studio.settings_for(tmp_path))
     conn.close()
 
@@ -365,18 +366,18 @@ def test_the_overview_and_the_summary_use_them(connected, tmp_path):
     _sync(tmp_path)
     now = int(TODAY.timestamp())
     published = now - 30 * HOUR
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         video_id = conn.execute(
             "INSERT INTO videos (account_id, platform_id, title, published_at, views, synced_at) "
-            "SELECT id, 'fresh', 'Fresh one', ?, 900, ? FROM accounts",
+            "SELECT id, 'fresh', 'Fresh one', %s, 900, %s FROM accounts RETURNING id",
             (
                 datetime.fromtimestamp(published, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 TODAY.strftime("%Y-%m-%dT%H:%M:%SZ"),
             ),
-        ).lastrowid
+        ).fetchone()[0]
         conn.executemany(
-            "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (?, ?, ?)",
+            "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (%s, %s, %s)",
             [(video_id, published + HOUR, 5), (video_id, published + DAY, 800)],
         )
     refresh = {"enabled": True, "last_run": None, "next_run_at": None}

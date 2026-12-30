@@ -21,7 +21,7 @@ def router(ctx: Context) -> APIRouter:
     @api.post("/channels/{channel_id}/google/connect", dependencies=[Depends(ctx.same_site_only)])
     def google_connect(channel_id: int) -> dict[str, str]:
         """Start Google sign-in for a channel's YouTube account: returns the URL to open."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             records.require(conn, channel_id)
             ctx.need_network(conn, "youtube")
             try:
@@ -32,7 +32,7 @@ def router(ctx: Context) -> APIRouter:
     @api.post("/google/connect", dependencies=[Depends(ctx.same_site_only)])
     def google_connect_new() -> dict[str, str]:
         """Start Google sign-in to add a channel: Google's user picks which one."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             ctx.need_network(conn, "youtube")
             try:
                 return {"url": studio.begin_connect_new(conn, ctx.current(conn))}
@@ -42,7 +42,7 @@ def router(ctx: Context) -> APIRouter:
     @api.delete("/channels/{channel_id}/google", dependencies=[Depends(ctx.same_site_only)])
     def google_disconnect(channel_id: int) -> dict[str, bool]:
         """Forget a channel's Google connection and the Studio figures it fetched."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             ctx.need_network(conn, "youtube")  # disconnecting tells Google
             studio.disconnect(conn, ctx.settings, channel_id)
             return {"connected": False}
@@ -50,7 +50,7 @@ def router(ctx: Context) -> APIRouter:
     @api.post("/channels/{channel_id}/revenue/connect", dependencies=[Depends(ctx.same_site_only)])
     def revenue_connect(channel_id: int) -> dict[str, str]:
         """Ask Google for read-only revenue access on top of a channel's connection."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             ctx.need_network(conn, "youtube")
             try:
                 return {"url": studio.begin_revenue(conn, ctx.current(conn), channel_id)}
@@ -62,7 +62,7 @@ def router(ctx: Context) -> APIRouter:
         """Where Google sends the browser back. Always ends on Settings with a fixed outcome
         word, so no text from the address ever reaches the page."""
         added_to = None
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             revenue = studio.revenue_state(conn, state)
             # YouTube turned off since the sign-in started: drop it, without calling Google.
             if error or not code or not state or not switch.network_on(conn, "youtube"):

@@ -28,7 +28,7 @@ def router(ctx: Context) -> APIRouter:
     @api.get("/filter-channels")
     def filter_channels() -> list[dict]:
         """The channels of the shared filter. Reads the database only."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             now = int(datetime.now(UTC).timestamp())
             status = scheduler.auto_refresh_status(conn, ctx.settings)
             menu = overview.channel_menu(conn, status, now)
@@ -43,7 +43,7 @@ def router(ctx: Context) -> APIRouter:
 
         Reads the database only: it never spends API quota.
         """
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             now = int(datetime.now(UTC).timestamp())
             status = scheduler.auto_refresh_status(conn, ctx.settings)
             data = overview.build(conn, status, now, channel_id, int(period))

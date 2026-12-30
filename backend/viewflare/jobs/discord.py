@@ -13,14 +13,13 @@ from __future__ import annotations
 import dataclasses
 import logging
 import re
-import sqlite3
 from datetime import UTC, datetime, time, timedelta
 
 from viewflare.analytics import launch_history, launches, overview
 from viewflare.content import history
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, transaction
 from viewflare.platforms import discord_api
 
 FEATURE = "discord_summary"
@@ -58,7 +57,7 @@ class ChannelSummary:
     emails: int | None
 
 
-def build(conn: sqlite3.Connection, now: int) -> list[ChannelSummary]:
+def build(conn: Connection, now: int) -> list[ChannelSummary]:
     """What the summary says, per active channel with the feature on. Reads the database only."""
     off = features.disabled_channels(conn, FEATURE) | switch.off_channels(conn)
     alerts = _launches(conn, now)
@@ -96,7 +95,8 @@ def build(conn: sqlite3.Connection, now: int) -> list[ChannelSummary]:
         )
     by_id = {channel.id: channel for channel in found}
     for row in conn.execute(
-        "SELECT accounts.channel_id, COUNT(*) AS total, SUM(c.is_question) AS questions "
+        "SELECT accounts.channel_id, COUNT(*) AS total, COUNT(*) FILTER (WHERE "
+        "c.is_question) AS questions "
         "FROM comments_to_answer c JOIN accounts ON accounts.id = c.account_id "
         "WHERE accounts.archived_at IS NULL GROUP BY accounts.channel_id"
     ):
@@ -107,7 +107,7 @@ def build(conn: sqlite3.Connection, now: int) -> list[ChannelSummary]:
     return found
 
 
-def _launches(conn: sqlite3.Connection, now: int) -> dict[int, list[dict]]:
+def _launches(conn: Connection, now: int) -> dict[int, list[dict]]:
     """Launch alerts by channel, below usual first."""
     videos = overview._load_videos(conn, now)
     off = features.disabled_channels(conn, launches.FEATURE)
@@ -128,7 +128,7 @@ def _launches(conn: sqlite3.Connection, now: int) -> dict[int, list[dict]]:
     return by_channel
 
 
-def _growing(conn: sqlite3.Connection, channel_id: int, now: int) -> list[dict]:
+def _growing(conn: Connection, channel_id: int, now: int) -> list[dict]:
     """The videos that gained the most views in the last 24 hours, rising ones first."""
     if not switch.network_on(conn, "youtube"):
         return []
@@ -136,7 +136,7 @@ def _growing(conn: sqlite3.Connection, channel_id: int, now: int) -> list[dict]:
     for row in conn.execute(
         "SELECT videos.platform_id, videos.title, videos.views_24h, videos.rising, "
         "videos.synced_at FROM videos JOIN accounts ON accounts.id = videos.account_id "
-        "WHERE accounts.channel_id = ? AND accounts.platform = 'youtube' "
+        "WHERE accounts.channel_id = %s AND accounts.platform = 'youtube' "
         "AND accounts.archived_at IS NULL AND videos.removed_at IS NULL "
         "AND videos.views_24h > 0",
         (channel_id,),
@@ -202,7 +202,7 @@ def to_text(channels: list[ChannelSummary], day: datetime, note: str = "") -> st
     return text
 
 
-def preview(conn: sqlite3.Connection, now: datetime | None = None, note: str = "") -> dict:
+def preview(conn: Connection, now: datetime | None = None, note: str = "") -> dict:
     """The summary as the app shows it: the same text Discord gets, plus its parts."""
     now = now or datetime.now(UTC)
     channels = build(conn, int(now.timestamp()))
@@ -221,7 +221,7 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def is_due(conn: sqlite3.Connection, at: str, now: datetime | None = None) -> bool:
+def is_due(conn: Connection, at: str, now: datetime | None = None) -> bool:
     """True from the set time until GRACE later, once a day; again RETRY after a failure.
 
     Compared on the local wall clock, so a daylight saving change neither skips the day nor
@@ -243,7 +243,7 @@ def is_due(conn: sqlite3.Connection, at: str, now: datetime | None = None) -> bo
 
 
 def run_once(
-    conn: sqlite3.Connection, settings: Settings, opener: discord_api.Opener | None = None
+    conn: Connection, settings: Settings, opener: discord_api.Opener | None = None
 ) -> None:
     """Send today's summary and record the run like the other jobs. Silent when not set up."""
     if not settings.discord_webhook_url:
@@ -251,7 +251,9 @@ def run_once(
     now = datetime.now(UTC)
     with transaction(conn):
         conn.execute(
-            "INSERT OR REPLACE INTO job_runs (job, started_at) VALUES (?, ?)",
+            "INSERT INTO job_runs (job, started_at) VALUES (%s, %s) "
+            "ON CONFLICT (job) DO UPDATE SET started_at = excluded.started_at, "
+            "finished_at = NULL, ok = NULL, message = NULL",
             (discord_api.JOB, _iso(now)),
         )
     try:
@@ -264,6 +266,6 @@ def run_once(
         ok, message = False, f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
     with transaction(conn):
         conn.execute(
-            "UPDATE job_runs SET finished_at = ?, ok = ?, message = ? WHERE job = ?",
+            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE job = %s",
             (_iso(datetime.now(UTC)), ok, message, discord_api.JOB),
         )

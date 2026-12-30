@@ -2,29 +2,42 @@ from pathlib import Path
 
 import pytest
 
-from viewflare.core.config import DEFAULT_DB_PATH, DEFAULT_HOST, DEFAULT_PORT, load_settings
+from viewflare.core.config import (
+    DEFAULT_DATA_DIR,
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    DEV_DATABASE_URL,
+    load_settings,
+)
 
 
 def test_defaults_when_nothing_is_set():
     settings = load_settings({})
     assert settings.host == DEFAULT_HOST
     assert settings.port == DEFAULT_PORT
-    assert settings.db_path == Path(DEFAULT_DB_PATH)
+    assert settings.database_url == DEV_DATABASE_URL
+    assert settings.data_dir == Path(DEFAULT_DATA_DIR)
 
 
 def test_empty_values_fall_back_to_defaults():
-    settings = load_settings({"VIEWFLARE_HOST": "", "VIEWFLARE_PORT": " ", "VIEWFLARE_DB_PATH": ""})
+    settings = load_settings(
+        {"VIEWFLARE_HOST": "", "VIEWFLARE_PORT": " ", "VIEWFLARE_DATABASE_URL": ""}
+    )
     assert settings.host == DEFAULT_HOST
     assert settings.port == DEFAULT_PORT
 
 
 def test_values_are_read():
     settings = load_settings(
-        {"VIEWFLARE_HOST": "0.0.0.0", "VIEWFLARE_PORT": "9000", "VIEWFLARE_DB_PATH": "x/y.db"}
+        {
+            "VIEWFLARE_HOST": "0.0.0.0",
+            "VIEWFLARE_PORT": "9000",
+            "VIEWFLARE_DATABASE_URL": "postgresql://u@db/x",
+        }
     )
     assert settings.host == "0.0.0.0"
     assert settings.port == 9000
-    assert settings.db_path == Path("x/y.db")
+    assert settings.database_url == "postgresql://u@db/x"
 
 
 @pytest.mark.parametrize("port", ["abc", "0", "70000"])
@@ -39,7 +52,9 @@ def test_env_example_lists_every_setting():
     assert lines == [
         "VIEWFLARE_HOST=",
         "VIEWFLARE_PORT=",
-        "VIEWFLARE_DB_PATH=",
+        "POSTGRES_PASSWORD=",
+        "VIEWFLARE_DATABASE_URL=",
+        "VIEWFLARE_DATA_DIR=",
         "VIEWFLARE_LOCAL_ONLY=",
         "TZ=",
         "YOUTUBE_API_KEY=",

@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
+import database
 import pytest
 from fastapi.testclient import TestClient
 from test_videos import FakeYouTube, video_item
@@ -24,7 +25,7 @@ def iso(moment: datetime) -> str:
 
 
 def settings(tmp_path) -> Settings:
-    return Settings(db_path=tmp_path / "viewflare.db", youtube_api_key="test-key")
+    return Settings(database_url=database.URL, data_dir=tmp_path, youtube_api_key="test-key")
 
 
 def client_for(tmp_path) -> TestClient:
@@ -34,25 +35,27 @@ def client_for(tmp_path) -> TestClient:
 def add_channel(conn, name: str) -> int:
     """A channel whose videos give every kind of conclusion: a rising one, a launch above
     usual, a slow one and a comment to answer."""
-    channel = conn.execute("INSERT INTO channels (name) VALUES (?)", (name,)).lastrowid
+    channel = conn.execute(
+        "INSERT INTO channels (name) VALUES (%s) RETURNING id", (name,)
+    ).fetchone()[0]
     account = conn.execute(
         "INSERT INTO accounts (channel_id, platform, platform_id, videos_synced_at, "
-        "comments_synced_at) VALUES (?, 'youtube', ?, ?, ?)",
+        "comments_synced_at) VALUES (%s, 'youtube', %s, %s, %s) RETURNING id",
         (channel, f"UC{name}", iso(NOW), iso(NOW)),
-    ).lastrowid
+    ).fetchone()[0]
     now = int(NOW.timestamp())
     # (id, age, views, last 24 hours, rising, score)
     rows = [
-        ("launch", 30 * HOUR, 900, 900, 1, None),
-        ("slow", 3 * DAY, 10, 5, 0, 0.2),
-        *[(f"old{n}", (10 + n) * DAY, 100, 1, 0, 1.0) for n in range(6)],
+        ("launch", 30 * HOUR, 900, 900, True, None),
+        ("slow", 3 * DAY, 10, 5, False, 0.2),
+        *[(f"old{n}", (10 + n) * DAY, 100, 1, False, 1.0) for n in range(6)],
     ]
     for key, age, views, day, rising, score in rows:
         published = NOW - timedelta(seconds=age)
         video = conn.execute(
             "INSERT INTO videos (account_id, platform_id, title, published_at, duration_seconds, "
             "views, views_24h, rising, score, synced_at) "
-            "VALUES (?, ?, ?, ?, 600, ?, ?, ?, ?, ?)",
+            "VALUES (%s, %s, %s, %s, 600, %s, %s, %s, %s, %s) RETURNING id",
             (
                 account,
                 f"{name}-{key}",
@@ -64,10 +67,10 @@ def add_channel(conn, name: str) -> int:
                 score,
                 iso(NOW),
             ),
-        ).lastrowid
+        ).fetchone()[0]
         start = now - age
         conn.executemany(
-            "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (?, ?, ?)",
+            "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (%s, %s, %s)",
             [
                 (video, start + HOUR, 1),
                 (video, min(start + DAY, now - 1), views),
@@ -76,7 +79,7 @@ def add_channel(conn, name: str) -> int:
         )
     conn.execute(
         "INSERT INTO comments_to_answer (account_id, comment_id, video_platform_id, author, "
-        "text, published_at, is_question) VALUES (?, ?, ?, 'a', 'hi?', ?, 1)",
+        "text, published_at, is_question) VALUES (%s, %s, %s, 'a', 'hi?', %s, true)",
         (account, f"c-{name}", f"{name}-slow", iso(NOW)),
     )
     return channel
@@ -85,8 +88,8 @@ def add_channel(conn, name: str) -> int:
 @pytest.fixture
 def app(tmp_path):
     with client_for(tmp_path) as client:
-        conn = connect(tmp_path / "viewflare.db")
-        with conn:
+        conn = connect(database.URL)
+        with conn.transaction():
             lore = add_channel(conn, "Lore")
             raid = add_channel(conn, "Raid")
         yield client, conn, lore, raid
@@ -183,18 +186,18 @@ def test_its_own_page_keeps_the_figures_and_draws_no_conclusion(app):
 
 def test_growth_figures_stay_without_change_weak_step_or_advice(app):
     client, conn, lore, _ = app
-    account = conn.execute("SELECT id FROM accounts WHERE channel_id = ?", (lore,)).fetchone()[0]
-    with conn:
+    account = conn.execute("SELECT id FROM accounts WHERE channel_id = %s", (lore,)).fetchone()[0]
+    with conn.transaction():
         conn.execute(
             "INSERT INTO google_connections (account_id, refresh_token, scope) "
-            "VALUES (?, 'x', 'x')",
+            "VALUES (%s, 'x', 'x')",
             (account,),
         )
         # 120 days of figures, the last 28 far below the usual.
         conn.executemany(
             "INSERT INTO channel_analytics_days (account_id, day, format, views, "
             "avg_view_percentage, subscribers_gained, subscribers_lost) "
-            "VALUES (?, ?, 'video', ?, 50, 1, 0)",
+            "VALUES (%s, %s, 'video', %s, 50, 1, 0)",
             [
                 (account, (NOW - timedelta(days=ago)).date().isoformat(), 10 if ago < 29 else 100)
                 for ago in range(1, 121)
@@ -273,7 +276,7 @@ def test_the_sync_keeps_recording_its_figures(app, monkeypatch):
 
 def test_on_again_keeps_history_and_settings_and_sends_no_old_alert(app):
     client, conn, lore, _ = app
-    with conn:
+    with conn.transaction():
         features.set_enabled(conn, lore, {"launch_alert": False, "search_terms": False})
     before = features.enabled_for(conn, lore)
     points = conn.execute("SELECT count(*) FROM video_snapshots").fetchone()[0]
@@ -317,9 +320,9 @@ def test_archiving_works_as_before_and_is_its_own_state(app):
 
 def test_its_refresh_error_is_not_an_alert(app):
     client, conn, lore, _ = app
-    with conn:
+    with conn.transaction():
         conn.execute(
-            "UPDATE accounts SET videos_error = 'YouTube is away' WHERE channel_id = ?", (lore,)
+            "UPDATE accounts SET videos_error = 'YouTube is away' WHERE channel_id = %s", (lore,)
         )
     assert lore in channels_in(client.get("/api/overview").json()["today"])
     turn(client, lore, False)

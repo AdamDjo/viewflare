@@ -1,15 +1,13 @@
-import sqlite3
-
+import database
+import psycopg
 import pytest
 
-from viewflare.core.db import init_db, open_db, transaction
+from viewflare.core.db import open_db, transaction
 
 
 @pytest.fixture
-def db_path(tmp_path):
-    path = tmp_path / "viewflare.db"
-    init_db(path)
-    return path
+def db_path():
+    return database.URL
 
 
 def names(db_path):
@@ -42,7 +40,7 @@ def test_transaction_rolls_back_on_error(db_path):
 def test_open_db_closes_after_use(db_path):
     with open_db(db_path) as opened:
         pass
-    with pytest.raises(sqlite3.ProgrammingError):
+    with pytest.raises(psycopg.OperationalError):
         opened.execute("SELECT 1")
 
 
@@ -56,5 +54,5 @@ def test_open_db_closes_on_error(db_path):
 
     with pytest.raises(RuntimeError):
         use_then_fail()
-    with pytest.raises(sqlite3.ProgrammingError):
+    with pytest.raises(psycopg.OperationalError):
         seen[0].execute("SELECT 1")

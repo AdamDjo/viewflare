@@ -5,13 +5,14 @@ Accounts are linked by platform ID, never by name: renaming or moving never lose
 
 from __future__ import annotations
 
-import sqlite3
-
 from viewflare.analytics import studio
 from viewflare.channels import instagram
 from viewflare.core import features, switch
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, transaction
 from viewflare.platforms import youtube
+
+# The API answers this moment as "2026-12-05 10:00:00", in UTC.
+_ARCHIVED_AT = "to_char(archived_at, 'YYYY-MM-DD HH24:MI:SS') AS archived_at"
 
 
 class Refused(Exception):
@@ -39,28 +40,28 @@ def first_email(text: str | None) -> str | None:
     return None
 
 
-def require(conn: sqlite3.Connection, channel_id: int) -> None:
+def require(conn: Connection, channel_id: int) -> None:
     """Refuse a channel that does not exist."""
-    if conn.execute("SELECT 1 FROM channels WHERE id = ?", (channel_id,)).fetchone() is None:
+    if conn.execute("SELECT 1 FROM channels WHERE id = %s", (channel_id,)).fetchone() is None:
         raise Refused(None, "This channel no longer exists.", status=404)
 
 
 def list_channels(
-    conn: sqlite3.Connection, channel_id: int | None = None, *, include_archived: bool = False
+    conn: Connection, channel_id: int | None = None, *, include_archived: bool = False
 ) -> list[dict]:
     """Channels with their accounts, oldest first; or the one channel asked for.
 
     Archived channels and accounts are left out unless `include_archived` is set.
     """
     if channel_id is not None:
-        where, params = "id = ?", (channel_id,)
+        where, params = "id = %s", (channel_id,)
     else:
-        where, params = ("1" if include_archived else "archived_at IS NULL"), ()
+        where, params = ("true" if include_archived else "archived_at IS NULL"), ()
     channels = [
         dict(row) | {"accounts": []}
         for row in conn.execute(
             f"SELECT id, name, email_alias, description, {switch.avatar_sql(conn)}, "
-            f"{switch.avatar_sql(conn, 'banner_url')}, archived_at, "
+            f"{switch.avatar_sql(conn, 'banner_url')}, {_ARCHIVED_AT}, "
             "off_at IS NOT NULL AS off "
             f"FROM channels WHERE {where} ORDER BY created_at, id",
             params,
@@ -73,11 +74,11 @@ def list_channels(
     if by_id:
         connections = studio.connection_states(conn)
         instagram_states = instagram.states(conn)
-        marks = ",".join("?" * len(by_id))
+        marks = ",".join(["%s"] * len(by_id))
         archived = "" if include_archived else "AND archived_at IS NULL"
         for row in conn.execute(
-            "SELECT id, channel_id, platform, platform_id, handle, url, archived_at FROM accounts "
-            f"WHERE channel_id IN ({marks}) {archived} ORDER BY platform",
+            f"SELECT id, channel_id, platform, platform_id, handle, url, {_ARCHIVED_AT} "
+            f"FROM accounts WHERE channel_id IN ({marks}) {archived} ORDER BY platform, id",
             list(by_id),
         ):
             account = dict(row)
@@ -95,7 +96,7 @@ def list_channels(
 
 
 def _link_account(
-    conn: sqlite3.Connection,
+    conn: Connection,
     channel_id: int,
     platform: str,
     *,
@@ -109,17 +110,17 @@ def _link_account(
     Adding it again also restores it if it was archived.
     """
     if platform_id is not None:
-        key = "platform_id = ?", platform_id
+        key = "platform_id = %s", platform_id
     elif platform in ("instagram", "tiktok"):
         # A connected account has its ID by now: a pasted link still has to find it.
-        key = "lower(handle) = lower(?)", handle
+        key = "lower(handle) = lower(%s)", handle
     else:
-        key = "platform_id IS NULL AND handle = ?", handle
+        key = "platform_id IS NULL AND handle = %s", handle
     existing = conn.execute(
         "SELECT accounts.id, accounts.channel_id, channels.name, channels.archived_at "
         "FROM accounts "
         "LEFT JOIN channels ON channels.id = accounts.channel_id "
-        f"WHERE platform = ? AND {key[0]}",
+        f"WHERE platform = %s AND {key[0]}",
         (platform, key[1]),
     ).fetchone()
     if existing is not None and existing["channel_id"] == channel_id:
@@ -139,19 +140,19 @@ def _link_account(
         )
     if existing is not None:
         conn.execute(
-            "UPDATE accounts SET channel_id = ?, handle = ?, url = ?, archived_at = NULL "
-            "WHERE id = ?",
+            "UPDATE accounts SET channel_id = %s, handle = %s, url = %s, archived_at = NULL "
+            "WHERE id = %s",
             (channel_id, handle, url, existing["id"]),
         )
     else:
         conn.execute(
             "INSERT INTO accounts (channel_id, platform, platform_id, handle, url) "
-            "VALUES (?, ?, ?, ?, ?)",
+            "VALUES (%s, %s, %s, %s, %s)",
             (channel_id, platform, platform_id, handle, url),
         )
 
 
-def _link_youtube(conn: sqlite3.Connection, channel_id: int, found: youtube.YouTubeChannel) -> None:
+def _link_youtube(conn: Connection, channel_id: int, found: youtube.YouTubeChannel) -> None:
     url = (
         f"https://www.youtube.com/{found.handle}"
         if found.handle
@@ -163,7 +164,7 @@ def _link_youtube(conn: sqlite3.Connection, channel_id: int, found: youtube.YouT
 
 
 def create(
-    conn: sqlite3.Connection,
+    conn: Connection,
     name: str,
     email_alias: str | None,
     yt: youtube.YouTubeChannel | None,
@@ -176,7 +177,7 @@ def create(
         channel_id = conn.execute(
             "INSERT INTO channels "
             "(name, email_alias, description, avatar_url, banner_url) "
-            "VALUES (?, ?, ?, ?, ?)",
+            "VALUES (%s, %s, %s, %s, %s) RETURNING id",
             (
                 name,
                 email_alias,
@@ -184,7 +185,7 @@ def create(
                 yt.avatar_url if yt else None,
                 yt.banner_url if yt else None,
             ),
-        ).lastrowid
+        ).fetchone()[0]
         if yt:
             _link_youtube(conn, channel_id, yt)
         if tiktok:
@@ -208,7 +209,7 @@ def create(
     return list_channels(conn, channel_id)[0]
 
 
-def add_youtube(conn: sqlite3.Connection, channel_id: int, found: youtube.YouTubeChannel) -> dict:
+def add_youtube(conn: Connection, channel_id: int, found: youtube.YouTubeChannel) -> dict:
     """Give a channel that has no YouTube account the one found at its link."""
     with transaction(conn):
         if studio.youtube_account(conn, channel_id) is not None:
@@ -219,7 +220,7 @@ def add_youtube(conn: sqlite3.Connection, channel_id: int, found: youtube.YouTub
 
 
 def update(
-    conn: sqlite3.Connection,
+    conn: Connection,
     channel_id: int,
     name: str | None,
     email_alias: str | None,
@@ -229,24 +230,25 @@ def update(
     with transaction(conn):
         require(conn, channel_id)
         if name is not None:
-            conn.execute("UPDATE channels SET name = ? WHERE id = ?", (name, channel_id))
+            conn.execute("UPDATE channels SET name = %s WHERE id = %s", (name, channel_id))
         if email_alias is not None:
             # A new address means a new count: drop the old one until the next check.
             conn.execute(
-                "UPDATE channels SET email_alias = ?, emails_unread = NULL, "
-                "emails_checked_at = NULL WHERE id = ?",
+                "UPDATE channels SET email_alias = %s, emails_unread = NULL, "
+                "emails_checked_at = NULL WHERE id = %s",
                 (email_alias or None, channel_id),
             )
         if archived is not None:
             conn.execute(
                 "UPDATE channels SET archived_at = "
-                "CASE WHEN ? THEN coalesce(archived_at, datetime('now')) END WHERE id = ?",
+                "CASE WHEN %s THEN coalesce(archived_at, date_trunc('second', now())) END "
+                "WHERE id = %s",
                 (archived, channel_id),
             )
     return list_channels(conn, channel_id, include_archived=True)[0]
 
 
-def set_on(conn: sqlite3.Connection, channel_id: int, on: bool) -> dict:
+def set_on(conn: Connection, channel_id: int, on: bool) -> dict:
     """Turn a channel on or off."""
     with transaction(conn):
         require(conn, channel_id)
@@ -254,9 +256,7 @@ def set_on(conn: sqlite3.Connection, channel_id: int, on: bool) -> dict:
     return list_channels(conn, channel_id, include_archived=True)[0]
 
 
-def set_features(
-    conn: sqlite3.Connection, channel_id: int, changes: dict[str, bool]
-) -> dict[str, bool]:
+def set_features(conn: Connection, channel_id: int, changes: dict[str, bool]) -> dict[str, bool]:
     """Switch features on or off for a channel; returns the state of all of them."""
     with transaction(conn):
         require(conn, channel_id)
@@ -265,7 +265,7 @@ def set_features(
 
 
 def update_account(
-    conn: sqlite3.Connection, account_id: int, channel_id: int | None, archived: bool | None
+    conn: Connection, account_id: int, channel_id: int | None, archived: bool | None
 ) -> dict:
     """Move an account to another channel, or archive or restore it. None stays.
 
@@ -273,11 +273,11 @@ def update_account(
     recreated, so every statistic recorded for it stays attached.
     """
     with transaction(conn):
-        if conn.execute("SELECT 1 FROM accounts WHERE id = ?", (account_id,)).fetchone() is None:
+        if conn.execute("SELECT 1 FROM accounts WHERE id = %s", (account_id,)).fetchone() is None:
             raise Refused(None, "This account no longer exists.", status=404)
         if channel_id is not None:
             target = conn.execute(
-                "SELECT archived_at FROM channels WHERE id = ?", (channel_id,)
+                "SELECT archived_at FROM channels WHERE id = %s", (channel_id,)
             ).fetchone()
             if target is None:
                 raise Refused("channel_id", "This channel no longer exists.", 404)
@@ -286,17 +286,18 @@ def update_account(
                     "channel_id", "Restore this channel before moving an account to it.", 409
                 )
             conn.execute(
-                "UPDATE accounts SET channel_id = ? WHERE id = ?", (channel_id, account_id)
+                "UPDATE accounts SET channel_id = %s WHERE id = %s", (channel_id, account_id)
             )
         if archived is not None:
             conn.execute(
                 "UPDATE accounts SET archived_at = "
-                "CASE WHEN ? THEN coalesce(archived_at, datetime('now')) END WHERE id = ?",
+                "CASE WHEN %s THEN coalesce(archived_at, date_trunc('second', now())) END "
+                "WHERE id = %s",
                 (archived, account_id),
             )
     row = conn.execute(
-        "SELECT id, channel_id, platform, platform_id, handle, url, archived_at "
-        "FROM accounts WHERE id = ?",
+        f"SELECT id, channel_id, platform, platform_id, handle, url, {_ARCHIVED_AT} "
+        "FROM accounts WHERE id = %s",
         (account_id,),
     ).fetchone()
     return dict(row)

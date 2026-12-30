@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
+import database
 import pytest
 from test_studio import FakeGoogle, rows, seed, settings_for, sign_in
 
@@ -106,7 +107,7 @@ def connected(tmp_path, uploads):
 
 
 def sync(tmp_path) -> list[str]:
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     try:
         return schedule.sync_all(conn, settings_for(tmp_path))
     finally:
@@ -145,7 +146,7 @@ def test_only_scheduled_videos_are_stored(connected, tmp_path, uploads):
 
 def test_each_call_is_counted_and_the_playlist_is_asked_once(connected, tmp_path, uploads):
     def used():
-        conn = connect(tmp_path / "viewflare.db")
+        conn = connect(database.URL)
         try:
             return videos.quota_used(conn)
         finally:
@@ -193,11 +194,11 @@ def test_an_unscheduled_or_deleted_video_goes(connected, tmp_path, uploads):
 
 def test_a_published_video_is_listed_once(connected, tmp_path, uploads):
     client, _ = connected
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:  # the public refresh saw it before the schedule did
+    conn = connect(database.URL)
+    with conn.transaction():  # the public refresh saw it before the schedule did
         conn.execute(
             "INSERT INTO videos (account_id, platform_id, title, published_at, synced_at) "
-            "SELECT id, 'next', ?, ?, ? FROM accounts",
+            "SELECT id, 'next', %s, %s, %s FROM accounts",
             (SECRET, later(minutes=-1), later()),
         )
     conn.close()
@@ -276,15 +277,15 @@ def test_a_switched_off_calendar_is_neither_read_nor_shown(connected, tmp_path, 
             f"/api/channels/{channel}/features", json={"features": {"release_calendar": False}}
         )
     else:
-        conn = connect(tmp_path / "viewflare.db")
-        with conn:
+        conn = connect(database.URL)
+        with conn.transaction():
             if switched == "network":
                 conn.execute(
                     "INSERT INTO app_settings (key, value, updated_at) "
-                    "VALUES ('network_off.youtube', '1', datetime('now'))"
+                    "VALUES ('network_off.youtube', '1', now())"
                 )
             else:
-                conn.execute("UPDATE channels SET archived_at = datetime('now')")
+                conn.execute("UPDATE channels SET archived_at = now()")
         conn.close()
     uploads.calls.clear()
 
@@ -318,7 +319,7 @@ def test_a_revoked_connection_asks_to_connect_again(connected, tmp_path, uploads
 
 
 def test_nothing_is_called_once_the_budget_is_spent(connected, tmp_path, uploads):
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     videos.record_usage(conn, videos.REFRESH_BUDGET)
     conn.close()
     uploads.calls.clear()
@@ -345,23 +346,26 @@ def library(tmp_path):
     """Three channels, and `add(channel, when, network)` to publish for one of them."""
     from viewflare.core.db import init_db
 
-    init_db(tmp_path / "viewflare.db")
-    conn = connect(tmp_path / "viewflare.db")
+    init_db(database.URL)
+    conn = connect(database.URL)
     accounts = {}
-    with conn:
+    with conn.transaction():
         for name in ("Lore", "Raid", "Cast"):
-            channel = conn.execute("INSERT INTO channels (name) VALUES (?)", (name,)).lastrowid
+            channel = conn.execute(
+                "INSERT INTO channels (name) VALUES (%s) RETURNING id", (name,)
+            ).fetchone()[0]
             for network in ("youtube", "tiktok"):
                 accounts[name, network] = conn.execute(
-                    "INSERT INTO accounts (channel_id, platform, platform_id) VALUES (?, ?, ?)",
+                    "INSERT INTO accounts (channel_id, platform, platform_id) VALUES (%s, "
+                    "%s, %s) RETURNING id",
                     (channel, network, f"{network}-{name}"),
-                ).lastrowid
+                ).fetchone()[0]
 
     def add(name: str, when: str, network: str = "youtube"):
-        with conn:
+        with conn.transaction():
             conn.execute(
                 "INSERT INTO videos (account_id, platform_id, title, published_at, synced_at) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "VALUES (%s, %s, %s, %s, %s)",
                 (accounts[name, network], f"{name}-{when}", f"{name} {when}", when, when),
             )
 
@@ -418,11 +422,11 @@ def test_filters_keep_the_names_of_the_others_and_closeness_crosses_the_month(li
 def test_a_published_release_has_its_views_and_a_scheduled_one_has_none(library):
     library("Lore", "2026-12-10T10:00:00Z")
     library("Raid", "2026-12-11T10:00:00Z")
-    with library.conn:
+    with library.conn.transaction():
         library.conn.execute("UPDATE videos SET views = 1234 WHERE title LIKE 'Lore%'")
         library.conn.execute(
             "INSERT INTO scheduled_videos (account_id, platform_id, title, publish_at) "
-            "VALUES (?, 'soon', 'Soon', '2026-12-12T10:00:00Z')",
+            "VALUES (%s, 'soon', 'Soon', '2026-12-12T10:00:00Z')",
             (library.accounts["Cast", "youtube"],),
         )
     now = datetime(2026, 12, 11, 12, tzinfo=UTC)
@@ -434,17 +438,17 @@ def test_a_published_release_has_its_views_and_a_scheduled_one_has_none(library)
 def test_a_channel_that_is_off_is_listed_but_not_compared(library):
     library("Lore", "2026-12-10T10:00:00Z")
     library("Raid", "2026-12-10T11:00:00Z")
-    with library.conn:
-        library.conn.execute("UPDATE channels SET off_at = datetime('now') WHERE name = 'Raid'")
+    with library.conn.transaction():
+        library.conn.execute("UPDATE channels SET off_at = now() WHERE name = 'Raid'")
 
     assert [r["close_to"] for r in month(library.conn, 0)] == [[], []]
 
 
 def test_a_scheduled_video_long_past_its_time_is_not_shown(library):
-    with library.conn:
+    with library.conn.transaction():
         library.conn.execute(
             "INSERT INTO scheduled_videos (account_id, platform_id, title, publish_at) "
-            "VALUES (?, 's', 'Due', '2026-12-10T10:00:00Z')",
+            "VALUES (%s, 's', 'Due', '2026-12-10T10:00:00Z')",
             (library.accounts["Lore", "youtube"],),
         )
     zone = (datetime(2026, 12, 1, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC))

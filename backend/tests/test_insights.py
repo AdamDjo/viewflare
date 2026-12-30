@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 
+import database
 from test_overview import NOW, iso, make_video
 from test_videos import LORE, RAID, add_channel, make_client
 
@@ -12,10 +13,10 @@ from viewflare.core.db import connect
 
 def _seed(conn, channel_id):
     account = conn.execute(
-        "SELECT id FROM accounts WHERE channel_id = ?", (channel_id,)
+        "SELECT id FROM accounts WHERE channel_id = %s", (channel_id,)
     ).fetchone()[0]
     conn.execute(
-        "INSERT INTO google_connections (account_id, refresh_token, scope) VALUES (?, ?, ?)",
+        "INSERT INTO google_connections (account_id, refresh_token, scope) VALUES (%s, %s, %s)",
         (account, "fixture", "read-only"),
     )
     today = datetime.fromtimestamp(NOW, QUOTA_TIMEZONE).date()
@@ -31,7 +32,8 @@ def _seed(conn, channel_id):
     ):
         video = conn.execute(
             "INSERT INTO videos (account_id, platform_id, title, published_at, views, "
-            "synced_at, duration_seconds, score) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "synced_at, duration_seconds, score) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+            "RETURNING id",
             (
                 account,
                 label.replace(" ", "_"),
@@ -42,18 +44,18 @@ def _seed(conn, channel_id):
                 600,
                 score,
             ),
-        ).lastrowid
+        ).fetchone()[0]
         conn.executemany(
-            "INSERT INTO video_reach_days VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO video_reach_days VALUES (%s, %s, %s, %s, %s)",
             [(account, label.replace(" ", "_"), day, amount, amount * click_rate) for day in days],
         )
         conn.execute(
             "INSERT INTO video_studio_stats (video_id, avg_view_seconds, updated_at) "
-            "VALUES (?, ?, ?)",
+            "VALUES (%s, %s, %s)",
             (video, watched, iso(NOW)),
         )
         conn.execute(
-            "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (?, ?, ?)",
+            "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (%s, %s, %s)",
             (video, NOW, 200),
         )
     return account
@@ -63,7 +65,7 @@ def test_insights_shows_actions_then_best_and_honors_each_switch(tmp_path):
     with make_client(tmp_path) as client:
         channel = add_channel(tmp_path, "Lore", LORE)
         add_channel(tmp_path, "Archived", RAID, archived=True)
-        with connect(tmp_path / "viewflare.db") as conn:
+        with connect(database.URL) as conn:
             _seed(conn, channel)
         response = client.get("/api/insights")
         assert response.status_code == 200
@@ -75,17 +77,17 @@ def test_insights_shows_actions_then_best_and_honors_each_switch(tmp_path):
         assert best["common"] == "Videos of 8 to 15 minutes"
         assert [video["score"] for video in best["videos"]] == [2.4, 1.8]
 
-        with connect(tmp_path / "viewflare.db") as conn:
-            conn.execute("UPDATE videos SET synced_at = ? WHERE title = 'Best'", (iso(NOW + 1),))
+        with connect(database.URL) as conn:
+            conn.execute("UPDATE videos SET synced_at = %s WHERE title = 'Best'", (iso(NOW + 1),))
             (card,) = insights.build(conn, NOW + 1)
             assert [video["title"] for video in card["findings"][-1]["videos"]] == ["Runner up"]
 
-        with connect(tmp_path / "viewflare.db") as conn:
+        with connect(database.URL) as conn:
             features.set_enabled(conn, channel, {insights.REACH: False, insights.BEST: False})
         (card,) = client.get("/api/insights").json()["channels"]
         assert [finding["kind"] for finding in card["findings"]] == ["clicks", "watch"]
 
-        with connect(tmp_path / "viewflare.db") as conn:
+        with connect(database.URL) as conn:
             features.set_enabled(conn, channel, {"studio_metrics": False})
         (card,) = client.get("/api/insights").json()["channels"]
         assert (card["studio_state"], card["findings"]) == ("studio_off", [])
@@ -94,7 +96,7 @@ def test_insights_shows_actions_then_best_and_honors_each_switch(tmp_path):
 def test_gaps_and_reconnect_stay_unknown(tmp_path):
     with make_client(tmp_path):
         channel = add_channel(tmp_path, "Lore", LORE)
-        with connect(tmp_path / "viewflare.db") as conn:
+        with connect(database.URL) as conn:
             account = _seed(conn, channel)
             conn.execute(
                 "DELETE FROM video_reach_days WHERE video_platform_id = 'Hidden' AND day = "
@@ -103,7 +105,8 @@ def test_gaps_and_reconnect_stay_unknown(tmp_path):
             (card,) = insights.build(conn, NOW)
             assert "Hidden" not in [finding.get("title") for finding in card["findings"]]
             conn.execute(
-                "UPDATE google_connections SET needs_reconnect = 1 WHERE account_id = ?", (account,)
+                "UPDATE google_connections SET needs_reconnect = true WHERE account_id = %s",
+                (account,),
             )
             (card,) = insights.build(conn, NOW)
             assert (card["state"], card["studio_state"], card["findings"]) == (

@@ -2,6 +2,7 @@
 
 from urllib.parse import parse_qs, urlparse
 
+import database
 import pytest
 from test_videos import LORE, RAID, FakeYouTube, add_channel, make_client, video_item
 
@@ -81,7 +82,7 @@ def fake(monkeypatch):
 
 
 def sync(tmp_path):
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     try:
         return comments.sync_all(conn, "test-key")
     finally:
@@ -89,7 +90,7 @@ def sync(tmp_path):
 
 
 def refresh(tmp_path):
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     try:
         scheduler.videos.refresh_youtube_videos(conn, "test-key")
         return comments.sync_all(conn, "test-key")
@@ -144,7 +145,7 @@ def test_comments_cost_one_unit_per_video_and_skip_videos_without_comments(tmp_p
         q["part"] == "snippet,replies" and q["textFormat"] == "plainText"
         for q in fake.comment_calls
     )
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     assert videos_quota(conn) == 3 + 2  # the video refresh, then the comments
     conn.close()
 
@@ -206,7 +207,7 @@ def test_a_failed_fetch_keeps_the_stored_comments_and_says_why(tmp_path, fake):
 def test_the_quota_budget_stops_the_comment_calls(tmp_path, fake):
     with make_client(tmp_path):
         add_channel(tmp_path, "Lore", LORE)
-        conn = connect(tmp_path / "viewflare.db")
+        conn = connect(database.URL)
         scheduler.videos.refresh_youtube_videos(conn, "test-key")
         used = videos_quota(conn)
         errors = comments.sync_all(conn, "test-key", budget=used)
@@ -238,7 +239,7 @@ def test_comment_item_wording():
 def test_the_hourly_refresh_also_fetches_comments(tmp_path, fake):
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
-        conn = connect(tmp_path / "viewflare.db")
+        conn = connect(database.URL)
         assert scheduler.run_once(conn, "test-key") is True
         conn.close()
         body = client.get("/api/comments").json()

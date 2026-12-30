@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import logging
-import sqlite3
 from datetime import UTC, datetime, timedelta
 from statistics import median
 from urllib.parse import urlencode
@@ -25,7 +24,7 @@ from urllib.parse import urlencode
 from viewflare.analytics import studio
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, Row, transaction
 from viewflare.core.vault import VaultError
 from viewflare.platforms import google
 
@@ -91,19 +90,20 @@ def fetch(token: str, start_date: str, end_date: str, video: str) -> list[list[f
     return sorted(points, key=lambda point: point[0])
 
 
-def _store(conn: sqlite3.Connection, account_id: int, video: str, points: list) -> None:
+def _store(conn: Connection, account_id: int, video: str, points: list) -> None:
     """Save a curve. An empty answer keeps the stored curve: Google sometimes answers
     nothing for a while, and that must not erase it."""
     with transaction(conn):
         conn.execute(
             "INSERT INTO retention_curves (account_id, video_platform_id, fetched_at, points) "
-            "VALUES (?, ?, ?, ?) ON CONFLICT (account_id, video_platform_id) DO UPDATE SET "
-            "fetched_at = excluded.fetched_at, points = coalesce(excluded.points, points)",
+            "VALUES (%s, %s, %s, %s) ON CONFLICT (account_id, video_platform_id) DO UPDATE SET "
+            "fetched_at = excluded.fetched_at, points = coalesce(excluded.points, "
+            "retention_curves.points)",
             (account_id, video, _iso(_now()), json.dumps(points) if len(points) > 1 else None),
         )
 
 
-def _due_videos(conn: sqlite3.Connection, account_id: int, end: str) -> list[sqlite3.Row]:
+def _due_videos(conn: Connection, account_id: int, end: str) -> list[Row]:
     """Videos to fetch now: never fetched first, then the newest; at most a batch."""
     now = _now()
     recent_before, old_before = _iso(now - studio.SYNC_EVERY), _iso(now - OLD_EVERY)
@@ -112,11 +112,11 @@ def _due_videos(conn: sqlite3.Connection, account_id: int, end: str) -> list[sql
         "SELECT videos.platform_id, videos.published_at FROM videos "
         "LEFT JOIN retention_curves r ON r.account_id = videos.account_id "
         "AND r.video_platform_id = videos.platform_id "
-        "WHERE videos.account_id = ? AND videos.removed_at IS NULL "
-        "AND substr(videos.published_at, 1, 10) <= ? "
+        "WHERE videos.account_id = %s AND videos.removed_at IS NULL "
+        "AND (videos.published_at AT TIME ZONE 'UTC')::date <= %s "
         "AND (r.fetched_at IS NULL "
-        "OR (videos.published_at >= ? AND r.fetched_at < ?) OR r.fetched_at < ?) "
-        "ORDER BY r.fetched_at IS NOT NULL, videos.published_at DESC LIMIT ?",
+        "OR (videos.published_at >= %s AND r.fetched_at < %s) OR r.fetched_at < %s) "
+        "ORDER BY r.fetched_at IS NOT NULL, videos.published_at DESC LIMIT %s",
         (account_id, end, young_since, recent_before, old_before, MAX_VIDEOS_PER_SYNC),
     ).fetchall()
 
@@ -127,11 +127,11 @@ def _start(published_at: str) -> str:
     return (datetime.fromisoformat(published_at[:10]) - timedelta(days=1)).date().isoformat()
 
 
-def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) -> None:
+def sync_account(conn: Connection, settings: Settings, account_id: int) -> None:
     """Fetch the retention curves of one connected account. Raises google.GoogleError."""
     vault = studio._require_configured(settings)
     row = conn.execute(
-        "SELECT * FROM google_connections WHERE account_id = ?", (account_id,)
+        "SELECT * FROM google_connections WHERE account_id = %s", (account_id,)
     ).fetchone()
     if row is None:
         return
@@ -156,17 +156,17 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
         _store(conn, account_id, video["platform_id"], points)
 
 
-def _record(conn: sqlite3.Connection, account_id: int, error: str | None) -> None:
+def _record(conn: Connection, account_id: int, error: str | None) -> None:
     with transaction(conn):
         conn.execute(
-            "INSERT INTO retention_syncs (account_id, synced_at, error) VALUES (?, ?, ?) "
+            "INSERT INTO retention_syncs (account_id, synced_at, error) VALUES (%s, %s, %s) "
             "ON CONFLICT (account_id) DO UPDATE SET error = excluded.error, "
-            "synced_at = coalesce(excluded.synced_at, synced_at)",
+            "synced_at = coalesce(excluded.synced_at, retention_syncs.synced_at)",
             (account_id, None if error else _iso(_now()), error),
         )
 
 
-def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = False) -> list[str]:
+def sync_all(conn: Connection, settings: Settings, *, force: bool = False) -> list[str]:
     """Sync every connected, active account whose channel keeps "Studio metrics" on.
 
     Returns the error messages of the accounts that failed; the others go on. Without
@@ -184,7 +184,8 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
         "FROM google_connections g JOIN accounts ON accounts.id = g.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         "LEFT JOIN retention_syncs r ON r.account_id = g.account_id "
-        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL"
+        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+        "ORDER BY accounts.id"
     ).fetchall():
         if row["channel_id"] in off or row["needs_reconnect"]:
             continue
@@ -197,7 +198,8 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
                 with transaction(conn):
                     conn.execute(
-                        "UPDATE google_connections SET needs_reconnect = 1 WHERE account_id = ?",
+                        "UPDATE google_connections SET needs_reconnect = true WHERE "
+                        "account_id = %s",
                         (row["id"],),
                     )
                 message = "Google no longer accepts this connection. Connect again."
@@ -229,17 +231,17 @@ def _curve(points_json: str | None, duration: int | None) -> dict | None:
     }
 
 
-def list_curves(conn: sqlite3.Connection, video_ids: list[int]) -> list[dict]:
+def list_curves(conn: Connection, video_ids: list[int]) -> list[dict]:
     """The channels of the given videos, with their state and each video's curve.
 
     `videos` maps a video's ViewFlare ID to its curve, or to None when Google has none yet;
     a video not fetched yet is missing. Reads the database only.
     """
-    marks = ",".join("?" * len(video_ids)) or "NULL"
+    marks = ",".join(["%s"] * len(video_ids)) or "NULL"
     rows = conn.execute(
         "SELECT videos.id AS video_id, videos.duration_seconds, channels.id AS channel_id, "
         "channels.name, g.account_id IS NOT NULL AS connected, "
-        "coalesce(g.needs_reconnect, 0) AS reconnect, s.synced_at, s.error, "
+        "coalesce(g.needs_reconnect, false) AS reconnect, s.synced_at, s.error, "
         "r.fetched_at, r.points FROM videos "
         "JOIN accounts ON accounts.id = videos.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "

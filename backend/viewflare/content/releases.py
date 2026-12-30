@@ -9,10 +9,10 @@ with nothing.
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import UTC, datetime, timedelta
 
 from viewflare.core import features, switch
+from viewflare.core.db import Connection
 
 CLOSE_WINDOW = timedelta(hours=3)
 # A video past its time but not yet seen as published stays "scheduled" this long: the next
@@ -30,26 +30,27 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _releases(conn: sqlite3.Connection, start: str, end: str, now: datetime) -> list[dict]:
+def _releases(conn: Connection, start: str, end: str, now: datetime) -> list[dict]:
     """Every release of the range, of the channels and networks on the calendar."""
     published = conn.execute(
         "SELECT videos.id, accounts.channel_id, channels.name AS channel_name, "
         "accounts.platform AS network, videos.title, videos.published_at AS at, "
-        "videos.thumbnail_url, videos.duration_seconds, videos.views, 0 AS scheduled "
+        "videos.thumbnail_url, videos.duration_seconds, videos.views, false AS scheduled "
         "FROM videos JOIN accounts ON accounts.id = videos.account_id "
         f"{_ACCOUNTS} AND videos.removed_at IS NULL "
-        "AND videos.published_at >= ? AND videos.published_at < ?",
+        "AND videos.published_at >= %s AND videos.published_at < %s ORDER BY videos.id",
         (start, end),
     ).fetchall()
     scheduled = conn.execute(
         "SELECT NULL AS id, accounts.channel_id, channels.name AS channel_name, "
         "accounts.platform AS network, s.title, s.publish_at AS at, s.thumbnail_url, "
-        "s.duration_seconds, NULL AS views, 1 AS scheduled "
+        "s.duration_seconds, NULL AS views, true AS scheduled "
         "FROM scheduled_videos s JOIN accounts ON accounts.id = s.account_id "
-        f"{_ACCOUNTS} AND s.publish_at >= ? AND s.publish_at < ? AND s.publish_at >= ? "
+        f"{_ACCOUNTS} AND s.publish_at >= %s AND s.publish_at < %s AND s.publish_at >= %s "
         # Once out, the video is in the list of published ones: never both.
         "AND NOT EXISTS (SELECT 1 FROM videos WHERE videos.account_id = s.account_id "
-        "AND videos.platform_id = s.platform_id AND videos.removed_at IS NULL)",
+        "AND videos.platform_id = s.platform_id AND videos.removed_at IS NULL) "
+        "ORDER BY s.account_id, s.platform_id",
         (start, end, _iso(now - OVERDUE)),
     ).fetchall()
     off_networks = switch.off_networks(conn)
@@ -84,7 +85,7 @@ def _mark_close(releases: list[dict], off: set[int]) -> None:
         release["close_to"] = sorted(names)
 
 
-def _sources(conn: sqlite3.Connection, channel_id: int | None, network: str | None) -> dict:
+def _sources(conn: Connection, channel_id: int | None, network: str | None) -> dict:
     """What the calendar may be missing for the chosen channels and network: channels whose
     scheduled videos need Google, and channels whose last refresh failed."""
     off_networks = switch.off_networks(conn)
@@ -101,7 +102,7 @@ def _sources(conn: sqlite3.Connection, channel_id: int | None, network: str | No
         "AS tiktok_error "
         "FROM accounts LEFT JOIN google_connections g ON g.account_id = accounts.id "
         "LEFT JOIN schedule_syncs s ON s.account_id = accounts.id "
-        f"{_ACCOUNTS} AND accounts.platform_id IS NOT NULL ORDER BY channels.name"
+        f"{_ACCOUNTS} AND accounts.platform_id IS NOT NULL ORDER BY channels.name, accounts.id"
     ):
         if (
             row["platform"] in off_networks
@@ -127,7 +128,7 @@ def _sources(conn: sqlite3.Connection, channel_id: int | None, network: str | No
 
 
 def build(
-    conn: sqlite3.Connection,
+    conn: Connection,
     start: datetime,
     end: datetime,
     channel_id: int | None = None,

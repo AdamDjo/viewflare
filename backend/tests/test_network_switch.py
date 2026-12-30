@@ -3,6 +3,7 @@
 import contextlib
 from datetime import timedelta
 
+import database
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
@@ -23,7 +24,8 @@ SECRET_KEY = Fernet.generate_key().decode()
 
 def make_settings(tmp_path) -> Settings:
     return Settings(
-        db_path=tmp_path / "viewflare.db",
+        database_url=database.URL,
+        data_dir=tmp_path,
         secret_key=SECRET_KEY,
         youtube_api_key="test-key",
         google_client_id="client",
@@ -60,13 +62,13 @@ def add_other(conn, channel: int, network: str) -> int:
     vault = Vault(SECRET_KEY)
     account = conn.execute(
         "INSERT INTO accounts (channel_id, platform, platform_id, handle, url) "
-        "VALUES (?, ?, ?, '@studio', '')",
+        "VALUES (%s, %s, %s, '@studio', '') RETURNING id",
         (channel, network, f"{network}-{channel}"),
-    ).lastrowid
+    ).fetchone()[0]
     now = int(NOW.timestamp())
     video = conn.execute(
         "INSERT INTO videos (account_id, platform_id, media_type, title, published_at, views, "
-        "synced_at) VALUES (?, ?, 'video', ?, ?, 40, ?)",
+        "synced_at) VALUES (%s, %s, 'video', %s, %s, 40, %s) RETURNING id",
         (
             account,
             f"{network}-post-{channel}",
@@ -74,23 +76,23 @@ def add_other(conn, channel: int, network: str) -> int:
             iso(NOW - timedelta(days=10)),
             iso(NOW),
         ),
-    ).lastrowid
+    ).fetchone()[0]
     conn.executemany(
-        "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (?, ?, ?)",
+        "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (%s, %s, %s)",
         [(video, now - 2 * DAY, 30), (video, now, 40)],
     )
     token = vault.encrypt("token")
     if network == "instagram":
         conn.execute(
             "INSERT INTO instagram_connections (account_id, access_token, connected_at) "
-            "VALUES (?, ?, ?)",
+            "VALUES (%s, %s, %s)",
             (account, token, iso(NOW)),
         )
     else:
         conn.execute(
             "INSERT INTO tiktok_connections (account_id, open_id, access_token, refresh_token, "
             "access_expires_at, refresh_expires_at, scope, connected_at) "
-            "VALUES (?, 'open', ?, ?, ?, ?, '', ?)",
+            "VALUES (%s, 'open', %s, %s, %s, %s, '', %s)",
             (account, token, token, now + DAY, now + 30 * DAY, iso(NOW)),
         )
     return account
@@ -100,19 +102,21 @@ def add_other(conn, channel: int, network: str) -> int:
 def app(tmp_path, calls):
     """ "Lore" has all three networks, "Insta" only Instagram."""
     with TestClient(create_app(make_settings(tmp_path)), base_url="http://localhost") as client:
-        conn = connect(tmp_path / "viewflare.db")
-        with conn:
+        conn = connect(database.URL)
+        with conn.transaction():
             lore = add_channel(conn, "Lore")
             account = conn.execute("SELECT id FROM accounts").fetchone()["id"]
             conn.execute(
                 "INSERT INTO google_connections (account_id, refresh_token, scope) "
-                "VALUES (?, ?, '')",
+                "VALUES (%s, %s, '')",
                 (account, Vault(SECRET_KEY).encrypt("refresh")),
             )
             conn.execute("UPDATE channels SET avatar_url = 'https://yt.example/a.jpg'")
             add_other(conn, lore, "instagram")
             add_other(conn, lore, "tiktok")
-            insta = conn.execute("INSERT INTO channels (name) VALUES ('Insta')").lastrowid
+            insta = conn.execute(
+                "INSERT INTO channels (name) VALUES ('Insta') RETURNING id"
+            ).fetchone()[0]
             add_other(conn, insta, "instagram")
         yield client, conn, lore, insta
         conn.close()
@@ -124,11 +128,11 @@ def turn(client, network: str, on: bool):
 
 def refresh_everything(client, tmp_path) -> None:
     """The hourly tick and every manual or page-load request that could reach a network."""
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         conn.execute("DELETE FROM job_runs")
     conn.close()
-    scheduler.AutoRefresh(tmp_path / "viewflare.db", settings=make_settings(tmp_path)).tick()
+    scheduler.AutoRefresh(database.URL, settings=make_settings(tmp_path)).tick()
     with contextlib.suppress(AssertionError):  # the fake sender, when YouTube is on
         client.post("/api/videos/refresh")
     for path in ("overview", "videos", "filter-channels", "channels", "connections", "summary"):
@@ -249,8 +253,8 @@ def test_turning_a_network_back_on_restores_everything(app, tmp_path):
     counts = stored(conn)
     for network in ("youtube", "instagram"):
         turn(client, network, False)
-    with conn:
-        conn.execute("INSERT INTO job_runs (job, started_at) VALUES ('videos', ?)", (iso(NOW),))
+    with conn.transaction():
+        conn.execute("INSERT INTO job_runs (job, started_at) VALUES ('videos', %s)", (iso(NOW),))
 
     for network in ("youtube", "instagram"):
         assert turn(client, network, True).status_code == 200
@@ -317,7 +321,7 @@ def test_discord_leaves_out_a_channel_whose_networks_are_all_off(app):
     assert names() == ["Lore", "Insta"]
     turn(client, "instagram", False)
     assert names() == ["Lore"]
-    with conn:  # its unread emails are still worth telling
+    with conn.transaction():  # its unread emails are still worth telling
         conn.execute(
             "UPDATE channels SET email_alias = 'a@example.com', emails_unread = 2 "
             "WHERE name = 'Insta'"
@@ -342,15 +346,15 @@ def test_the_time_off_is_a_gap_not_a_drop(app, tmp_path):
     percentage, rise or fall is drawn from it."""
     client, conn, lore, _ = app
     now = int(NOW.timestamp())
-    with conn:
+    with conn.transaction():
         conn.execute("DELETE FROM video_snapshots")
         conn.execute(
-            "UPDATE videos SET views_24h = NULL, rising = 0, score = NULL, published_at = ?",
+            "UPDATE videos SET views_24h = NULL, rising = false, score = NULL, published_at = %s",
             (iso(NOW - timedelta(days=90)),),
         )
         for row in conn.execute("SELECT id FROM videos").fetchall():
             conn.executemany(
-                "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (?, ?, ?)",
+                "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (%s, %s, %s)",
                 [
                     *[(row["id"], now - (60 - n) * DAY, n) for n in range(31)],
                     (row["id"], now - HOUR, 30),

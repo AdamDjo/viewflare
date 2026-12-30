@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
+import database
 import test_studio
 
 from viewflare.analytics import traffic
@@ -12,7 +13,7 @@ fake_google = test_studio.fake_google
 
 
 def _sync(tmp_path, **kwargs) -> list[str]:
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     try:
         return traffic.sync_all(conn, test_studio.settings_for(tmp_path), **kwargs)
     finally:
@@ -74,10 +75,10 @@ def test_old_videos_are_fetched_again_after_a_week(client, fake_google, tmp_path
     channel, account = test_studio.seed(tmp_path)
     test_studio.sign_in(client, channel)
     _sync(tmp_path)
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     week_ago = (datetime.now(UTC) - timedelta(days=8)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    with conn:
-        conn.execute("UPDATE traffic_fetches SET fetched_at = ?", (week_ago,))
+    with conn.transaction():
+        conn.execute("UPDATE traffic_fetches SET fetched_at = %s", (week_ago,))
     conn.close()
     fake_google.traffic_queries.clear()
     _sync(tmp_path, force=True)
@@ -86,10 +87,10 @@ def test_old_videos_are_fetched_again_after_a_week(client, fake_google, tmp_path
 
 def test_a_video_released_today_is_not_asked_yet(client, fake_google, tmp_path):
     channel, account = test_studio.seed(tmp_path)
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     today = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    with conn:
-        conn.execute("UPDATE videos SET published_at = ? WHERE platform_id = 'v2'", (today,))
+    with conn.transaction():
+        conn.execute("UPDATE videos SET published_at = %s WHERE platform_id = 'v2'", (today,))
     conn.close()
     test_studio.sign_in(client, channel)
     _sync(tmp_path)

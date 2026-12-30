@@ -7,8 +7,9 @@ are not in any API, so these are ViewFlare's estimate: YouTube Studio decides.
 from __future__ import annotations
 
 import math
-import sqlite3
 from datetime import date, timedelta
+
+from viewflare.core.db import Connection
 
 # Checked on 2026-12-24.
 SOURCES = {
@@ -39,10 +40,10 @@ def full_thresholds(day: date) -> dict:
 
 
 def _marks(values: list) -> str:
-    return ", ".join("?" * len(values))
+    return ", ".join(["%s"] * len(values))
 
 
-def _figures(conn: sqlite3.Connection, accounts: list[int], today: date) -> dict:
+def _figures(conn: Connection, accounts: list[int], today: date) -> dict:
     """What is known today. None where it is not."""
     marks = _marks(accounts)
     subscribers = [
@@ -52,7 +53,7 @@ def _figures(conn: sqlite3.Connection, accounts: list[int], today: date) -> dict
     since = (today - timedelta(days=UPLOAD_DAYS)).isoformat()
     uploads = conn.execute(
         f"SELECT COUNT(*) FROM videos WHERE account_id IN ({marks}) "
-        "AND removed_at IS NULL AND published_at >= ?",
+        "AND removed_at IS NULL AND published_at >= %s",
         [*accounts, since],
     ).fetchone()[0]
     watched = conn.execute(
@@ -69,7 +70,7 @@ def _figures(conn: sqlite3.Connection, accounts: list[int], today: date) -> dict
     }
 
 
-def _rates(conn: sqlite3.Connection, accounts: list[int], end: date) -> dict | None:
+def _rates(conn: Connection, accounts: list[int], end: date) -> dict | None:
     """Net subscribers and long-video hours per day over the last GROWTH_DAYS days Google
     knows about. None while the history is shorter than that."""
     marks = _marks(accounts)
@@ -84,7 +85,7 @@ def _rates(conn: sqlite3.Connection, accounts: list[int], end: date) -> dict | N
     row = conn.execute(
         "SELECT SUM(subscribers_gained) - SUM(subscribers_lost), "
         "SUM(CASE WHEN format = 'video' THEN watch_minutes END) FROM channel_analytics_days "
-        f"WHERE account_id IN ({marks}) AND day BETWEEN ? AND ?",
+        f"WHERE account_id IN ({marks}) AND day BETWEEN %s AND %s",
         [*accounts, start, end.isoformat()],
     ).fetchone()
     gained = row[0]
@@ -140,7 +141,7 @@ def _date(have: dict, key: str, rates: dict | None, today: date) -> str | None:
 
 
 def progress(
-    conn: sqlite3.Connection,
+    conn: Connection,
     accounts: list[int],
     today: date,
     through: date | None,

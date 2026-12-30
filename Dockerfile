@@ -23,7 +23,7 @@ RUN useradd --system --uid 10001 --user-group viewflare \
 COPY --from=package /opt/venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
-    VIEWFLARE_DB_PATH=/data/viewflare.db
+    VIEWFLARE_DATA_DIR=/data
 WORKDIR /app
 USER viewflare
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=2s \

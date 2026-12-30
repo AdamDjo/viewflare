@@ -37,14 +37,20 @@ jobs:
     timeout-minutes: 20
     env:
       BASE: http://127.0.0.1:8000
+      # A throwaway password for the database of this job.
+      POSTGRES_PASSWORD: ci-only-password
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Start with no .env
+      - name: Refuses to start without a database password
         run: |
           test ! -e .env
+          ! POSTGRES_PASSWORD= docker compose config --quiet
+
+      - name: Start with no .env
+        run: |
           docker compose up --build --wait --wait-timeout 120
 
       - name: Interface and health answer
@@ -58,6 +64,8 @@ jobs:
       - name: Reachable from this computer only, foreign hosts refused
         run: |
           test "$(docker compose port viewflare 8000)" = "127.0.0.1:8000"
+          published='{{range $port, $to := .NetworkSettings.Ports}}{{if $to}}{{$port}}{{end}}{{end}}'
+          test -z "$(docker inspect -f "$published" "$(docker compose ps -q db)")"
           status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
           test "$(status "$BASE/api/connections")" = 200
           test "$(status -H 'Host: evil.example' "$BASE/api/connections")" = 403
@@ -85,19 +93,28 @@ jobs:
 
       - name: Backup and restore, as written in the README
         run: |
-          docker compose stop
-          docker compose cp viewflare:/data/. ../viewflare-backup
-          docker compose start
+          mkdir ../viewflare-backup
+          docker compose exec -T db pg_dump -U viewflare -d viewflare -Fc -f /tmp/viewflare.dump
+          docker compose cp db:/tmp/viewflare.dump ../viewflare-backup/viewflare.dump
+          docker compose cp viewflare:/data/secret.key ../viewflare-backup/secret.key
+          docker compose exec -T db rm /tmp/viewflare.dump
           docker compose down -v
-          docker compose create
-          docker compose run --rm --no-deps --user root -v ../viewflare-backup:/backup:ro viewflare sh -c "test -f /backup/viewflare.db && find /data -mindepth 1 -delete && cp -a /backup/. /data/ && chown -R viewflare:viewflare /data && chmod -R go-rwx /data"
+          docker compose up -d --wait --wait-timeout 120
+          test "$(curl -fsS "$BASE/api/channels" | grep -c 'Kept channel')" = 0
+          docker compose stop viewflare
+          docker compose cp ../viewflare-backup/viewflare.dump db:/tmp/viewflare.dump
+          docker compose exec -T db dropdb -U viewflare --force viewflare
+          docker compose exec -T db createdb -U viewflare viewflare
+          docker compose exec -T db pg_restore -U viewflare -d viewflare --single-transaction --exit-on-error /tmp/viewflare.dump
+          docker compose exec -T db rm /tmp/viewflare.dump
+          docker compose run --rm --no-deps --user root -v ../viewflare-backup:/backup:ro viewflare sh -c "cp /backup/secret.key /data/secret.key && chown viewflare:viewflare /data/secret.key && chmod 600 /data/secret.key"
           docker compose up -d --wait --wait-timeout 60
           curl -fsS "$BASE/api/channels" | grep -q 'Kept channel'
           test "$(docker compose exec -T viewflare sha256sum /data/secret.key | cut -d' ' -f1)" = "$KEY"
 
       - name: A .env changes the port, never where the data is
         run: |
-          printf 'VIEWFLARE_PORT=9000\nVIEWFLARE_HOST=127.0.0.1\nVIEWFLARE_DB_PATH=data/other.db\n' > .env
+          printf 'VIEWFLARE_PORT=9000\nVIEWFLARE_HOST=127.0.0.1\nVIEWFLARE_DATABASE_URL=postgresql://nobody@nowhere/other\n' > .env
           docker compose up -d --wait --wait-timeout 60
           test "$(docker compose port viewflare 9000)" = "127.0.0.1:9000"
           curl -fsS http://127.0.0.1:9000/api/channels | grep -q 'Kept channel'

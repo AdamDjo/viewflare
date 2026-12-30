@@ -5,6 +5,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
+import database
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
@@ -103,7 +104,9 @@ def fake(monkeypatch) -> FakeInstagram:
 
 @pytest.fixture
 def settings(tmp_path) -> Settings:
-    return Settings(db_path=tmp_path / "viewflare.db", secret_key=Fernet.generate_key().decode())
+    return Settings(
+        database_url=database.URL, data_dir=tmp_path, secret_key=Fernet.generate_key().decode()
+    )
 
 
 @pytest.fixture
@@ -114,17 +117,19 @@ def client(settings):
 
 @pytest.fixture
 def conn(client, settings):
-    conn = connect(settings.db_path)
+    conn = connect(settings.database_url)
     yield conn
     conn.close()
 
 
 def channel_with(conn, name: str = "A", handle: str | None = "@studio") -> int:
-    with conn:
-        channel = conn.execute("INSERT INTO channels (name) VALUES (?)", (name,)).lastrowid
+    with conn.transaction():
+        channel = conn.execute(
+            "INSERT INTO channels (name) VALUES (%s) RETURNING id", (name,)
+        ).fetchone()[0]
         if handle:
             conn.execute(
-                "INSERT INTO accounts (channel_id, platform, handle) VALUES (?, 'instagram', ?)",
+                "INSERT INTO accounts (channel_id, platform, handle) VALUES (%s, 'instagram', %s)",
                 (channel, handle),
             )
     return channel
@@ -306,7 +311,7 @@ def test_no_figure_for_any_post_is_said(client, conn, fake, settings):
     # Still said at the next refresh, when no post is due again.
     assert instagram.sync_all(conn, settings) == [instagram.NO_FIGURES]
     del fake.errors["insights"]
-    with conn:
+    with conn.transaction():
         conn.execute("UPDATE videos SET insights_at = NULL")
     assert instagram.sync_all(conn, settings) == []
 
@@ -381,8 +386,8 @@ def test_figures_of_old_posts_are_asked_once_a_day(client, conn, fake, settings)
     link(client, channel_with(conn))
     instagram.sync_all(conn, settings)
     assert fake.calls.count("/m1/insights") == 1
-    with conn:
-        conn.execute("UPDATE videos SET insights_at = ?", (iso(NOW - timedelta(hours=2)),))
+    with conn.transaction():
+        conn.execute("UPDATE videos SET insights_at = %s", (iso(NOW - timedelta(hours=2)),))
     instagram.sync_all(conn, settings)
     assert fake.calls.count("/m1/insights") == 2  # two days old
     assert fake.calls.count("/m2/insights") == 1  # twenty days old
@@ -428,9 +433,9 @@ def test_a_paused_channel_is_not_due_over_and_over(client, conn, fake):
     client.patch(f"/api/channels/{channel}/features", json={"features": {"video_stats": False}})
     link(client, channel)
     assert account_of(client, channel)["instagram"]["paused"] is True
-    with conn:
+    with conn.transaction():
         conn.execute(
-            "INSERT INTO job_runs (job, started_at) VALUES ('instagram', ?)",
+            "INSERT INTO job_runs (job, started_at) VALUES ('instagram', %s)",
             (iso(datetime.now(UTC)),),
         )
     assert not instagram.is_due(conn, datetime.now(UTC))
@@ -447,9 +452,9 @@ def test_a_pasted_link_finds_the_connected_account(client, conn, fake):
 def test_the_hourly_job_needs_no_youtube_key(client, conn, fake, settings):
     channel = channel_with(conn)
     link(client, channel)
-    with conn:
+    with conn.transaction():
         conn.execute("UPDATE instagram_connections SET synced_at = NULL, error = NULL")
-    scheduler.AutoRefresh(settings.db_path, "", settings).tick()
+    scheduler.AutoRefresh(settings.database_url, "", settings).tick()
     assert account_of(client, channel)["instagram"]["synced_at"] is not None
     run = conn.execute("SELECT ok FROM job_runs WHERE job = 'instagram'").fetchone()
     assert run["ok"] == 1
@@ -507,15 +512,16 @@ def existing_pages(client, video_ids: list[int]) -> dict:
 
 
 def test_instagram_posts_change_nothing_on_the_existing_pages(client, conn, fake, settings):
-    with conn:
+    with conn.transaction():
         channel = add_channel(conn, "A")
         conn.execute(
-            "INSERT INTO accounts (channel_id, platform, handle) VALUES (?, 'instagram', ?)",
+            "INSERT INTO accounts (channel_id, platform, handle) VALUES (%s, 'instagram', %s)",
             (channel, "@studio"),
         )
         # A finished YouTube run, so no answer depends on the time of the question.
         conn.execute(
-            "INSERT INTO job_runs (job, started_at, finished_at, ok) VALUES ('videos', ?, ?, 1)",
+            "INSERT INTO job_runs (job, started_at, finished_at, ok) "
+            "VALUES ('videos', %s, %s, true)",
             (iso(NOW), iso(NOW)),
         )
     # IDs the new posts will get, asked about before they exist too.

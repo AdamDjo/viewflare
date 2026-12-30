@@ -18,7 +18,6 @@ import contextlib
 import imaplib
 import logging
 import re
-import sqlite3
 import ssl
 import threading
 import time
@@ -31,7 +30,7 @@ from email.utils import getaddresses, parsedate_to_datetime
 
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, transaction
 
 FEATURE = "unread_emails"
 JOB = "emails"
@@ -217,7 +216,7 @@ def list_unread(
     }
 
 
-def _channels(conn: sqlite3.Connection) -> list[dict]:
+def _channels(conn: Connection) -> list[dict]:
     """Active channels, each with its alias (lowercase) and why its emails are not read."""
     off = features.disabled_channels(conn, FEATURE)
     channels = []
@@ -231,12 +230,12 @@ def _channels(conn: sqlite3.Connection) -> list[dict]:
     return channels
 
 
-def _store_counts(conn: sqlite3.Connection, counts: Counter, channels: list[dict]) -> None:
+def _store_counts(conn: Connection, counts: Counter, channels: list[dict]) -> None:
     now = _iso(datetime.now(UTC))
     with transaction(conn):
         conn.executemany(
-            "UPDATE channels SET emails_unread = ?, emails_checked_at = ? WHERE id = ? "
-            "AND lower(trim(email_alias)) = ?",  # not if the address changed meanwhile
+            "UPDATE channels SET emails_unread = %s, emails_checked_at = %s WHERE id = %s "
+            "AND lower(trim(email_alias)) = %s",  # not if the address changed meanwhile
             [
                 (counts[c["alias"]], now, c["id"], c["alias"])
                 for c in channels
@@ -274,7 +273,7 @@ class Reader:
             return True, result
 
 
-def inbox(conn: sqlite3.Connection, settings: Settings, reader: Reader, client_class=None) -> dict:
+def inbox(conn: Connection, settings: Settings, reader: Reader, client_class=None) -> dict:
     """The unread emails of every active channel, newest first, and why some are missing."""
     channels = _channels(conn)
     aliases = {c["alias"] for c in channels if c["state"] == "ok"}
@@ -313,7 +312,7 @@ def inbox(conn: sqlite3.Connection, settings: Settings, reader: Reader, client_c
     }
 
 
-def stored_unread(conn: sqlite3.Connection, settings: Settings) -> int | None:
+def stored_unread(conn: Connection, settings: Settings) -> int | None:
     """Unread emails at the last read, over the channels that are counted; None if unknown."""
     if not settings.imap_configured:
         return None
@@ -325,7 +324,7 @@ def stored_unread(conn: sqlite3.Connection, settings: Settings) -> int | None:
     return sum(known) if known else None
 
 
-def sync_all(conn: sqlite3.Connection, settings: Settings, client_class=None) -> bool:
+def sync_all(conn: Connection, settings: Settings, client_class=None) -> bool:
     """Count the unread emails of every active channel that has an alias and the feature on.
 
     False when nothing was needed (no mailbox set up, or no channel to look at); True after
@@ -353,25 +352,25 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, client_class=None) ->
     now = _iso(datetime.now(UTC))
     with transaction(conn):
         conn.executemany(
-            "UPDATE channels SET emails_unread = ?, emails_checked_at = ? WHERE id = ?",
+            "UPDATE channels SET emails_unread = %s, emails_checked_at = %s WHERE id = %s",
             [(counts[alias], now, channel_id) for channel_id, alias in channels.items()],
         )
     return True
 
 
-def last_run(conn: sqlite3.Connection) -> dict | None:
+def last_run(conn: Connection) -> dict | None:
     row = conn.execute(
-        "SELECT started_at, finished_at, ok, message FROM job_runs WHERE job = ?", (JOB,)
+        "SELECT started_at, finished_at, ok, message FROM job_runs WHERE job = %s", (JOB,)
     ).fetchone()
     return None if row is None else dict(row)
 
 
-def forget_last_run(conn: sqlite3.Connection) -> None:
+def forget_last_run(conn: Connection) -> None:
     """Read the mailbox again soon, and drop an old error. Runs in the caller's transaction."""
-    conn.execute("DELETE FROM job_runs WHERE job = ?", (JOB,))
+    conn.execute("DELETE FROM job_runs WHERE job = %s", (JOB,))
 
 
-def is_due(conn: sqlite3.Connection, now: datetime | None = None) -> bool:
+def is_due(conn: Connection, now: datetime | None = None) -> bool:
     now = now or datetime.now(UTC)
     run = last_run(conn)
     if run is None:
@@ -381,13 +380,15 @@ def is_due(conn: sqlite3.Connection, now: datetime | None = None) -> bool:
     return started + INTERVAL <= now or started > now + INTERVAL
 
 
-def run_once(conn: sqlite3.Connection, settings: Settings) -> None:
+def run_once(conn: Connection, settings: Settings) -> None:
     """Read the mailbox now and record the run like the other jobs. Silent when not set up."""
     if not settings.imap_configured:
         return
     with transaction(conn):
         conn.execute(
-            "INSERT OR REPLACE INTO job_runs (job, started_at) VALUES (?, ?)",
+            "INSERT INTO job_runs (job, started_at) VALUES (%s, %s) "
+            "ON CONFLICT (job) DO UPDATE SET started_at = excluded.started_at, "
+            "finished_at = NULL, ok = NULL, message = NULL",
             (JOB, _iso(datetime.now(UTC))),
         )
     try:
@@ -400,6 +401,6 @@ def run_once(conn: sqlite3.Connection, settings: Settings) -> None:
         ok, message = False, f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
     with transaction(conn):
         conn.execute(
-            "UPDATE job_runs SET finished_at = ?, ok = ?, message = ? WHERE job = ?",
+            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE job = %s",
             (_iso(datetime.now(UTC)), ok, message, JOB),
         )

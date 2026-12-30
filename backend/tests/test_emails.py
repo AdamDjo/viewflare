@@ -2,6 +2,7 @@
 
 import imaplib
 
+import database
 import pytest
 from test_videos import add_channel
 
@@ -69,24 +70,24 @@ def fake_imap():
 
 
 def setup_channels(tmp_path):
-    init_db(tmp_path / "viewflare.db")
+    init_db(database.URL)
     lore = add_channel(tmp_path, "Lore", "UC1")
     raid = add_channel(tmp_path, "Raid", "UC2")
     plain = add_channel(tmp_path, "Plain", "UC3")
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         conn.execute(
-            "UPDATE channels SET email_alias = 'Lore.Media@example.com' WHERE id = ?", (lore,)
+            "UPDATE channels SET email_alias = 'Lore.Media@example.com' WHERE id = %s", (lore,)
         )
         conn.execute(
-            "UPDATE channels SET email_alias = 'raid.media@example.com' WHERE id = ?", (raid,)
+            "UPDATE channels SET email_alias = 'raid.media@example.com' WHERE id = %s", (raid,)
         )
     return conn, lore, raid, plain
 
 
 def unread(conn, channel_id):
     return conn.execute(
-        "SELECT emails_unread FROM channels WHERE id = ?", (channel_id,)
+        "SELECT emails_unread FROM channels WHERE id = %s", (channel_id,)
     ).fetchone()[0]
 
 
@@ -142,7 +143,7 @@ def test_a_failed_sign_in_is_recorded_without_the_password(tmp_path, fake_imap):
 
 def test_a_channel_with_the_feature_off_is_left_out(tmp_path, fake_imap):
     conn, lore, raid, _ = setup_channels(tmp_path)
-    with conn:
+    with conn.transaction():
         features.set_enabled(conn, lore, {emails.FEATURE: False})
     fake_imap.inbox = [message(To="lore.media@example.com"), message(To="raid.media@example.com")]
     emails.sync_all(conn, SETTINGS, fake_imap)
@@ -162,8 +163,8 @@ def test_a_removed_alias_clears_the_count(tmp_path, fake_imap):
     conn, lore, *_ = setup_channels(tmp_path)
     fake_imap.inbox = [message(To="lore.media@example.com")]
     emails.sync_all(conn, SETTINGS, fake_imap)
-    with conn:
-        conn.execute("UPDATE channels SET email_alias = NULL WHERE id = ?", (lore,))
+    with conn.transaction():
+        conn.execute("UPDATE channels SET email_alias = NULL WHERE id = %s", (lore,))
     emails.sync_all(conn, SETTINGS, fake_imap)
     assert unread(conn, lore) is None
 

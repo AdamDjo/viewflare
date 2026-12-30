@@ -2,9 +2,9 @@
 
 import json
 import os
-import sqlite3
 import stat
 
+import database
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
@@ -54,7 +54,7 @@ def no_cooldown(monkeypatch):
 
 
 def make_client(tmp_path, **overrides):
-    settings = Settings(db_path=tmp_path / "data" / "viewflare.db", **overrides)
+    settings = Settings(database_url=database.URL, data_dir=tmp_path / "data", **overrides)
     return TestClient(create_app(settings), base_url="http://localhost")
 
 
@@ -97,7 +97,7 @@ def test_env_key_wins_and_no_file_is_created(tmp_path):
     with make_client(tmp_path, secret_key=ENV_KEY) as client:
         client.put("/api/connections/google", json={"client_id": "a", "client_secret": "b"})
     assert not (tmp_path / "data" / KEY_FILE_NAME).exists()
-    conn = connect(tmp_path / "data" / "viewflare.db")
+    conn = connect(database.URL)
     stored = conn.execute("SELECT value FROM app_settings WHERE key = 'google_client_secret'")
     assert Vault(ENV_KEY).decrypt(stored.fetchone()[0]) == "b"
 
@@ -117,11 +117,7 @@ def test_secrets_are_encrypted_in_the_database(client, tmp_path):
     client.put(
         "/api/connections/google", json={"client_id": CLIENT_ID, "client_secret": CLIENT_SECRET}
     )
-    rows = dict(
-        sqlite3.connect(tmp_path / "data" / "viewflare.db").execute(
-            "SELECT key, value FROM app_settings"
-        )
-    )
+    rows = dict(connect(database.URL).execute("SELECT key, value FROM app_settings"))
     assert rows["google_client_id"] == CLIENT_ID  # not a secret
     assert CLIENT_SECRET not in rows["google_client_secret"]
 
@@ -162,20 +158,21 @@ def test_nothing_set_up_by_default(client):
 def test_saved_values_are_used_without_a_restart(tmp_path):
     with make_client(tmp_path) as client:
         client.put("/api/connections/google", json={"client_id": "a", "client_secret": "b"})
-        conn = connect(tmp_path / "data" / "viewflare.db")
+        conn = connect(database.URL)
         settings = connections.effective(conn, client.app.state.settings)
     assert settings.google_configured and settings.google_client_id == "a"
 
 
 def test_env_values_win_over_saved_ones(tmp_path):
     settings = Settings(
-        db_path=tmp_path / "viewflare.db",
+        database_url=database.URL,
+        data_dir=tmp_path,
         secret_key=ENV_KEY,
         google_client_id="env-id",
         google_client_secret="env-secret",
     )
-    init_db(settings.db_path)
-    conn = connect(settings.db_path)
+    init_db(settings.database_url)
+    conn = connect(settings.database_url)
     connections.save(conn, settings, {"google_client_id": "x", "google_client_secret": "y"})
     now = connections.effective(conn, settings)
     assert (now.google_client_id, now.google_client_secret) == ("env-id", "env-secret")
@@ -207,11 +204,11 @@ def test_values_set_in_env_cannot_be_changed_from_the_app(tmp_path, check):
 
 
 def test_a_changed_key_makes_saved_secrets_unreadable_not_fatal(tmp_path):
-    settings = Settings(db_path=tmp_path / "viewflare.db", secret_key=ENV_KEY)
-    init_db(settings.db_path)
-    conn = connect(settings.db_path)
+    settings = Settings(database_url=database.URL, data_dir=tmp_path, secret_key=ENV_KEY)
+    init_db(settings.database_url)
+    conn = connect(settings.database_url)
     connections.save(conn, settings, {"google_client_id": "a", "google_client_secret": "b"})
-    other = Settings(db_path=settings.db_path, secret_key=Fernet.generate_key().decode())
+    other = Settings(database_url=settings.database_url, secret_key=Fernet.generate_key().decode())
     assert not connections.effective(conn, other).google_configured
 
 
@@ -225,9 +222,7 @@ def test_the_scheduler_picks_up_a_mailbox_set_up_later(tmp_path, check, monkeypa
     seen = []
     monkeypatch.setattr(emails, "run_once", lambda conn, settings: seen.append(settings))
     with make_client(tmp_path) as client:
-        refresher = scheduler.AutoRefresh(
-            tmp_path / "data" / "viewflare.db", "", client.app.state.settings
-        )
+        refresher = scheduler.AutoRefresh(database.URL, "", client.app.state.settings)
         refresher.tick()
         assert seen == []
         client.post(
@@ -392,11 +387,12 @@ def test_the_test_error_never_holds_the_password():
 
 def test_a_failed_mailbox_run_shows_as_an_error(client, check):
     client.post("/api/connections/mailbox", json={"user": "me@hostinger.com", "password": PASSWORD})
-    conn = connect(client.app.state.settings.db_path)
-    with conn:
+    conn = connect(client.app.state.settings.database_url)
+    with conn.transaction():
         conn.execute(
             "INSERT INTO job_runs (job, started_at, finished_at, ok, message) "
-            "VALUES ('emails', 'a', 'b', 0, 'The mailbox refused the sign-in or the request.')"
+            "VALUES ('emails', '2026-01-01T00:00:00Z', '2026-01-01T00:01:00Z', false, "
+            "'The mailbox refused the sign-in or the request.')"
         )
     mailbox = client.get("/api/connections").json()["mailbox"]
     assert mailbox["state"] == "error" and "refused" in mailbox["error"]
@@ -502,7 +498,7 @@ def key_check(monkeypatch):
 
 
 def usage(tmp_path):
-    conn = connect(tmp_path / "data" / "viewflare.db")
+    conn = connect(database.URL)
     row = conn.execute("SELECT SUM(units) FROM api_usage WHERE platform = 'youtube'").fetchone()
     return row[0] or 0
 
@@ -519,7 +515,7 @@ def test_a_working_key_is_tested_counted_and_saved_encrypted(client, key_check, 
     assert len(key_check["calls"]) == 1 and key_check["calls"][0][1] == YT_KEY
     assert YT_KEY not in key_check["calls"][0][0]  # sent in a header, not in the address
     assert usage(tmp_path) == 1
-    stored = sqlite3.connect(tmp_path / "data" / "viewflare.db").execute(
+    stored = connect(database.URL).execute(
         "SELECT value FROM app_settings WHERE key = 'youtube_api_key'"
     )
     assert YT_KEY not in stored.fetchone()[0]
@@ -553,7 +549,7 @@ def test_env_key_wins_and_cannot_be_replaced(tmp_path, key_check):
 def test_the_saved_key_is_used_without_a_restart(tmp_path, key_check):
     with make_client(tmp_path) as client:
         client.put("/api/connections/youtube", json={"api_key": YT_KEY})
-        conn = connect(tmp_path / "data" / "viewflare.db")
+        conn = connect(database.URL)
         assert connections.effective(conn, client.app.state.settings).youtube_api_key == YT_KEY
 
 
@@ -561,9 +557,7 @@ def test_the_scheduler_refreshes_with_a_key_saved_later(tmp_path, key_check, mon
     seen = []
     monkeypatch.setattr(scheduler, "run_once", lambda conn, key, settings: seen.append(key))
     with make_client(tmp_path) as client:
-        refresher = scheduler.AutoRefresh(
-            tmp_path / "data" / "viewflare.db", "", client.app.state.settings
-        )
+        refresher = scheduler.AutoRefresh(database.URL, "", client.app.state.settings)
         refresher.tick()
         assert seen == []
         client.put("/api/connections/youtube", json={"api_key": YT_KEY})
@@ -648,7 +642,7 @@ def test_key_tests_are_spaced_out(tmp_path, key_check, monkeypatch):
 def test_no_test_when_the_daily_quota_is_used_up(client, key_check):
     from viewflare.content import videos
 
-    conn = connect(client.app.state.settings.db_path)
+    conn = connect(client.app.state.settings.database_url)
     videos.record_usage(conn, videos.DAILY_QUOTA)
     answer = client.put("/api/connections/youtube", json={"api_key": YT_KEY})
     assert answer.status_code == 429 and not key_check["calls"]
@@ -665,23 +659,23 @@ def test_a_key_with_odd_characters_is_refused_before_any_call(client, key_check)
 
 def add_channel(tmp_path, name, platform_id="UC1", *, archived=False, connected=None):
     """A channel with a YouTube account; `connected` None, False (broken) or True."""
-    conn = connect(tmp_path / "data" / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         channel = conn.execute(
-            "INSERT INTO channels (name, archived_at) VALUES (?, ?)",
+            "INSERT INTO channels (name, archived_at) VALUES (%s, %s) RETURNING id",
             (name, "2026-01-01" if archived else None),
-        ).lastrowid
+        ).fetchone()[0]
         account = conn.execute(
             "INSERT INTO accounts (channel_id, platform, platform_id, handle) "
-            "VALUES (?, 'youtube', ?, '@x')",
+            "VALUES (%s, 'youtube', %s, '@x') RETURNING id",
             (channel, platform_id),
-        ).lastrowid
+        ).fetchone()[0]
         if connected is not None:
             conn.execute(
                 "INSERT INTO google_connections "
                 "(account_id, refresh_token, scope, needs_reconnect) "
-                "VALUES (?, 'x', 's', ?)",
-                (account, int(not connected)),
+                "VALUES (%s, 'x', 's', %s)",
+                (account, not connected),
             )
     return channel
 
@@ -692,9 +686,9 @@ def states(client):
 
 
 def test_each_channel_is_listed_with_its_state(client):
-    a = add_channel(client.app.state.settings.db_path.parent.parent, "A", "UC1", connected=True)
-    b = add_channel(client.app.state.settings.db_path.parent.parent, "B", "UC2")
-    c = add_channel(client.app.state.settings.db_path.parent.parent, "C", "UC3", connected=False)
+    a = add_channel(client.app.state.settings.data_dir.parent, "A", "UC1", connected=True)
+    b = add_channel(client.app.state.settings.data_dir.parent, "B", "UC2")
+    c = add_channel(client.app.state.settings.data_dir.parent, "C", "UC3", connected=False)
     channels, _ = states(client)
     assert [(x["id"], x["connected"], x["needs_reconnect"]) for x in channels] == [
         (a, True, False),
@@ -704,20 +698,20 @@ def test_each_channel_is_listed_with_its_state(client):
 
 
 def test_archived_and_unknown_channels_are_left_out(client):
-    root = client.app.state.settings.db_path.parent.parent
+    root = client.app.state.settings.data_dir.parent
     add_channel(root, "Old", "UC1", archived=True)
     add_channel(root, "Pending", None)
     assert states(client)[0] == []
 
 
 def test_last_step_needs_google_and_every_channel(client):
-    root = client.app.state.settings.db_path.parent.parent
+    root = client.app.state.settings.data_dir.parent
     add_channel(root, "A", "UC1", connected=True)
     add_channel(root, "B", "UC2")
     client.post("/api/connections/google/file", content=client_file())
     assert states(client)[1] == {"id": "channels", "done": False}
-    conn = connect(client.app.state.settings.db_path)
-    with conn:
+    conn = connect(client.app.state.settings.database_url)
+    with conn.transaction():
         conn.execute(
             "INSERT INTO google_connections (account_id, refresh_token, scope) "
             "SELECT id, 'x', 's' FROM accounts WHERE platform_id = 'UC2'"
@@ -726,10 +720,10 @@ def test_last_step_needs_google_and_every_channel(client):
 
 
 def test_last_step_is_not_done_before_google_is_set_up(client):
-    add_channel(client.app.state.settings.db_path.parent.parent, "A", "UC1", connected=True)
+    add_channel(client.app.state.settings.data_dir.parent, "A", "UC1", connected=True)
     assert states(client)[1]["done"] is False
 
 
 def test_the_state_never_holds_a_token(client):
-    add_channel(client.app.state.settings.db_path.parent.parent, "A", "UC1", connected=True)
+    add_channel(client.app.state.settings.data_dir.parent, "A", "UC1", connected=True)
     assert "refresh" not in client.get("/api/connections").text

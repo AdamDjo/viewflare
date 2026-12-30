@@ -6,7 +6,6 @@ with Shorts, long videos with long videos.
 
 from __future__ import annotations
 
-import sqlite3
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -14,6 +13,7 @@ from statistics import median
 
 from viewflare.content import history
 from viewflare.core import switch
+from viewflare.core.db import Connection
 
 RISING = "Rising"
 FEW_CLICKS = "Few clicks"
@@ -156,14 +156,12 @@ def of(video: Video, peers: list[Video]) -> Verdict:
     return Verdict(NORMAL, f"About as many views as {others}.", number)
 
 
-def judge(
-    conn: sqlite3.Connection, account_ids: list[int], now: int, fresh: str
-) -> dict[int, Verdict]:
+def judge(conn: Connection, account_ids: list[int], now: int, fresh: str) -> dict[int, Verdict]:
     """The verdict of every listed video of these accounts, by video ID. `fresh` is the SQL
     condition for stats recent enough to speak of the last 24 hours. The videos of a channel
     that is off have none."""
     off = switch.off_channels(conn)
-    marks = ",".join("?" * len(account_ids)) or "NULL"
+    marks = ",".join(["%s"] * len(account_ids)) or "NULL"
     groups: dict[tuple[int, bool | None], list[Video]] = defaultdict(list)
     for row in conn.execute(
         "SELECT videos.id, accounts.channel_id, videos.format, videos.duration_seconds, "

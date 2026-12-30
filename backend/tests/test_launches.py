@@ -138,19 +138,19 @@ def test_the_discord_summary_tells_about_a_launch(channels):  # noqa: F811
         published = now - (10 + index) * DAY
         add_video(conn, lore, f"old{index}", f"Old {index}", None)
         video_id = conn.execute("SELECT max(id) FROM videos").fetchone()[0]
-        with conn:
+        with conn.transaction():
             conn.execute(
-                "UPDATE videos SET published_at = ?, duration_seconds = 600 WHERE id = ?",
+                "UPDATE videos SET published_at = %s, duration_seconds = 600 WHERE id = %s",
                 (iso(datetime.fromtimestamp(published, UTC)), video_id),
             )
             conn.executemany(
-                "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (?, ?, ?)",
+                "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (%s, %s, %s)",
                 [(video_id, published + HOUR, 5), (video_id, published + 12 * HOUR, 100)],
             )
     add_video(conn, lore, "fresh", "Fresh one", 20, synced=moment)
-    with conn:
+    with conn.transaction():
         conn.execute(
-            "UPDATE videos SET published_at = ?, duration_seconds = 600, views = 20 "
+            "UPDATE videos SET published_at = %s, duration_seconds = 600, views = 20 "
             "WHERE platform_id = 'fresh'",
             (iso(moment - timedelta(hours=12)),),
         )

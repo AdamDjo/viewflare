@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Callable
 from urllib.parse import urlparse
 
@@ -11,7 +10,7 @@ from fastapi import HTTPException, Request
 from viewflare.channels import connections
 from viewflare.core import switch
 from viewflare.core.config import Settings
-from viewflare.core.db import open_db
+from viewflare.core.db import Connection, open_db, snapshot
 
 
 def bad_request(field: str | None, message: str, status: int = 422) -> HTTPException:
@@ -25,7 +24,7 @@ class Context:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
-    def current(self, conn: sqlite3.Connection) -> Settings:
+    def current(self, conn: Connection) -> Settings:
         """The settings now: `.env` values, else the ones saved in Settings > Connections."""
         return connections.effective(conn, self.settings)
 
@@ -49,16 +48,14 @@ class Context:
                 None, "Set this up on the computer running ViewFlare, or in .env.", status=403
             )
 
-    def need_network(
-        self, conn: sqlite3.Connection, network: str, field: str | None = None
-    ) -> None:
+    def need_network(self, conn: Connection, network: str, field: str | None = None) -> None:
         """Refuse what would call a network that is off."""
         if not switch.network_on(conn, network):
             label = switch.LABELS[network]
             raise bad_request(field, f"{label} is turned off in Settings.", status=409)
 
-    def youtube_figures(self, build: Callable[[sqlite3.Connection], list]) -> dict:
+    def youtube_figures(self, build: Callable[[Connection], list]) -> dict:
         """What one of the YouTube-only reads answers: no channel while YouTube is off."""
-        with open_db(self.settings.db_path) as conn:
-            conn.execute("BEGIN")  # Keep the figures of one answer in one snapshot.
+        # One snapshot, so the figures of one answer agree with each other.
+        with open_db(self.settings.database_url) as conn, snapshot(conn):
             return {"channels": build(conn) if switch.network_on(conn, "youtube") else []}

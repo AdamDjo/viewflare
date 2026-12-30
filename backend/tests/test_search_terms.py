@@ -2,6 +2,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
+import database
 import pytest
 import test_studio
 
@@ -48,7 +49,7 @@ def search_google(fake_google, monkeypatch):
 
 
 def _sync(tmp_path, **kwargs) -> list[str]:
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     try:
         return search_terms.sync_all(conn, settings_for(tmp_path), **kwargs)
     finally:
@@ -115,9 +116,9 @@ def test_old_videos_are_fetched_again_after_a_week(client, search_google, tmp_pa
     sign_in(client, channel)
     _sync(tmp_path)
     week_ago = (datetime.now(UTC) - timedelta(days=8)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
-        conn.execute("UPDATE search_term_fetches SET fetched_at = ?", (week_ago,))
+    conn = connect(database.URL)
+    with conn.transaction():
+        conn.execute("UPDATE search_term_fetches SET fetched_at = %s", (week_ago,))
     conn.close()
     search_google["queries"].clear()
     _sync(tmp_path, force=True)
@@ -190,7 +191,7 @@ def test_the_hourly_refresh_syncs_the_search_terms(client, search_google, tmp_pa
     sign_in(client, channel)
     monkeypatch.setattr(scheduler.videos, "refresh_youtube_videos", lambda *a: _no_refresh())
     monkeypatch.setattr(scheduler.comments, "sync_all", lambda *a: [])
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     try:
         assert scheduler.run_once(conn, "key", settings_for(tmp_path))
     finally:

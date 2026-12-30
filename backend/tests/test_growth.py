@@ -2,6 +2,7 @@
 
 from datetime import date, timedelta
 
+import database
 import pytest
 from test_studio import client
 
@@ -26,22 +27,26 @@ class Db:
     def run(self, sql: str, *values) -> int:
         conn = connect(self.path)
         try:
-            with conn:
-                return conn.execute(sql, values).lastrowid
+            with conn.transaction():
+                returns_id = sql.startswith(
+                    ("INSERT INTO channels", "INSERT INTO accounts", "INSERT INTO videos")
+                )
+                cursor = conn.execute(sql + " RETURNING id" * returns_id, values or None)
+                return cursor.fetchone()[0] if returns_id else 0
         finally:
             conn.close()
 
     def channel(self, name="Lore", *, connected=True) -> tuple[int, int]:
-        channel = self.run("INSERT INTO channels (name) VALUES (?)", name)
+        channel = self.run("INSERT INTO channels (name) VALUES (%s)", name)
         account = self.run(
-            "INSERT INTO accounts (channel_id, platform, platform_id) VALUES (?, 'youtube', ?)",
+            "INSERT INTO accounts (channel_id, platform, platform_id) VALUES (%s, 'youtube', %s)",
             channel,
             f"UC{name}",
         )
         if connected:
             self.run(
                 "INSERT INTO google_connections (account_id, refresh_token, scope) "
-                "VALUES (?, 'x', 'x')",
+                "VALUES (%s, 'x', 'x')",
                 account,
             )
         return channel, account
@@ -51,7 +56,7 @@ class Db:
     ) -> int:
         video = self.run(
             "INSERT INTO videos (account_id, platform_id, title, published_at, synced_at, "
-            "format, views) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "format, views) VALUES (%s, %s, %s, %s, %s, %s, %s)",
             account,
             key,
             f"Video {key}",
@@ -63,7 +68,7 @@ class Db:
         if watched is not None or subscribers is not None:
             self.run(
                 "INSERT INTO video_studio_stats (video_id, avg_view_percentage, "
-                "subscribers_gained, updated_at) VALUES (?, ?, ?, ?)",
+                "subscribers_gained, updated_at) VALUES (%s, %s, %s, %s)",
                 video,
                 watched,
                 subscribers,
@@ -77,7 +82,7 @@ class Db:
         self.run(
             "INSERT INTO channel_analytics_days (account_id, day, format, views, "
             "avg_view_percentage, subscribers_gained, subscribers_lost) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
             account,
             day(back),
             format,
@@ -90,7 +95,7 @@ class Db:
     def reach(self, account, key, back, impressions, rate) -> None:
         self.run(
             "INSERT INTO video_reach_days (account_id, video_platform_id, day, impressions, "
-            "clicks) VALUES (?, ?, ?, ?, ?)",
+            "clicks) VALUES (%s, %s, %s, %s, %s)",
             account,
             key,
             day(back).replace("-", ""),
@@ -100,7 +105,7 @@ class Db:
 
     def switch(self, channel, feature) -> None:
         self.run(
-            "INSERT INTO channel_features (channel_id, feature, enabled) VALUES (?, ?, 0)",
+            "INSERT INTO channel_features (channel_id, feature, enabled) VALUES (%s, %s, false)",
             channel,
             feature,
         )
@@ -108,7 +113,7 @@ class Db:
 
 @pytest.fixture
 def db(client, tmp_path) -> Db:
-    return Db(tmp_path / "viewflare.db")
+    return Db(database.URL)
 
 
 def growth(client, channel=None, period="7") -> list[dict]:
@@ -270,7 +275,7 @@ def test_a_handful_of_impressions_gives_no_click_rate(client, db):
 def test_a_missing_figure_is_unknown_not_zero(client, db):
     channel, account = db.channel()
     two_weeks(db, account, previous={"views": 100, "gained": 20}, current={"views": 100})
-    db.run("UPDATE channel_analytics_days SET subscribers_gained = NULL WHERE day = ?", day(0))
+    db.run("UPDATE channel_analytics_days SET subscribers_gained = NULL WHERE day = %s", day(0))
 
     funnel = only(client, channel)["funnel"]
 
@@ -409,7 +414,7 @@ def test_views_by_source_keep_shorts_apart_and_say_click_rate_is_not_there_yet(c
     ):
         db.run(
             "INSERT INTO traffic_views (account_id, video_platform_id, source, views) "
-            "VALUES (?, ?, ?, ?)",
+            "VALUES (%s, %s, %s, %s)",
             account,
             video,
             source,
@@ -426,13 +431,13 @@ def test_views_by_source_keep_shorts_apart_and_say_click_rate_is_not_there_yet(c
 def test_click_rate_by_source_covers_the_period_and_shows_a_failed_report(client, db):
     channel, account = db.channel()
     db.video(account, "l", 3)
-    db.run("INSERT INTO reach_source_jobs (account_id, error) VALUES (?, 'Quota')", account)
+    db.run("INSERT INTO reach_source_jobs (account_id, error) VALUES (%s, 'Quota')", account)
     assert only(client, channel)["sources"]["reach_note"].endswith("fetched: Quota")
 
     for back, impressions in ((0, 100), (6, 100), (7, 5000)):  # the last one is older
         db.run(
             "INSERT INTO video_reach_source_days (account_id, day, video_platform_id, source, "
-            "impressions, clicks) VALUES (?, ?, 'l', '5', ?, 10)",
+            "impressions, clicks) VALUES (%s, %s, 'l', '5', %s, 10)",
             account,
             day(back).replace("-", ""),
             impressions,

@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
 
+import database
 import pytest
 from fastapi.testclient import TestClient
 
@@ -106,22 +107,22 @@ def fake_youtube(monkeypatch):
 
 def make_client(tmp_path, api_key: str = "test-key") -> TestClient:
     return TestClient(
-        create_app(Settings(db_path=tmp_path / "viewflare.db", youtube_api_key=api_key)),
+        create_app(Settings(database_url=database.URL, data_dir=tmp_path, youtube_api_key=api_key)),
         base_url="http://localhost",
     )
 
 
 def add_channel(tmp_path, name: str, platform_id: str | None, *, archived: bool = False) -> int:
     """Insert a channel with one YouTube account straight into the database."""
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         channel_id = conn.execute(
-            "INSERT INTO channels (name, archived_at) VALUES (?, ?)",
+            "INSERT INTO channels (name, archived_at) VALUES (%s, %s) RETURNING id",
             (name, "2026-01-01" if archived else None),
-        ).lastrowid
+        ).fetchone()[0]
         conn.execute(
             "INSERT INTO accounts (channel_id, platform, platform_id, handle) "
-            "VALUES (?, 'youtube', ?, ?)",
+            "VALUES (%s, 'youtube', %s, %s)",
             (channel_id, platform_id, f"@{name.lower()}"),
         )
     conn.close()
@@ -245,7 +246,7 @@ def test_one_failing_channel_keeps_its_videos_and_does_not_stop_others(tmp_path,
 
 
 def test_refresh_stops_at_the_daily_budget(tmp_path, fake_youtube):
-    db_path = tmp_path / "viewflare.db"
+    db_path = database.URL
     with make_client(tmp_path):
         add_channel(tmp_path, "Lore", LORE)
         add_channel(tmp_path, "Raid", RAID)

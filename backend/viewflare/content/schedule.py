@@ -12,14 +12,13 @@ are private. Older pages are read only while a page still holds private videos.
 from __future__ import annotations
 
 import logging
-import sqlite3
 from datetime import UTC, datetime
 
 from viewflare.analytics import studio
 from viewflare.content import videos
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, lock, transaction
 from viewflare.core.vault import Vault, VaultError
 from viewflare.platforms import google, youtube
 
@@ -34,7 +33,7 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _spend(conn: sqlite3.Connection) -> None:
+def _spend(conn: Connection) -> None:
     """Count one unit before the call it pays for, or stop when today's budget is spent."""
     if videos.quota_used(conn) + 1 > videos.REFRESH_BUDGET:
         raise videos.QuotaExceeded("Today's YouTube quota is used up.")
@@ -50,10 +49,10 @@ def _publish_time(item: dict, now: datetime) -> str | None:
     return _iso(due) if due > now else None
 
 
-def _read(conn: sqlite3.Connection, token: str, account_id: int) -> tuple[str, list[tuple]]:
+def _read(conn: Connection, token: str, account_id: int) -> tuple[str, list[tuple]]:
     """The uploads playlist and the scheduled videos of one account."""
     row = conn.execute(
-        "SELECT uploads_id FROM schedule_syncs WHERE account_id = ?", (account_id,)
+        "SELECT uploads_id FROM schedule_syncs WHERE account_id = %s", (account_id,)
     ).fetchone()
     uploads = row["uploads_id"] if row else None
     if not uploads:
@@ -86,7 +85,7 @@ def _read(conn: sqlite3.Connection, token: str, account_id: int) -> tuple[str, l
     known = [
         r["platform_id"]
         for r in conn.execute(
-            "SELECT platform_id FROM scheduled_videos WHERE account_id = ?", (account_id,)
+            "SELECT platform_id FROM scheduled_videos WHERE account_id = %s", (account_id,)
         )
     ]
     ids = list(dict.fromkeys(private + known))
@@ -112,32 +111,36 @@ def _read(conn: sqlite3.Connection, token: str, account_id: int) -> tuple[str, l
     return uploads, scheduled
 
 
-def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) -> None:
+def sync_account(conn: Connection, settings: Settings, account_id: int) -> None:
     """Replace an account's scheduled videos with those YouTube has now."""
     vault = Vault(settings.secret_key)
     row = conn.execute(
-        "SELECT * FROM google_connections WHERE account_id = ?", (account_id,)
+        "SELECT * FROM google_connections WHERE account_id = %s", (account_id,)
     ).fetchone()
     if row is None:
         return
     token = studio._access_token(conn, settings, vault, row)
     uploads, scheduled = _read(conn, token, account_id)
     with transaction(conn):
-        conn.execute("DELETE FROM scheduled_videos WHERE account_id = ?", (account_id,))
+        lock(conn, f"scheduled:{account_id}")
+        conn.execute("DELETE FROM scheduled_videos WHERE account_id = %s", (account_id,))
         conn.executemany(
-            "INSERT OR REPLACE INTO scheduled_videos (account_id, platform_id, title, "
-            "publish_at, thumbnail_url, duration_seconds) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO scheduled_videos (account_id, platform_id, title, "
+            "publish_at, thumbnail_url, duration_seconds) VALUES (%s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (account_id, platform_id) DO UPDATE SET title = excluded.title, "
+            "publish_at = excluded.publish_at, thumbnail_url = excluded.thumbnail_url, "
+            "duration_seconds = excluded.duration_seconds",
             scheduled,
         )
         conn.execute(
-            "INSERT INTO schedule_syncs (account_id, uploads_id, synced_at) VALUES (?, ?, ?) "
+            "INSERT INTO schedule_syncs (account_id, uploads_id, synced_at) VALUES (%s, %s, %s) "
             "ON CONFLICT (account_id) DO UPDATE SET uploads_id = excluded.uploads_id, "
             "synced_at = excluded.synced_at, error = NULL",
             (account_id, uploads, _iso(datetime.now(UTC))),
         )
 
 
-def sync_all(conn: sqlite3.Connection, settings: Settings) -> list[str]:
+def sync_all(conn: Connection, settings: Settings) -> list[str]:
     """Read the scheduled videos of every connected account whose channel is on the calendar.
 
     Returns the error messages of the accounts that failed; they keep their last list.
@@ -151,7 +154,7 @@ def sync_all(conn: sqlite3.Connection, settings: Settings) -> list[str]:
         "JOIN accounts ON accounts.id = g.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
-        "AND g.needs_reconnect = 0 ORDER BY accounts.id"
+        "AND NOT g.needs_reconnect ORDER BY accounts.id"
     ).fetchall():
         if row["channel_id"] in off:
             continue
@@ -163,7 +166,8 @@ def sync_all(conn: sqlite3.Connection, settings: Settings) -> list[str]:
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
                 with transaction(conn):
                     conn.execute(
-                        "UPDATE google_connections SET needs_reconnect = 1 WHERE account_id = ?",
+                        "UPDATE google_connections SET needs_reconnect = true WHERE "
+                        "account_id = %s",
                         (row["id"],),
                     )
                 message = "Google no longer accepts this connection. Connect again."
@@ -173,7 +177,7 @@ def sync_all(conn: sqlite3.Connection, settings: Settings) -> list[str]:
             message = f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
         with transaction(conn):
             conn.execute(
-                "INSERT INTO schedule_syncs (account_id, error) VALUES (?, ?) "
+                "INSERT INTO schedule_syncs (account_id, error) VALUES (%s, %s) "
                 "ON CONFLICT (account_id) DO UPDATE SET error = excluded.error",
                 (row["id"], message),
             )

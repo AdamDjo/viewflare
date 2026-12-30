@@ -1,4 +1,4 @@
-"""The development start never touches the real database."""
+"""The start of the app: a real one never falls back on the development database."""
 
 from unittest.mock import Mock
 
@@ -7,16 +7,18 @@ import pytest
 from viewflare import __main__ as entry
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"), [(None, "data/dev.db"), ("", "data/dev.db"), ("x.db", "x.db")]
-)
-def test_development_database(monkeypatch, tmp_path, value, expected):
-    monkeypatch.chdir(tmp_path)  # no .env here
-    monkeypatch.setenv("VIEWFLARE_DB_PATH", value or "")
-    if value is None:
-        monkeypatch.delenv("VIEWFLARE_DB_PATH")
-    entry.use_dev_database()
-    assert entry.os.environ["VIEWFLARE_DB_PATH"] == expected
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_outside_development_the_database_must_be_named(monkeypatch, value):
+    monkeypatch.delenv("VIEWFLARE_DATABASE_URL")
+    if value is not None:
+        monkeypatch.setenv("VIEWFLARE_DATABASE_URL", value)
+    with pytest.raises(SystemExit, match="VIEWFLARE_DATABASE_URL"):
+        entry.require_database_url()
+
+
+def test_a_named_database_is_accepted(monkeypatch):
+    monkeypatch.setenv("VIEWFLARE_DATABASE_URL", "postgresql://u@db/x")
+    entry.require_database_url()
 
 
 def test_reload_terminates_the_worker_without_ctrl_c(monkeypatch):
