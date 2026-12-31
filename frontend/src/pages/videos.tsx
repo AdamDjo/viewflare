@@ -23,7 +23,7 @@ import { appHref, type Filter } from '@/lib/filter'
 import { dates, gains, numbers, percents, PLATFORM_LABELS, postKind, rate, since } from '@/lib/format'
 import { useNetworkOn } from '@/lib/networks'
 import { onSetupSignal } from '@/lib/setup-events'
-import { studioGap } from '@/lib/studio'
+import { erasureWarning, studioGap } from '@/lib/studio'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/pages/overview'
@@ -137,7 +137,10 @@ function RefreshBar({
   const accounts = chosen.filter(({ account }) => account.platform === 'youtube')
   const status = list.auto_refresh
   const run = status.last_run
-  const reconnect = accounts.some(({ account }) => account.google.needs_reconnect)
+  const broken = accounts.filter(({ account }) => account.google.needs_reconnect)
+  const reconnect = broken.length > 0
+  const dated = broken.filter(({ account }) => account.google.erase_on)
+  const soonest = dated.sort((a, b) => (a.account.google.erase_on! < b.account.google.erase_on! ? -1 : 1))[0]
   const failed =
     failure !== null ||
     run?.ok === false ||
@@ -150,7 +153,7 @@ function RefreshBar({
     : failed
       ? "Some figures couldn't be updated."
       : reconnect
-        ? 'Google needs to be connected again.'
+        ? `Google needs to be connected again.${soonest ? erasureWarning(soonest.account.google) : ''}`
         : status.delay
           ? status.delay
         : run && run.finished_at === null

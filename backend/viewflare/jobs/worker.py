@@ -23,10 +23,11 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from viewflare.accounts import erasure
+from viewflare.analytics import studio
 from viewflare.channels import connections, revocations
 from viewflare.core import deadline, erasures, roles
 from viewflare.core.config import Settings, load_settings
@@ -49,6 +50,8 @@ START_DELAY_SECONDS = 5
 BEAT_SECONDS = 15
 # One user's updates get this long in a round; what is left is still due at the next one.
 USER_TIME_LIMIT = 10 * 60
+# How often Google is asked about a connection it refused.
+CONFIRM_EVERY = timedelta(hours=1)
 LOCK = "viewflare.worker"
 # Touched at each beat: the health check of the container reads its age.
 BEAT_FILE = Path(tempfile.gettempdir()) / "viewflare-worker.beat"
@@ -77,6 +80,7 @@ class Worker:
         self.settings = settings
         self.time_limit = time_limit
         self.stopping = threading.Event()
+        self._confirmed_at: datetime | None = None
 
     def tick(self, *, refresh: bool = True) -> bool:
         """One round: erase what is due, then (with `refresh`) update what is due for each
@@ -90,13 +94,24 @@ class Worker:
         return True
 
     def erase(self, now: datetime | None = None) -> None:
-        """What has a date: removed guests after 7 days, and the sign-ins still to revoke.
-        It runs even with the automatic refresh off."""
+        """What has a date: removed guests after 7 days, figures read through a withdrawn
+        access after 7 days, and the sign-ins still to revoke. It runs even with the automatic
+        refresh off."""
         now = now or datetime.now(UTC)
         erasure.erase_removed_guests(self.settings, now)
         with open_db(self.database_url, SYSTEM) as conn:
             revocations.attempt(conn, self.settings, now=now)
             erasures.prune(conn, now)
+        ask = self._confirmed_at is None or abs(now - self._confirmed_at) >= CONFIRM_EVERY
+        if ask:
+            self._confirmed_at = now
+
+        def forget(conn: Connection) -> None:
+            studio.erase_withdrawn(conn, now)
+            if ask:
+                studio.confirm_withdrawals(conn, connections.effective(conn, self.settings))
+
+        self._for_each_user(forget)
 
     def _erase_what_is_due(self) -> None:
         if self.settings is not None:
@@ -179,7 +194,12 @@ class Worker:
                 scheduler.mark_interrupted(conn, f"Unexpected error ({type(exc).__name__}).")
                 crash = f"Unexpected error ({type(exc).__name__})."
             problem = crash or scheduler.problem(conn, datetime.now(UTC))
-            state.record_turn(conn, problem, self._next_due(conn) if refresh else None)
+            state.record_turn(
+                conn,
+                problem,
+                self._next_due(conn) if refresh else None,
+                studio.next_figures_erasure(conn),
+            )
             return ran, problem
 
     def _next_due(self, conn: Connection) -> datetime | None:

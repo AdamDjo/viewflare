@@ -14,7 +14,11 @@ const REFRESH_MS = 30_000
 const moment = (iso: string) =>
   new Date(iso).toLocaleString('en', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-const WAITING = { guest: ['removed person', 'removed people'], sign_in: ['sign-in', 'sign-ins'] } as const
+const WAITING = {
+  guest: ['removed person', 'removed people'],
+  sign_in: ['sign-in', 'sign-ins'],
+  figures: ['person who withdrew YouTube access', 'people who withdrew YouTube access'],
+} as const
 
 /** Settings > Automatic updates, for the owner of the server. */
 export function Updates() {

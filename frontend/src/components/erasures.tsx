@@ -5,6 +5,7 @@ const day = (moment: string) => new Date(moment).toLocaleDateString('en', { day:
 const ERASED: Record<Erasure['kind'], Partial<Record<Erasure['outcome'], string>>> = {
   account: { erased: 'An account was erased' },
   guest: { erased: "A removed person's data was erased" },
+  figures: { erased: 'Private figures of a withdrawn YouTube access were erased' },
   sign_in: {
     revoked: 'A network revoked a sign-in on a new try',
     gave_up: 'A sign-in was erased here without the network answering',

@@ -15,7 +15,7 @@ import math
 from datetime import UTC, datetime, timedelta
 
 from viewflare.channels import connections, revocations
-from viewflare.core import features, switch
+from viewflare.core import erasures, features, switch
 from viewflare.core.config import Settings
 from viewflare.core.db import Connection, Row, another_user_has, lock, transaction
 from viewflare.core.vault import Vault, VaultError
@@ -23,6 +23,8 @@ from viewflare.platforms import google, youtube
 
 # Studio figures move once a day: sync a connection at most every few hours.
 SYNC_EVERY = timedelta(hours=6)
+# Private figures of a withdrawn access are erased after this long, unless connected again.
+WITHDRAWN_KEPT_FOR = timedelta(days=7)
 STATE_MAX_AGE_SECONDS = 600
 # Sign-ins waiting for Google's reply; more than this means something is spamming the button.
 MAX_PENDING_STATES = 20
@@ -270,7 +272,8 @@ def finish_connect(
             "access_expires_at, scope) VALUES (%s, %s, %s, %s, %s) "
             "ON CONFLICT (account_id) DO UPDATE SET refresh_token = excluded.refresh_token, "
             "access_token = excluded.access_token, access_expires_at = excluded.access_expires_at, "
-            "scope = excluded.scope, needs_reconnect = false, studio_error = NULL, "
+            "scope = excluded.scope, needs_reconnect = false, withdrawn_at = NULL, "
+            "studio_error = NULL, "
             "studio_synced_at = NULL, reporting_job_id = NULL, reach_after = NULL, "
             "connected_at = date_trunc('second', now())",
             (
@@ -321,7 +324,8 @@ def _finish_revenue(
     with transaction(conn):  # the sync state of the other figures is kept
         updated = conn.execute(
             "UPDATE google_connections SET refresh_token = %s, access_token = %s, "
-            "access_expires_at = %s, scope = %s, needs_reconnect = false, studio_error = NULL "
+            "access_expires_at = %s, scope = %s, needs_reconnect = false, withdrawn_at = NULL, "
+            "studio_error = NULL "
             "WHERE account_id = %s",
             (
                 vault.encrypt(tokens.refresh_token),
@@ -457,6 +461,58 @@ def _revoke(conn: Connection, token: str, channel: str | None = None) -> None:
         google.revoke(token)
 
 
+def _note_withdrawal(conn: Connection, row: Row, exc: google.GoogleError) -> None:
+    """Start the 7 days when Google says the sign-in itself is gone. Nothing else starts
+    them: neither a network that fails nor a refused access token."""
+    if exc.code != "invalid_grant":
+        return
+    with transaction(conn):
+        # Not over a connection made again meanwhile: its token is another.
+        conn.execute(
+            "UPDATE google_connections SET needs_reconnect = true, "
+            "withdrawn_at = coalesce(withdrawn_at, %s) "
+            "WHERE account_id = %s AND refresh_token = %s",
+            (_iso(_now()), row["account_id"], row["refresh_token"]),
+        )
+
+
+def confirm_withdrawals(conn: Connection, settings: Settings) -> None:
+    """Ask Google about the connections it refused for another reason, such as a rejected
+    access token: withdrawn access is only known by asking for a new one."""
+    if not switch.network_on(conn, "youtube") or not settings.google_configured:
+        return
+    vault = Vault(settings.secret_key)
+    for row in conn.execute(
+        "SELECT account_id, refresh_token FROM google_connections "
+        "WHERE user_id = viewflare_user_id() AND needs_reconnect AND withdrawn_at IS NULL "
+        "ORDER BY account_id"
+    ).fetchall():
+        try:
+            google.refresh(
+                settings.google_client_id,
+                settings.google_client_secret,
+                vault.decrypt(row["refresh_token"]),
+            )
+        except google.GoogleError as exc:
+            _note_withdrawal(conn, row, exc)
+        except VaultError:  # it cannot be asked
+            continue
+
+
+def erase_withdrawn(conn: Connection, now: datetime) -> None:
+    """Erase what was read through a sign-in withdrawn 7 days ago or more, as disconnecting
+    does. Nothing is revoked: Google already has."""
+    with transaction(conn):
+        gone = conn.execute(
+            "DELETE FROM google_connections WHERE user_id = viewflare_user_id() "
+            "AND withdrawn_at <= %s RETURNING account_id",
+            (now - WITHDRAWN_KEPT_FOR,),
+        ).fetchall()
+        for row in gone:
+            _erase_figures(conn, row["account_id"])
+            erasures.record(conn, "figures", "erased", now)
+
+
 def disconnect(conn: Connection, settings: Settings, channel_id: int) -> None:
     """Forget the Google connection of a channel: revoke the token, delete what it fetched."""
     account = youtube_account(conn, channel_id)
@@ -481,30 +537,36 @@ def disconnect(conn: Connection, settings: Settings, channel_id: int) -> None:
                     row["refresh_token"],
                 )
             )
-        conn.execute("DELETE FROM video_reach_days WHERE account_id = %s", (account["id"],))
-        conn.execute(
-            "DELETE FROM video_studio_stats WHERE video_id IN "
-            "(SELECT id FROM videos WHERE account_id = %s)",
-            (account["id"],),
-        )
-        # First, so a comments refresh that is running waits, then stores nothing.
-        conn.execute(
-            "UPDATE accounts SET comments_stopped = true, comments_synced_at = NULL, "
-            "comments_error = NULL WHERE id = %s",
-            (account["id"],),
-        )
-        conn.execute("UPDATE videos SET format = NULL WHERE account_id = %s", (account["id"],))
-        for table in (
-            "revenue_access",
-            "revenue_days",
-            "money_syncs",
-            "scheduled_videos",
-            "schedule_syncs",
-            # Public comments, but who is waiting for an answer is the owner's business.
-            "comments_to_answer",
-        ):
-            conn.execute(f"DELETE FROM {table} WHERE account_id = %s", (account["id"],))
+        _erase_figures(conn, account["id"])
     revocations.attempt(conn, settings, pending)
+
+
+def _erase_figures(conn: Connection, account_id: int) -> None:
+    """Delete the private figures read through a connection that is being removed, in the
+    caller's transaction. The tables of the other figures follow the connection itself."""
+    conn.execute("DELETE FROM video_reach_days WHERE account_id = %s", (account_id,))
+    conn.execute(
+        "DELETE FROM video_studio_stats WHERE video_id IN "
+        "(SELECT id FROM videos WHERE account_id = %s)",
+        (account_id,),
+    )
+    # First, so a comments refresh that is running waits, then stores nothing.
+    conn.execute(
+        "UPDATE accounts SET comments_stopped = true, comments_synced_at = NULL, "
+        "comments_error = NULL WHERE id = %s",
+        (account_id,),
+    )
+    conn.execute("UPDATE videos SET format = NULL WHERE account_id = %s", (account_id,))
+    for table in (
+        "revenue_access",
+        "revenue_days",
+        "money_syncs",
+        "scheduled_videos",
+        "schedule_syncs",
+        # Public comments, but who is waiting for an answer is the owner's business.
+        "comments_to_answer",
+    ):
+        conn.execute(f"DELETE FROM {table} WHERE account_id = %s", (account_id,))
 
 
 def still_connected(conn: Connection, account_id: int) -> bool:
@@ -519,6 +581,21 @@ def still_connected(conn: Connection, account_id: int) -> bool:
     )
 
 
+def next_figures_erasure(conn: Connection) -> str | None:
+    """When the first private figures of this user are due to be erased, if any are."""
+    row = conn.execute(
+        "SELECT min(withdrawn_at) AS since FROM google_connections "
+        "WHERE user_id = viewflare_user_id()"
+    ).fetchone()
+    return _erase_on(row["since"])
+
+
+def _erase_on(withdrawn_at: str | None) -> str | None:
+    if withdrawn_at is None:
+        return None
+    return _iso(datetime.fromisoformat(withdrawn_at) + WITHDRAWN_KEPT_FOR)
+
+
 def connection_states(conn: Connection) -> dict[int, dict]:
     """What the pages show about each connection, by account ID. Never any token."""
     return {
@@ -527,9 +604,10 @@ def connection_states(conn: Connection) -> dict[int, dict]:
             "needs_reconnect": bool(row["needs_reconnect"]),
             "error": row["studio_error"],
             "synced_at": row["studio_synced_at"],
+            "erase_on": _erase_on(row["withdrawn_at"]),
         }
         for row in conn.execute(
-            "SELECT account_id, needs_reconnect, studio_error, studio_synced_at "
+            "SELECT account_id, needs_reconnect, withdrawn_at, studio_error, studio_synced_at "
             "FROM google_connections WHERE user_id = viewflare_user_id()"
         )
     }
@@ -557,6 +635,7 @@ def _access_token(conn: Connection, settings: Settings, vault: Vault, row) -> st
                     "studio_error = %s WHERE account_id = %s",
                     ("Google no longer accepts this connection. Connect again.", row["account_id"]),
                 )
+            _note_withdrawal(conn, row, exc)
         raise
     with transaction(conn):
         conn.execute(

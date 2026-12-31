@@ -67,12 +67,12 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     ),
     "schedule_syncs": _columns("account_id uploads_id synced_at error"),
     "job_runs": _columns("job started_at finished_at ok message"),
-    "update_turns": _columns("problem next_run_at changed_at"),
+    "update_turns": _columns("problem next_run_at changed_at figures_erased_by"),
     "comments_to_answer": _columns(
         "account_id comment_id video_platform_id author text published_at likes is_question"
     ),
     "google_connections": _columns(
-        "account_id scope connected_at needs_reconnect studio_synced_at studio_error"
+        "account_id scope connected_at needs_reconnect withdrawn_at studio_synced_at studio_error"
     ),
     "instagram_connections": _columns("account_id connected_at needs_reconnect synced_at error"),
     "tiktok_connections": _columns("account_id scope connected_at needs_reconnect synced_at error"),

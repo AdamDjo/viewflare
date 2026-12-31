@@ -11,6 +11,8 @@ export type GoogleState = {
   connected: boolean
   /** Google no longer accepts the connection: connect again. */
   needs_reconnect?: boolean
+  /** Access was withdrawn at Google: the private figures are erased on this date. */
+  erase_on?: string | null
   /** Why the last Studio fetch failed, if it did. */
   error?: string | null
   synced_at?: string | null
@@ -795,7 +797,7 @@ export type News = { on: boolean; chosen_at: string | null }
 
 /** Something ViewFlare erased, without saying whose. */
 export type Erasure = {
-  kind: 'account' | 'guest' | 'sign_in'
+  kind: 'account' | 'guest' | 'sign_in' | 'figures'
   outcome: 'erased' | 'revoked' | 'gave_up'
   happened_at: string
 }
@@ -819,7 +821,7 @@ export type Updates = {
   run: UpdateRun | null
   next_run_at: string | null
   problems: { who: string; problem: string; since: string }[]
-  pending_erasures: { kind: 'guest' | 'sign_in'; count: number; by: string }[]
+  pending_erasures: { kind: 'guest' | 'sign_in' | 'figures'; count: number; by: string }[]
   erasures: Erasure[]
 }
 

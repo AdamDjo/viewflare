@@ -64,16 +64,24 @@ def mark_cut_run(conn: Connection) -> None:
 # --- Written by the worker, on the connection of a user -----------------------------------
 
 
-def record_turn(conn: Connection, problem: str | None, next_run_at: datetime | None) -> None:
+def record_turn(
+    conn: Connection,
+    problem: str | None,
+    next_run_at: datetime | None,
+    figures_erased_by: str | None,
+) -> None:
     """Keep what the status page tells of this user. Writes only what changed."""
     with transaction(conn):
         conn.execute(
-            "INSERT INTO update_turns (problem, next_run_at, changed_at) VALUES (%s, %s, %s) "
+            "INSERT INTO update_turns (problem, next_run_at, figures_erased_by, changed_at) "
+            "VALUES (%s, %s, %s, %s) "
             "ON CONFLICT (user_id) DO UPDATE SET problem = excluded.problem, "
-            "next_run_at = excluded.next_run_at, changed_at = excluded.changed_at "
-            "WHERE update_turns.problem IS DISTINCT FROM excluded.problem "
-            "OR update_turns.next_run_at IS DISTINCT FROM excluded.next_run_at",
-            (problem, next_run_at, _now()),
+            "next_run_at = excluded.next_run_at, "
+            "figures_erased_by = excluded.figures_erased_by, changed_at = excluded.changed_at "
+            "WHERE (update_turns.problem, update_turns.next_run_at, "
+            "update_turns.figures_erased_by) IS DISTINCT FROM "
+            "(excluded.problem, excluded.next_run_at, excluded.figures_erased_by)",
+            (problem, next_run_at, figures_erased_by, _now()),
         )
 
 
@@ -110,7 +118,7 @@ def status(conn: Connection) -> dict:
             for turn in turns
             if turn["problem"]
         ],
-        "pending_erasures": _pending_erasures(conn),
+        "pending_erasures": _pending_erasures(conn, turns),
         "erasures": erasures.recent(conn),
     }
 
@@ -126,7 +134,7 @@ def _turns(conn: Connection) -> list[dict]:
         for user in users:
             act_for(conn, user["id"])
             row = conn.execute(
-                "SELECT problem, next_run_at, changed_at FROM update_turns "
+                "SELECT problem, next_run_at, figures_erased_by, changed_at FROM update_turns "
                 "WHERE user_id = viewflare_user_id()"
             ).fetchone()
             if row is not None:
@@ -153,7 +161,7 @@ def _run(row) -> dict:
     }
 
 
-def _pending_erasures(conn: Connection) -> list[dict]:
+def _pending_erasures(conn: Connection, turns: list[dict]) -> list[dict]:
     """What is still to be erased or revoked: how many, and by when at the latest."""
     waiting = (
         (
@@ -174,4 +182,7 @@ def _pending_erasures(conn: Connection) -> list[dict]:
         if row["count"]:
             by = datetime.fromisoformat(row["since"]) + delay
             pending.append({"kind": kind, "count": row["count"], "by": _iso(by)})
+    withdrawn = [turn["figures_erased_by"] for turn in turns if turn["figures_erased_by"]]
+    if withdrawn:  # counted in people, whose access to YouTube was withdrawn
+        pending.append({"kind": "figures", "count": len(withdrawn), "by": min(withdrawn)})
     return pending
