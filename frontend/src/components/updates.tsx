@@ -70,9 +70,7 @@ function Details({ updates }: { updates: UpdatesStatus }) {
           )}
         </Line>
         <Line name="Last run">{run ? <Run run={run} /> : 'None yet'}</Line>
-        {auto_refresh && next_run_at && (
-          <Line name="Next run">{moment(next_run_at)}</Line>
-        )}
+        {alive && auto_refresh && next_run_at && <Line name="Next run">{moment(next_run_at)}</Line>}
         {pending_erasures.map((item) => (
           <Line key={item.kind} name="To erase">
             {item.count} {WAITING[item.kind][item.count === 1 ? 0 : 1]}, by {moment(item.by)} at the latest
