@@ -28,6 +28,7 @@ from viewflare.api import (
     inbox,
     instagram,
     money,
+    public_pages,
     system,
     tiktok,
     updates,
@@ -42,9 +43,13 @@ from viewflare.core.vault import VaultError, load_or_create_key
 
 # Built by `npm run build` in frontend/; absent in a source checkout until then.
 WEB_DIR = Path(__file__).parent / "web"
+# The public pages of that same build, shown only with VIEWFLARE_PUBLIC_PAGES=on.
+PAGES_DIR = Path(__file__).parent / "web_pages"
 
 
-def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, web_dir: Path = WEB_DIR, pages_dir: Path = PAGES_DIR
+) -> FastAPI:
     settings = settings or load_settings()
     problem = settings.accounts_problem()
     if problem:
@@ -124,6 +129,9 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     ):
         app.include_router(area.router(ctx))
     app.include_router(system.unknown_router())  # last: it catches every other /api path
+    if settings.public_pages:  # before the static files, which would answer `/` themselves
+        pages = public_pages.load(settings, web_dir, pages_dir)
+        app.include_router(public_pages.router(settings, sessions, pages))
     if (web_dir / "index.html").is_file():
         app.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
     return app

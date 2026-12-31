@@ -74,15 +74,19 @@ def router(ctx: Context, sessions: Sessions) -> APIRouter:
 
     @api.get("/auth/session")
     def session(request: Request) -> dict:
-        """Which mode the app is in, and who is signed in."""
+        """Which mode the app is in, and who is signed in. With public pages on, the app
+        links to them."""
         if not settings.accounts:
             return {"accounts": False, "user": None}
         token = request.cookies.get(sessions.cookie, "")
         user = sessions.user(token)
-        return {
+        answer = {
             "accounts": True,
             "user": user and {"email": user.email, "name": user.name, "is_owner": user.is_owner},
         }
+        if settings.public_pages:
+            answer["public_pages"] = True
+        return answer
 
     @api.post("/auth/google/start", dependencies=ACCOUNTS)
     def start(body: Start, request: Request) -> Response:

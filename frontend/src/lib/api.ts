@@ -786,6 +786,8 @@ export type MoneyChannel = {
 export type Session = {
   accounts: boolean
   user: { email: string; name: string | null; is_owner: boolean } | null
+  /** Present, and true, when the public pages are on. */
+  public_pages?: boolean
 }
 
 export type Invitation = { id: number; created_at: string; expires_at: string }

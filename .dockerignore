@@ -7,6 +7,8 @@
 !frontend/package.json
 !frontend/package-lock.json
 !frontend/index.html
+!frontend/public.html
+!frontend/prerender.mjs
 !frontend/vite.config.ts
 !frontend/tsconfig*.json
 !frontend/components.json
@@ -15,6 +17,7 @@
 
 # And never these, wherever they are.
 backend/viewflare/web
+backend/viewflare/web_pages
 **/__pycache__
 **/*.py[cod]
 **/.env

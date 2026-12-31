@@ -13,6 +13,7 @@ WORKDIR /src
 COPY pyproject.toml README.md LICENSE ./
 COPY backend/viewflare backend/viewflare
 COPY --from=web /src/backend/viewflare/web backend/viewflare/web
+COPY --from=web /src/backend/viewflare/web_pages backend/viewflare/web_pages
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir . \
     && /opt/venv/bin/pip uninstall --yes pip
