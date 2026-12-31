@@ -12,6 +12,7 @@ there while the network is off.
 
 from __future__ import annotations
 
+from viewflare.core import limits
 from viewflare.core.db import Connection, lock, transaction
 
 
@@ -80,10 +81,14 @@ def set_network(conn: Connection, network: str, on: bool) -> bool:
                     "DELETE FROM app_settings WHERE user_id = viewflare_user_id() AND key = %s",
                     (_KEY + network,),
                 )
-                # Read it again at the next tick, rather than show old figures as today's.
+                # Read it again at the next tick, rather than show old figures as today's. Not
+                # for a guest who has just been read: switching off and on would skip the wait
+                # of the Refresh button.
+                wait = None if limits.of_user(conn) is None else limits.REFRESH_EVERY
                 conn.execute(
-                    "DELETE FROM job_runs WHERE user_id = viewflare_user_id() AND job = %s",
-                    (_JOBS[network],),
+                    "DELETE FROM job_runs WHERE user_id = viewflare_user_id() AND job = %s "
+                    "AND (%s::interval IS NULL OR started_at < now() - %s::interval)",
+                    (_JOBS[network], wait, wait),
                 )
         elif network not in off:
             if not set(switchable(conn)) - off - {network}:

@@ -17,7 +17,7 @@ from viewflare.api.models import (
 )
 from viewflare.channels import records
 from viewflare.content import videos
-from viewflare.core import features
+from viewflare.core import features, limits
 from viewflare.platforms import youtube
 from viewflare.platforms.links import LinkError, parse_instagram, parse_tiktok, parse_youtube
 
@@ -86,11 +86,16 @@ def router(ctx: Context) -> APIRouter:
             api_key = ctx.current(conn).youtube_api_key
             if not api_key:
                 raise bad_request("youtube_url", no_youtube_key(user), status=400)
+            limits.require_channel_slot(conn)
+            if not limits.take_one(conn):
+                raise limits.Reached(limits.OUT_OF_REQUESTS, limits.next_reset())
             videos.record_usage(conn, 1)
-            videos.charge(conn, 1)
         try:
             found = youtube.fetch_channel(ref, api_key)
         except youtube.YouTubeError as exc:
+            with ctx.db(user) as conn:
+                if limits.hidden(conn, str(exc)):
+                    raise limits.Reached(limits.OUT_OF_REQUESTS, limits.next_reset()) from exc
             raise bad_request("youtube_url", str(exc), status=502) from exc
         if found is None:
             raise bad_request("youtube_url", "No YouTube channel found at this link.")

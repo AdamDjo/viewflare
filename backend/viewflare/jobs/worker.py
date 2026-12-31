@@ -29,7 +29,7 @@ from pathlib import Path
 from viewflare.accounts import erasure
 from viewflare.analytics import studio
 from viewflare.channels import connections, revocations
-from viewflare.core import deadline, erasures, roles
+from viewflare.core import deadline, erasures, limits, roles
 from viewflare.core.config import Settings, load_settings
 from viewflare.core.db import (
     MIGRATIONS,
@@ -68,6 +68,12 @@ def fair_order(users: list[int], now: datetime) -> list[int]:
         return users
     start = int(now.timestamp() // 3600) % len(users)
     return users[start:] + users[:start]
+
+
+def turn_order(users: list[int], used: dict[int, int], now: datetime) -> list[int]:
+    """Whoever used least today first, so a tight day runs out on those who used most; equals
+    take turns."""
+    return sorted(fair_order(users, now), key=used.__getitem__)
 
 
 class Worker:
@@ -188,7 +194,8 @@ class Worker:
                     (removed_too,),
                 )
             ]
-        for user_id in fair_order(users, datetime.now(UTC)):
+            used = limits.used_by(conn, users)
+        for user_id in turn_order(users, used, datetime.now(UTC)):
             if self.stopping.is_set():
                 raise deadline.Stopped
             try:

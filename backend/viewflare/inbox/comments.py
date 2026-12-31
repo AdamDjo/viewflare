@@ -13,7 +13,7 @@ import re
 from datetime import UTC, datetime
 
 from viewflare.content import videos, youtube_reader
-from viewflare.core import features, switch
+from viewflare.core import features, limits, switch
 from viewflare.core.db import Connection, Row, lock, transaction
 from viewflare.platforms import youtube
 
@@ -141,16 +141,21 @@ def sync_account(conn: Connection, account: Row, reader: youtube_reader.Reader) 
     now = datetime.now(UTC)
     due = [video["platform_id"] for video in window if _changed(video, now)]
     fetched: dict[str, list[youtube.CommentThread]] = {}
-    message = None
+    message, waits = None, False
     for video_id in due:
+        if waits := limits.paused(conn):
+            break
         videos.charge(conn, 1)
         try:
             threads = reader.comment_threads(video_id)
         except youtube.YouTubeError as exc:
-            message = str(exc)
+            if not (waits := limits.hidden(conn, str(exc))):
+                message = str(exc)
             break
         fetched[video_id] = [t for t in threads if needs_answer(t, account["platform_id"])]
     _store(conn, account["id"], fetched, window)
+    if waits:  # the rest is read another day: neither an error nor a full reading
+        return
     with transaction(conn):
         conn.execute(
             "UPDATE accounts SET comments_synced_at = coalesce(%s, comments_synced_at), "

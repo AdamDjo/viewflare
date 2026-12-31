@@ -24,7 +24,7 @@ from viewflare.analytics import (
 )
 from viewflare.channels import connections, instagram, tiktok
 from viewflare.content import schedule, videos, youtube_reader
-from viewflare.core import deadline, switch
+from viewflare.core import deadline, limits, switch
 from viewflare.core.config import Settings
 from viewflare.core.db import Connection, transaction, update_lock
 from viewflare.inbox import comments, emails
@@ -68,9 +68,14 @@ def last_run(conn: Connection) -> dict | None:
 
 
 def interval(conn: Connection) -> timedelta:
-    """An hour; longer for libraries so large that hourly runs would outspend the daily quota."""
+    """An hour; longer for libraries so large that hourly runs would outspend the daily quota,
+    or their user's own limit: the day's updates are then spread over the whole day."""
     run, daily = videos.refresh_cost(conn)
-    return max(INTERVAL, timedelta(days=1) * run / max(run, videos.REFRESH_BUDGET - daily))
+    mine = limits.of_user(conn)
+    budget = videos.REFRESH_BUDGET
+    if mine is not None:
+        budget = min(budget, mine["units"])
+    return max(INTERVAL, timedelta(days=1) * run / max(run, budget - daily, 1))
 
 
 def next_run_at(conn: Connection, now: datetime | None = None) -> datetime:
@@ -107,8 +112,13 @@ def auto_refresh_status(conn: Connection, settings: Settings) -> dict:
             if connections.is_owner(conn)
             else "Automatic updates are delayed."
         )
+    # Until when the user's limit holds YouTube back; None when it does not.
+    paused = youtube_on and limits.paused(conn)
+    again = limits.refresh_again_at(conn)
     return {
         "enabled": enabled,
+        "paused_until": limits.iso(limits.next_reset()) if paused else None,
+        "refresh_again_at": None if again is None else limits.iso(again),
         "off_reason": off_reason,
         "delay": delay,
         "last_run": last_run(conn),
@@ -187,6 +197,8 @@ def due_jobs(
 
 def _outcome(result: videos.RefreshResult) -> tuple[bool, str]:
     total = result.refreshed + len(result.errors)
+    if result.paused and not result.errors:
+        return True, "YouTube updates are paused for now."
     if total == 0:
         return True, "No YouTube channel to refresh yet."
     if not result.errors:

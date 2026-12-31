@@ -12,7 +12,7 @@ from viewflare.analytics import channel_analytics, money, studio, traffic
 from viewflare.api.deps import Context, SignedIn, bad_request, no_youtube_key
 from viewflare.content import releases, schedule, video_list, videos
 from viewflare.content.video_list import VideoQuery
-from viewflare.core import switch
+from viewflare.core import limits, switch
 from viewflare.core.db import update_lock
 from viewflare.inbox import comments
 from viewflare.jobs import scheduler
@@ -74,6 +74,7 @@ def router(ctx: Context) -> APIRouter:
                 api_key = ctx.current(conn).youtube_api_key
                 if not api_key:
                     raise bad_request(None, no_youtube_key(user), status=400)
+                limits.claim_refresh(conn)
                 reader = videos.reader(conn, api_key)
                 videos.refresh_youtube_videos(conn, api_key, shared=reader, max_age=JUST_READ)
                 schedule.sync_all(conn, ctx.current(conn))  # errors are kept per account

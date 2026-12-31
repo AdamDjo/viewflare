@@ -129,6 +129,17 @@ The first person to sign in with the verified address of `VIEWFLARE_OWNER_EMAIL`
 - **Sessions** last 14 days and are kept in the database, so signing out ends them for good. Sign-in attempts are limited to 20 per client every 15 minutes.
 - **Server secrets** (API keys, mailbox, Google client) can only be set in `.env` on an online app. For Studio metrics, also register `https://your-domain/api/google/callback`.
 
+### Sharing the YouTube quota
+
+One server has 10,000 YouTube units a day for everybody, and ViewFlare spends at most 9,000. In accounts mode, each guest has a limit of **5 YouTube channels** and **500 units a day** (a followed channel costs about 40 to 100). Change the default with **Settings > People > Guest limits**, or one person's from the menu on their row. The owner has no personal limit, and local mode has none at all.
+
+- A guest at their daily limit gets no new reading of videos, comments and scheduled videos, and no Refresh, until the quota restarts at midnight Pacific time. Stored figures, Studio reports, the other networks, emails and Discord carry on.
+- **Refresh** works once every 15 minutes for a guest.
+- When the day gets tight, once two thirds of the budget are spent, Refresh and whoever has already used more than an equal share of it wait for the next day, and each round serves first whoever has used least.
+- Lowering a limit deletes and hides nothing: the channels stay and keep being updated within the daily limit, and no other can be added.
+
+**Settings > Automatic updates** shows the units used today, in total and per person. The sum per person can be higher than the total: a channel two people follow is read once and counted for each.
+
 ## Project layout
 
 - `backend/`: the Python app (FastAPI and PostgreSQL) in `backend/viewflare/`, its tests in `backend/tests/`.

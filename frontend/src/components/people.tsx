@@ -1,6 +1,7 @@
 import { useCallback, useContext, useState, type ReactNode } from 'react'
-import { Copy, LoaderCircle, MoreHorizontal, Plus, Trash2 } from 'lucide-react'
+import { Copy, Gauge, LoaderCircle, MoreHorizontal, Plus, Trash2 } from 'lucide-react'
 
+import { LimitsDialog } from '@/components/limits-dialog'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -25,6 +26,9 @@ function Invitations({ say }: { say: (text: string) => void }) {
   const people = useRequest(useCallback((signal: AbortSignal) => api.people(signal), []))
 
   const [removing, setRemoving] = useState<Person | null>(null)
+  // Whose limits are being changed: one person's, or everybody's.
+  const [limiting, setLimiting] = useState<Person | 'default' | null>(null)
+  const defaults = people.state.status === 'success' ? people.state.data.defaults : null
 
   async function remove(id: number) {
     setRemoving(null)
@@ -55,12 +59,20 @@ function Invitations({ say }: { say: (text: string) => void }) {
         <h2 id="people-heading" className="font-heading text-2xl leading-none font-extrabold uppercase">
           People
         </h2>
-        {state.status === 'success' && (
-          <Button variant="outline" onClick={() => setCreating(true)}>
-            <Plus aria-hidden="true" />
-            Invite someone
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {defaults && (
+            <Button variant="outline" onClick={() => setLimiting('default')}>
+              <Gauge aria-hidden="true" />
+              Guest limits
+            </Button>
+          )}
+          {state.status === 'success' && (
+            <Button variant="outline" onClick={() => setCreating(true)}>
+              <Plus aria-hidden="true" />
+              Invite someone
+            </Button>
+          )}
+        </div>
       </div>
       {people.state.status === 'error' && (
         <p role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
@@ -73,7 +85,12 @@ function Invitations({ say }: { say: (text: string) => void }) {
       {people.state.status === 'success' && people.state.data.people.length > 0 && (
         <ul aria-label="People with access" className="frame flex flex-col divide-y divide-border px-4">
           {people.state.data.people.map((person) => (
-            <PersonRow key={person.id} person={person} onRemove={() => setRemoving(person)} />
+            <PersonRow
+              key={person.id}
+              person={person}
+              onLimits={() => setLimiting(person)}
+              onRemove={() => setRemoving(person)}
+            />
           ))}
         </ul>
       )}
@@ -100,6 +117,18 @@ function Invitations({ say }: { say: (text: string) => void }) {
           {failure}
         </p>
       )}
+      {limiting && defaults && (
+        <LimitsDialog
+          person={limiting === 'default' ? undefined : limiting}
+          defaults={defaults}
+          onClose={() => setLimiting(null)}
+          onSaved={() => {
+            setLimiting(null)
+            say('Limits saved.')
+            people.refresh()
+          }}
+        />
+      )}
       {removing && (
         <RemoveDialog person={removing} onRemove={() => void remove(removing.id)} onClose={() => setRemoving(null)} />
       )}
@@ -117,13 +146,19 @@ function Invitations({ say }: { say: (text: string) => void }) {
   )
 }
 
-function PersonRow({ person, onRemove }: { person: Person; onRemove: () => void }) {
+function PersonRow({ person, onLimits, onRemove }: { person: Person; onLimits: () => void; onRemove: () => void }) {
   const label = person.name ?? person.email
   if (person.erased_at) {
     return <Row title={label} detail={`Removed. Data erased on ${day(person.erased_at)}`} />
   }
+  const own = person.channels !== null || person.units !== null
+  const detail = person.name ? person.email : 'Has access'
   return (
-    <Row title={label} detail={person.name ? person.email : 'Has access'} menu={`Actions for ${label}`}>
+    <Row title={label} detail={own ? `${detail} · Own limits` : detail} menu={`Actions for ${label}`}>
+      <DropdownMenuItem onSelect={onLimits}>
+        <Gauge aria-hidden="true" />
+        Limits
+      </DropdownMenuItem>
       <DropdownMenuItem onSelect={onRemove}>
         <Trash2 aria-hidden="true" />
         Remove access

@@ -22,7 +22,8 @@ def guests(conn: Connection) -> list[dict]:
     """Everyone the owner let in. A removed one stays listed, with `erased_at`, until their
     data is erased 7 days after the removal."""
     rows = conn.execute(
-        "SELECT id, email, name, removed_at + interval '7 days' AS erased_at FROM users "
+        "SELECT id, email, name, removed_at + interval '7 days' AS erased_at, "
+        "max_channels AS channels, daily_units AS units FROM users "
         "WHERE NOT is_superuser AND (is_active OR removed_at IS NOT NULL) ORDER BY id"
     )
     return [dict(row) for row in rows]

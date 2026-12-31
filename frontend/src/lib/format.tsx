@@ -50,3 +50,16 @@ export function since(iso: string) {
   if (Math.abs(minutes) < 60 * 24) return relative.format(Math.round(minutes / 60), 'hour')
   return relative.format(Math.round(minutes / (60 * 24)), 'day')
 }
+
+const clock = new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' })
+
+/** A moment to come, on this person's own clock: "at 14:35", "tomorrow at 09:00". */
+export function when(iso: string): string {
+  const moment = new Date(iso)
+  const tomorrow = new Date()
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  const time = `at ${clock.format(moment)}`
+  if (moment.toDateString() === new Date().toDateString()) return time
+  if (moment.toDateString() === tomorrow.toDateString()) return `tomorrow ${time}`
+  return `on ${dates.format(moment)} ${time}`
+}

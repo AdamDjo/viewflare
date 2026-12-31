@@ -10,6 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Hint, Missing, Thumbnail, Verdict } from '@/components/video-figures'
 import {
   api,
+  toApiError,
   type GoogleState,
   type Platform,
   type Video,
@@ -20,7 +21,7 @@ import {
   type VideoSort,
 } from '@/lib/api'
 import { appHref, type Filter } from '@/lib/filter'
-import { dates, gains, numbers, percents, PLATFORM_LABELS, postKind, rate, since } from '@/lib/format'
+import { dates, gains, numbers, percents, PLATFORM_LABELS, postKind, rate, since, when } from '@/lib/format'
 import { useNetworkOn } from '@/lib/networks'
 import { onSetupSignal } from '@/lib/setup-events'
 import { erasureWarning, studioGap } from '@/lib/studio'
@@ -87,7 +88,10 @@ export function VideosPage({ filter }: { filter: Filter }) {
       await api.refreshVideos()
       refresh()
     } catch (caught) {
-      setFailure(caught instanceof Error ? caught.message : String(caught))
+      const error = toApiError(caught)
+      // A limit reached is no failure: the reload says when the button works again.
+      if (error.until) refresh()
+      else setFailure(error.message)
     } finally {
       setRefreshing(false)
     }
@@ -156,6 +160,8 @@ function RefreshBar({
         ? `Google needs to be connected again.${soonest ? erasureWarning(soonest.account.google) : ''}`
         : status.delay
           ? status.delay
+        : status.paused_until
+          ? `Videos update again ${when(status.paused_until)}.`
         : run && run.finished_at === null
           ? 'Refreshing…'
           : synced.length === 0
@@ -186,9 +192,13 @@ function RefreshBar({
               <a href={appHref('#/settings?section=connections')}>Open Settings</a>
             </Button>
           )}
-          <Button onClick={onRefresh} disabled={refreshing}>
+          <Button onClick={onRefresh} disabled={refreshing || status.refresh_again_at !== null}>
             {refreshing ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
-            {refreshing ? 'Refreshing…' : 'Refresh videos'}
+            {refreshing
+              ? 'Refreshing…'
+              : status.refresh_again_at
+                ? `Refresh again ${when(status.refresh_again_at)}`
+                : 'Refresh videos'}
           </Button>
         </div>
       </div>
@@ -207,9 +217,11 @@ function RefreshBar({
           {accounts.map(({ name, account }) => (
             <SyncStatus key={account.id} name={name} account={account} />
           ))}
-          <p>
-            YouTube quota today: {numbers.format(list.quota.used)} of {numbers.format(list.quota.limit)}
-          </p>
+          {list.quota && (
+            <p>
+              YouTube quota today: {numbers.format(list.quota.used)} of {numbers.format(list.quota.limit)}
+            </p>
+          )}
         </div>
       )}
     </div>

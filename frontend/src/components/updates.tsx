@@ -4,7 +4,7 @@ import { TriangleAlert } from 'lucide-react'
 import { ErasureList } from '@/components/erasures'
 import { Button } from '@/components/ui/button'
 import { api, type UpdateRun, type Updates as UpdatesStatus } from '@/lib/api'
-import { since } from '@/lib/format'
+import { numbers, since, when } from '@/lib/format'
 import { useIsGuest } from '@/lib/session'
 import { useRequest } from '@/lib/use-request'
 import { cn } from '@/lib/utils'
@@ -47,7 +47,7 @@ function Status() {
 }
 
 function Details({ updates }: { updates: UpdatesStatus }) {
-  const { alive, seen_at, auto_refresh, run, next_run_at, problems, pending_erasures, erasures } = updates
+  const { alive, seen_at, auto_refresh, run, next_run_at, problems, pending_erasures, erasures, usage } = updates
   return (
     <>
       {!alive && (
@@ -77,6 +77,7 @@ function Details({ updates }: { updates: UpdatesStatus }) {
           </Line>
         ))}
       </dl>
+      {usage && <Usage usage={usage} />}
       {problems.length > 0 && (
         <ul aria-label="Updates that failed" className="frame flex flex-col divide-y divide-border px-4">
           {problems.map((problem) => (
@@ -88,6 +89,37 @@ function Details({ updates }: { updates: UpdatesStatus }) {
         </ul>
       )}
       {erasures.length > 0 && <ErasureList erasures={erasures} label="Erased" />}
+    </>
+  )
+}
+
+/** Today's YouTube units, the server's and each person's. */
+function Usage({ usage }: { usage: NonNullable<UpdatesStatus['usage']> }) {
+  return (
+    <>
+      <ul aria-label="YouTube units used today" className="frame flex flex-col divide-y divide-border px-4 text-sm">
+        <li className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 py-2 font-semibold">
+          <span>YouTube today</span>
+          <span className="tabular-nums">
+            {numbers.format(usage.used)} of {numbers.format(usage.budget)} units
+          </span>
+        </li>
+        {usage.people.map((person, index) => (
+          <li key={index} className="flex min-h-12 items-center justify-between gap-4 py-2">
+            <span className="truncate">{person.who}</span>
+            <span
+              className={cn('shrink-0 tabular-nums', person.limit !== null && person.used >= person.limit && 'font-semibold')}
+            >
+              {numbers.format(person.used)}
+              {person.limit === null ? ', no limit' : ` of ${numbers.format(person.limit)}`}
+              {person.limit !== null && person.used >= person.limit && ', reached'}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="text-sm text-muted-foreground">
+        New day {when(usage.resets_at)}. A channel two people follow is read once but counted for each.
+      </p>
     </>
   )
 }
