@@ -52,7 +52,7 @@ export function Home() {
             </a>
             <a
               href={SOURCE_URL}
-              className={buttonVariants({ variant: 'outline', size: 'lg', className: 'h-11 border-2 border-foreground px-5 text-base dark:border-foreground' })}
+              className={buttonVariants({ variant: 'outline', size: 'lg', className: 'h-11 border-2 border-foreground! px-5 text-base' })}
             >
               Source code
             </a>
