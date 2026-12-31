@@ -13,7 +13,7 @@ from viewflare.app import create_app
 from viewflare.core import features
 from viewflare.core.config import Settings
 from viewflare.core.db import init_db
-from viewflare.jobs import discord, scheduler
+from viewflare.jobs import discord, worker
 from viewflare.platforms import discord_api
 
 # Built at runtime so secret scanners do not mistake it for a real webhook.
@@ -269,7 +269,7 @@ def test_the_scheduler_sends_at_the_set_time(tmp_path, webhook, monkeypatch):
     db = database.URL
     init_db(db)
     settings = Settings(database_url=db, data_dir=tmp_path, discord_webhook_url=WEBHOOK)
-    refresher = scheduler.AutoRefresh(database.APP_URL, "", settings)
+    refresher = worker.Worker(database.APP_URL, "", settings)
     monkeypatch.setattr(discord, "is_due", lambda conn, at, now=None: at == "08:00")
     refresher.tick()
     assert len(webhook.sent) == 1

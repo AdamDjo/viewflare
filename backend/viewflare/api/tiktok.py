@@ -9,6 +9,7 @@ from viewflare.accounts.users import CurrentUser
 from viewflare.api.deps import Context, SignedIn
 from viewflare.channels import tiktok
 from viewflare.core import switch
+from viewflare.core.db import update_lock
 
 
 def router(ctx: Context) -> APIRouter:
@@ -75,8 +76,9 @@ def router(ctx: Context) -> APIRouter:
         return RedirectResponse(f"/#/settings?tiktok={outcome}{channel}", status_code=303)
 
     def _first_sync(user: CurrentUser, account_id: int) -> None:
-        with ctx.db(user) as conn:
-            tiktok.sync_all(conn, settings, account_id)  # errors are kept on the account
+        with ctx.db(user) as conn, update_lock(conn, wait=60) as taken:
+            if taken:  # else the worker reads it: a new account is due at once
+                tiktok.sync_all(conn, settings, account_id)  # errors are kept on the account
 
     @api.delete("/accounts/{account_id}/tiktok", dependencies=[Depends(ctx.same_site_only)])
     def tiktok_disconnect(user: SignedIn, account_id: int) -> dict[str, bool]:

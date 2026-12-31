@@ -24,7 +24,7 @@ from test_accounts import GUEST, OWNER, browser, enter, invite
 from viewflare.core import db, roles
 from viewflare.core.config import Settings
 from viewflare.core.vault import Vault
-from viewflare.jobs.scheduler import AutoRefresh
+from viewflare.jobs.worker import Worker
 from viewflare.platforms import google, tiktok_api, youtube
 
 UNKNOWN = 999_999
@@ -41,6 +41,8 @@ OPEN_TABLES = {
 }
 # Belongs to the server, not to a user: everyone signed in reads it, only the owner writes it.
 SHARED_TABLES = {"server_settings"}
+# The worker's own state, which names nobody: anyone reads it, only the server writes it.
+WORKER_TABLES = {"worker_state"}
 # Held by the server for nobody in particular: a user can add a row and never read one.
 # See tests/test_account.py.
 SERVER_TABLES = {"erasure_log", "pending_revocations"}
@@ -90,7 +92,9 @@ def admin() -> psycopg.Connection:
 def personal_tables() -> list[str]:
     with admin() as conn:
         rows = conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-        return sorted({row[0] for row in rows} - OPEN_TABLES - SHARED_TABLES - SERVER_TABLES)
+        return sorted(
+            {row[0] for row in rows} - OPEN_TABLES - SHARED_TABLES - SERVER_TABLES - WORKER_TABLES
+        )
 
 
 def seed(user_id: int, who: str) -> dict:
@@ -159,6 +163,7 @@ def seed(user_id: int, who: str) -> dict:
         add("scheduled_videos", account_id=youtube, platform_id="s", title=mark, publish_at=now)
         add("schedule_syncs", account_id=youtube, error=f"{mark} error")
         add("job_runs", job="videos", started_at=now, finished_at=now, message=f"{mark} job")
+        add("update_turns", problem=f"{mark} problem", next_run_at=now, changed_at=now)
         add("app_settings", key="discord_webhook_url", value=f"{mark} webhook", updated_at=now)
         add("google_connections", account_id=youtube, refresh_token=mark, scope=mark)
         add(
@@ -423,6 +428,7 @@ OWNER_ROUTES = {
     "DELETE /api/invitations/{invitation_id}": lambda i: [("/api/invitations/1", {})],
     "GET /api/people": lambda i: [("/api/people", {})],
     "DELETE /api/people/{person_id}": lambda i: [("/api/people/1", {})],
+    "GET /api/updates": lambda i: [("/api/updates", {})],
 }
 # Answers 404 for every unknown address.
 CATCH_ALL = {f"{method} /api/{{path:path}}" for method in ("GET", "POST", "PUT", "PATCH", "DELETE")}
@@ -671,7 +677,7 @@ def test_one_users_failure_does_not_stop_the_others_jobs(two_users):
         if conn.user_id == two_users["owner"][2]:
             raise RuntimeError("the owner's data is broken")
 
-    AutoRefresh(database.APP_URL, "")._for_each_user(work)
+    Worker(database.APP_URL, "")._for_each_user(work)
 
     assert seen == {
         two_users["owner"][2]: ["alpha channel"],
@@ -692,10 +698,13 @@ def test_the_refresh_of_one_user_leaves_the_other_alone(two_users, monkeypatch):
         return []
 
     monkeypatch.setattr(youtube, "fetch_videos", no_videos_left)
-    AutoRefresh(database.APP_URL, "a-key").tick()
+    Worker(database.APP_URL, "a-key").tick()
 
     assert asked == [SHARED_YOUTUBE]
-    assert stored(owner_id) == before
+    after = stored(owner_id)
+    # The owner's own turn says when their next update is due, and nothing of the guest's.
+    del after["update_turns"], before["update_turns"]
+    assert after == before
     with admin() as conn:
         removed = conn.execute("SELECT user_id FROM videos WHERE removed_at IS NOT NULL").fetchall()
     assert removed == [(guest_id,)]

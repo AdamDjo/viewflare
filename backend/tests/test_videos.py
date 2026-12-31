@@ -1,4 +1,4 @@
-import threading
+import contextlib
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
 
@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from viewflare.app import create_app
 from viewflare.content import videos
 from viewflare.core.config import Settings
+from viewflare.core.db import update_lock
 from viewflare.platforms import youtube
 
 LORE = "UC" + "a" * 22
@@ -303,12 +304,9 @@ def test_quota_day_follows_pacific_time():
 def test_a_second_refresh_is_refused_while_one_runs(tmp_path, fake_youtube):
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
-        refresh_lock = videos._refresh_locks.setdefault(database.OWNER, threading.Lock())
-        assert refresh_lock.acquire(blocking=False)
-        try:
+        with contextlib.closing(database.connect()) as other, update_lock(other) as taken:
+            assert taken
             response = client.post("/api/videos/refresh")
-        finally:
-            refresh_lock.release()
 
     assert response.status_code == 409
     assert "already refreshing" in response.json()["detail"]["message"]

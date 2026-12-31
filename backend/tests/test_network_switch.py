@@ -14,7 +14,7 @@ from viewflare.app import create_app
 from viewflare.content.history import DAY, HOUR
 from viewflare.core.config import Settings
 from viewflare.core.vault import Vault
-from viewflare.jobs import discord, scheduler
+from viewflare.jobs import discord, worker
 from viewflare.platforms import google, instagram_api, tiktok_api, youtube
 
 NETWORKS = ("youtube", "instagram", "tiktok")
@@ -131,7 +131,7 @@ def refresh_everything(client, tmp_path) -> None:
     with conn.transaction():
         conn.execute("DELETE FROM job_runs")
     conn.close()
-    scheduler.AutoRefresh(database.APP_URL, settings=make_settings(tmp_path)).tick()
+    worker.Worker(database.APP_URL, settings=make_settings(tmp_path)).tick()
     with contextlib.suppress(AssertionError):  # the fake sender, when YouTube is on
         client.post("/api/videos/refresh")
     for path in ("overview", "videos", "filter-channels", "channels", "connections", "summary"):

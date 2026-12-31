@@ -32,7 +32,7 @@ from viewflare.core import db
 from viewflare.core.config import Settings
 from viewflare.core.vault import Vault
 from viewflare.inbox import comments
-from viewflare.jobs import scheduler
+from viewflare.jobs import scheduler, worker
 from viewflare.platforms import google, tiktok_api, youtube
 
 NOW = datetime.now(UTC)
@@ -48,9 +48,9 @@ def change(query: str, *params) -> None:
         conn.execute(query, params or None)
 
 
-def refresher(app_client) -> scheduler.AutoRefresh:
+def refresher(app_client) -> worker.Worker:
     current = app_client.app.state.settings
-    return scheduler.AutoRefresh(current.database_url, "", current)
+    return worker.Worker(current.database_url, "", current)
 
 
 def usable_tokens(app_client, access_expires_at: int = 2**40) -> None:
@@ -375,15 +375,15 @@ def test_what_is_still_to_revoke_names_nobody_and_no_user_reads_it(
 def test_the_erasures_run_with_the_automatic_refresh_off(two_users, monkeypatch):  # noqa: F811
     owner, _, _ = two_users["owner"]
     assert not owner.app.state.settings.auto_refresh
-    monkeypatch.setattr(scheduler, "START_DELAY_SECONDS", 0)
+    monkeypatch.setattr(worker, "START_DELAY_SECONDS", 0)
     job = refresher(owner)
-    ran, refreshed = [], []
-    monkeypatch.setattr(job, "erase", lambda: (ran.append(True), job._stop.set()))
-    monkeypatch.setattr(job, "tick", lambda: refreshed.append(True))
+    ran, fetched = [], []
+    monkeypatch.setattr(job, "erase", lambda: (ran.append(True), job.stopping.set()))
+    monkeypatch.setattr(scheduler, "due_jobs", lambda *args: fetched.append(True) or [])
 
-    job._loop()
+    job.run_forever()
 
-    assert (ran, refreshed) == ([True], [])
+    assert (ran, fetched) == ([True], [])
 
 
 # --- A removed guest --------------------------------------------------------------------------

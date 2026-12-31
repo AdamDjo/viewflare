@@ -20,7 +20,7 @@ import {
   type VideoSort,
 } from '@/lib/api'
 import { appHref, type Filter } from '@/lib/filter'
-import { dates, gains, numbers, percents, PLATFORM_LABELS, postKind, rate } from '@/lib/format'
+import { dates, gains, numbers, percents, PLATFORM_LABELS, postKind, rate, since } from '@/lib/format'
 import { useNetworkOn } from '@/lib/networks'
 import { onSetupSignal } from '@/lib/setup-events'
 import { studioGap } from '@/lib/studio'
@@ -143,6 +143,7 @@ function RefreshBar({
     run?.ok === false ||
     /failed:/.test(run?.message ?? '') ||
     accounts.some(({ account }) => account.videos_error !== null)
+  const warned = failed || reconnect || status.delay !== null
   const synced = accounts.flatMap(({ account }) => account.videos_synced_at ?? []).sort()
   const summary = failure
     ? "The refresh didn't work."
@@ -150,6 +151,8 @@ function RefreshBar({
       ? "Some figures couldn't be updated."
       : reconnect
         ? 'Google needs to be connected again.'
+        : status.delay
+          ? status.delay
         : run && run.finished_at === null
           ? 'Refreshing…'
           : synced.length === 0
@@ -161,9 +164,9 @@ function RefreshBar({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <p
           role={failed ? 'alert' : undefined}
-          className={cn('flex items-center gap-2 tabular-nums', failed || reconnect ? 'text-destructive' : 'text-muted-foreground')}
+          className={cn('flex items-center gap-2 tabular-nums', warned ? 'text-destructive' : 'text-muted-foreground')}
         >
-          {(failed || reconnect) && <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />}
+          {warned && <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />}
           {summary}
         </p>
         <button
@@ -612,14 +615,6 @@ function sortLabel(query: Query) {
 }
 
 /** "5 minutes ago", from an ISO date. */
-function since(iso: string) {
-  const minutes = Math.round((Date.parse(iso) - Date.now()) / 60_000)
-  const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
-  if (Math.abs(minutes) < 60) return relative.format(minutes, 'minute')
-  if (Math.abs(minutes) < 60 * 24) return relative.format(Math.round(minutes / 60), 'hour')
-  return relative.format(Math.round(minutes / (60 * 24)), 'day')
-}
-
 function NothingListed() {
   const on = useNetworkOn()
   const ways = [

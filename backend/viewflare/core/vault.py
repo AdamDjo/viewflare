@@ -46,6 +46,19 @@ class Vault:
             ) from None
 
 
+def read_key(directory: Path) -> str | None:
+    """The key kept in `secret.key` in `directory`; None before anything created it."""
+    path = directory / KEY_FILE_NAME
+    if not path.exists():
+        return None
+    key = path.read_text(encoding="ascii", errors="replace").strip()
+    try:
+        Vault(key)
+    except VaultError:
+        raise VaultError(f"{path} does not hold a valid key. Fix or delete it.") from None
+    return key
+
+
 def load_or_create_key(directory: Path) -> str:
     """The key kept in `secret.key` in `directory`, created the first time.
 
@@ -53,13 +66,8 @@ def load_or_create_key(directory: Path) -> str:
     an error: a new key would silently make every stored secret unreadable.
     """
     path = directory / KEY_FILE_NAME
-    if path.exists():
-        key = path.read_text(encoding="ascii", errors="replace").strip()
-        try:
-            Vault(key)
-        except VaultError:
-            raise VaultError(f"{path} does not hold a valid key. Fix or delete it.") from None
-        return key
+    if existing := read_key(directory):
+        return existing
     directory.mkdir(parents=True, exist_ok=True)
     key = Fernet.generate_key().decode()
     # Written in full to a private temporary file, then linked into place: nobody ever sees a

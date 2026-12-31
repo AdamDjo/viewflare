@@ -1,5 +1,6 @@
 """History of video stats: snapshots, the figures computed from them, and the hourly refresh."""
 
+import contextlib
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -13,8 +14,8 @@ from viewflare.app import create_app
 from viewflare.content import history, videos
 from viewflare.content.history import DAY, HOUR
 from viewflare.core.config import Settings
-from viewflare.core.db import init_db
-from viewflare.jobs import scheduler
+from viewflare.core.db import init_db, update_lock
+from viewflare.jobs import scheduler, worker
 from viewflare.platforms import youtube
 
 NOW = int(datetime.now(UTC).timestamp())
@@ -340,25 +341,22 @@ def test_an_unexpected_error_is_recorded_without_its_details(database, monkeypat
 def test_an_automatic_run_waits_while_a_manual_refresh_runs(database):
     scheduler.run_once(database, "test-key")
     before = scheduler.last_run(database)
-    refresh_lock = videos._refresh_locks.setdefault(test_database.OWNER, threading.Lock())
-    assert refresh_lock.acquire(blocking=False)
-    try:
+    with contextlib.closing(test_database.connect()) as other, update_lock(other) as taken:
+        assert taken
         assert scheduler.run_once(database, "test-key") is False
-    finally:
-        refresh_lock.release()
 
     assert scheduler.last_run(database) == before
 
 
 def test_the_schedule_is_hourly_and_survives_a_restart(tmp_path, database, fake_youtube):
-    refresher = scheduler.AutoRefresh(test_database.APP_URL, "test-key")
+    refresher = worker.Worker(test_database.APP_URL, "test-key")
     refresher.tick()
     refresher.tick()
     assert fake_youtube.calls.count("channels") == 1
 
     with database.transaction():
         database.execute("UPDATE job_runs SET started_at = %s", (iso(NOW - HOUR - 60),))
-    scheduler.AutoRefresh(test_database.APP_URL, "test-key").tick()
+    worker.Worker(test_database.APP_URL, "test-key").tick()
     assert fake_youtube.calls.count("channels") == 2
 
 
@@ -395,8 +393,8 @@ def test_a_run_cut_short_is_marked_when_the_app_starts_again(database):
     assert "stopped before" in run["message"]
 
 
-def test_the_app_refreshes_on_its_own_when_enabled(tmp_path, fake_youtube, monkeypatch):
-    monkeypatch.setattr(scheduler, "START_DELAY_SECONDS", 0)
+def test_the_worker_refreshes_on_its_own_when_enabled(tmp_path, fake_youtube, monkeypatch):
+    monkeypatch.setattr(worker, "START_DELAY_SECONDS", 0)
     init_db(test_database.URL)
     add_channel(tmp_path, "Lore", LORE)
     settings = Settings(
@@ -407,13 +405,24 @@ def test_the_app_refreshes_on_its_own_when_enabled(tmp_path, fake_youtube, monke
     )
 
     with TestClient(create_app(settings), base_url="http://localhost") as client:
-        deadline = time.monotonic() + 10
-        while True:
-            status = client.get("/api/videos").json()["auto_refresh"]
-            if status["last_run"] and status["last_run"]["finished_at"]:
-                break
-            assert time.monotonic() < deadline, "no automatic refresh happened"
-            time.sleep(0.05)
+        status = client.get("/api/videos").json()["auto_refresh"]
+        assert status["last_run"] is None  # the web app alone runs nothing
+        assert status["delay"] == "Automatic updates are not running. See Settings."
+
+        job = worker.Worker(client.app.state.settings.database_url, "test-key", settings)
+        running = threading.Thread(target=job.run_forever)
+        running.start()
+        try:
+            deadline = time.monotonic() + 10
+            while True:
+                status = client.get("/api/videos").json()["auto_refresh"]
+                if status["last_run"] and status["last_run"]["finished_at"] and not status["delay"]:
+                    break
+                assert time.monotonic() < deadline, "no automatic refresh happened"
+                time.sleep(0.05)
+        finally:
+            job.stopping.set()
+            running.join(timeout=10)
 
     assert status["enabled"] is True
     assert status["last_run"]["ok"] is True

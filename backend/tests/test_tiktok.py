@@ -19,7 +19,7 @@ from viewflare.app import create_app
 from viewflare.channels import tiktok
 from viewflare.core.config import Settings, load_settings
 from viewflare.core.vault import Vault
-from viewflare.jobs import scheduler
+from viewflare.jobs import worker
 from viewflare.platforms import tiktok_api
 from viewflare.platforms.tiktok_api import TikTokError
 
@@ -394,7 +394,7 @@ def test_the_hourly_job_needs_no_youtube_key(client, conn, fake, settings):
     sign_in(client, channel_with(conn))
     with conn.transaction():
         conn.execute("UPDATE tiktok_connections SET synced_at = NULL")
-    scheduler.AutoRefresh(settings.database_url, "", settings).tick()
+    worker.Worker(settings.database_url, "", settings).tick()
     assert status(client)["synced_at"]
     assert rows(conn, "SELECT ok FROM job_runs WHERE job = 'tiktok'") == [{"ok": 1}]
     assert not tiktok.is_due(conn, settings, datetime.now(UTC))
@@ -432,7 +432,7 @@ def test_without_app_keys_nothing_calls_tiktok(fake, settings, missing):
         assert client.get("/api/tiktok").json()["configured"] is False
         assert client.post(f"/api/channels/{channel}/tiktok/connect").status_code == 400
         assert back(client, "made-up") == "/#/settings?tiktok=failed"
-        scheduler.AutoRefresh(without.database_url, "", without).tick()
+        worker.Worker(without.database_url, "", without).tick()
         conn.close()
     assert fake.calls == []
 

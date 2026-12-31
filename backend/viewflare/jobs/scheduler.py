@@ -1,24 +1,18 @@
-"""The background job: while ViewFlare runs, what is due to be erased is erased, and video
-stats are fetched every hour.
-
-It works user by user, each with a connection of their own that only sees their data.
+"""What the worker does for one user: which updates are due, and the YouTube refresh.
 
 Each run is written to the database, so the Videos page can say when the last one happened
-and how it went. The schedule also comes from there: restarting the app does not refresh
-again before the hour is over.
+and how it went. The schedule also comes from there: restarting does not refresh again before
+the hour is over.
 """
 
 from __future__ import annotations
 
 import logging
-import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import ModuleType
 
-from viewflare.accounts import erasure
 from viewflare.analytics import (
     channel_analytics,
     launch_history,
@@ -28,21 +22,31 @@ from viewflare.analytics import (
     studio,
     traffic,
 )
-from viewflare.channels import connections, instagram, revocations, tiktok
+from viewflare.channels import connections, instagram, tiktok
 from viewflare.content import schedule, videos
-from viewflare.core import erasures, switch
+from viewflare.core import deadline, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import SYSTEM, Connection, open_db, transaction
+from viewflare.core.db import Connection, transaction, update_lock
 from viewflare.inbox import comments, emails
-from viewflare.jobs import discord
+from viewflare.jobs import discord, state
 from viewflare.platforms import discord_api
 
 INTERVAL = timedelta(hours=1)
-# How often the clock is checked. Short waits keep the schedule right after the computer sleeps.
-TICK_SECONDS = 60
-# A first check shortly after start, once the app is serving.
-START_DELAY_SECONDS = 5
 JOB = "videos"
+# The jobs a user can have, and what the status page calls each.
+JOBS = {
+    JOB: "YouTube",
+    instagram.JOB: "Instagram",
+    tiktok.JOB: "TikTok",
+    emails.JOB: "Unread emails",
+    discord_api.JOB: "Discord summary",
+}
+# Jobs that run every hour; the Discord summary runs once a day, at its own time.
+HOURLY = (JOB, instagram.JOB, tiktok.JOB, emails.JOB)
+# A problem older than this is from a job that no longer runs.
+PROBLEM_KEPT = timedelta(days=2)
+INTERRUPTED = "ViewFlare stopped before this refresh finished."
+TOO_SLOW = "ViewFlare stopped this refresh: it took too long."
 
 log = logging.getLogger(__name__)
 
@@ -81,7 +85,8 @@ def next_run_at(conn: Connection, now: datetime | None = None) -> datetime:
 
 
 def auto_refresh_status(conn: Connection, settings: Settings) -> dict:
-    """Whether stats refresh on their own, how the last automatic run went, and the next one."""
+    """Whether stats refresh on their own, how the last automatic run went, and the next one.
+    `delay` says they should but the worker has stopped."""
     settings = connections.effective(conn, settings)
     youtube_on = switch.network_on(conn, "youtube")  # the refresh told of here is YouTube's
     enabled = youtube_on and settings.auto_refresh and bool(settings.youtube_api_key)
@@ -94,24 +99,83 @@ def auto_refresh_status(conn: Connection, settings: Settings) -> dict:
         off_reason = "VIEWFLARE_AUTO_REFRESH is off in the .env file."
     elif not settings.youtube_api_key:
         off_reason = "Add your YouTube key in Settings, under Connections."
+    delay = None
+    if enabled and not state.is_alive(conn):
+        delay = (
+            "Automatic updates are not running. See Settings."
+            if connections.is_owner(conn)
+            else "Automatic updates are delayed."
+        )
     return {
         "enabled": enabled,
         "off_reason": off_reason,
+        "delay": delay,
         "last_run": last_run(conn),
         "next_run_at": next_run_at(conn).strftime("%Y-%m-%dT%H:%M:%SZ") if enabled else None,
     }
 
 
-def mark_interrupted(conn: Connection) -> None:
-    """Close a run left open by an app that stopped in the middle of it."""
+def mark_interrupted(conn: Connection, message: str = INTERRUPTED) -> None:
+    """Close the runs left open. Only call it while holding the user's update lock: nobody
+    else can be running them then."""
     with transaction(conn):
         conn.execute(
-            "UPDATE job_runs SET finished_at = %s, ok = false, "
-            "message = 'ViewFlare stopped before this refresh finished.' "
-            "WHERE user_id = viewflare_user_id() AND job IN (%s, %s, %s, %s, %s) "
-            "AND finished_at IS NULL",
-            (_iso(datetime.now(UTC)), JOB, emails.JOB, discord_api.JOB, instagram.JOB, tiktok.JOB),
+            "UPDATE job_runs SET finished_at = %s, ok = false, message = %s "
+            "WHERE user_id = viewflare_user_id() AND job = ANY(%s) AND finished_at IS NULL",
+            (_iso(datetime.now(UTC)), message, list(JOBS)),
         )
+
+
+def problem(conn: Connection, now: datetime) -> str | None:
+    """A short reason when the last run of some job failed, for the status page. It names
+    networks only: a run's message may hold what only its user should read."""
+    failed = conn.execute(
+        "SELECT job, message FROM job_runs WHERE user_id = viewflare_user_id() AND NOT ok "
+        "AND job = ANY(%s) AND started_at > %s ORDER BY job",
+        (list(JOBS), now - PROBLEM_KEPT),
+    ).fetchall()
+    slow = [JOBS[row["job"]] for row in failed if row["message"] == TOO_SLOW]
+    other = [JOBS[row["job"]] for row in failed if row["message"] != TOO_SLOW]
+    parts = [f"Failed: {', '.join(other)}."] if other else []
+    parts += [f"Took too long: {', '.join(slow)}."] if slow else []
+    return " ".join(parts) or None
+
+
+def next_due(conn: Connection, api_key: str, now: datetime) -> datetime | None:
+    """When this user's next hourly update is due; None when they have none."""
+    started = conn.execute(
+        "SELECT started_at FROM job_runs WHERE user_id = viewflare_user_id() AND job = ANY(%s) "
+        "AND job != %s AND started_at > %s",
+        (list(HOURLY), JOB, now - 2 * INTERVAL),
+    ).fetchall()
+    due = [max(datetime.fromisoformat(row["started_at"]) + INTERVAL, now) for row in started]
+    if api_key and switch.network_on(conn, "youtube"):
+        due.append(next_run_at(conn, now))
+    return min(due, default=None)
+
+
+def due_jobs(
+    conn: Connection, base: Settings | None, api_key: str, now: datetime
+) -> Iterator[Callable[[], object]]:
+    """Every job of this user that is due, with what runs it. Asked one at a time: whether a
+    job is due is looked at after the ones before it ran."""
+    # Google and the mailbox may have been set up in Settings since the last round.
+    settings = connections.effective(conn, base) if base else None
+    api_key = (settings.youtube_api_key if settings else "") or api_key
+    if api_key and switch.network_on(conn, "youtube") and next_run_at(conn, now) <= now:
+        yield lambda: run_once(conn, api_key, settings)
+    if settings is None:
+        return
+    if instagram.is_due(conn, now):
+        yield lambda: instagram.run_once(conn, settings)
+    if tiktok.is_due(conn, settings, now):
+        yield lambda: tiktok.run_once(conn, settings)
+    if settings.imap_configured and emails.is_due(conn, now):
+        yield lambda: emails.run_once(conn, settings)
+    if settings.discord_webhook_url:
+        at = connections.summary_time(connections.read_stored(conn, base))
+        if discord.is_due(conn, at, now):
+            yield lambda: discord.run_once(conn, settings)
 
 
 def _outcome(result: videos.RefreshResult) -> tuple[bool, str]:
@@ -171,8 +235,6 @@ def _refresh_videos(conn: Connection, api_key: str) -> tuple[bool, str]:
     """The videos and their public stats: whether it worked, and the run's first sentence."""
     try:
         return _outcome(videos.refresh_youtube_videos(conn, api_key))
-    except videos.RefreshRunning:
-        raise
     except Exception as exc:
         log.exception("Automatic refresh failed")
         return False, _unexpected(exc)
@@ -180,20 +242,18 @@ def _refresh_videos(conn: Connection, api_key: str) -> tuple[bool, str]:
 
 def run_once(conn: Connection, api_key: str, settings: Settings | None = None) -> bool:
     """Refresh now and record how it went. False when another refresh is already running."""
-    previous = last_run(conn)
-    _start_run(conn)
-    try:
+    with update_lock(conn) as taken:
+        if not taken:
+            return False
+        _start_run(conn)
         ok, message = _refresh_videos(conn, api_key)
-    except videos.RefreshRunning:
-        # Someone clicked "Refresh videos": put the record back and try again at the next tick.
-        _restore_run(conn, previous)
-        return False
-    for step in STEPS:
-        errors = _run_step(step, conn, api_key, settings)
-        if errors:
-            ok = False
-            message += f" {step.name} failed: {errors[0]}"
-    _finish_run(conn, ok, message)
+        for step in STEPS:
+            deadline.check()
+            errors = _run_step(step, conn, api_key, settings)
+            if errors:
+                ok = False
+                message += f" {step.name} failed: {errors[0]}"
+        _finish_run(conn, ok, message)
     return True
 
 
@@ -214,107 +274,3 @@ def _finish_run(conn: Connection, ok: bool, message: str) -> None:
             "viewflare_user_id() AND job = %s",
             (_iso(datetime.now(UTC)), ok, message, JOB),
         )
-
-
-def _restore_run(conn: Connection, previous: dict | None) -> None:
-    with transaction(conn):
-        if previous is None:
-            conn.execute(
-                "DELETE FROM job_runs WHERE user_id = viewflare_user_id() AND job = %s", (JOB,)
-            )
-        else:
-            conn.execute(
-                "UPDATE job_runs SET started_at = %s, finished_at = %s, ok = %s, message = %s "
-                "WHERE user_id = viewflare_user_id() AND job = %s",
-                (*(previous[k] for k in ("started_at", "finished_at", "ok", "message")), JOB),
-            )
-
-
-class AutoRefresh:
-    """Runs `run_once` on a background thread whenever the hour is up."""
-
-    def __init__(self, database_url: Path, api_key: str = "", settings: Settings | None = None):
-        self.database_url = database_url
-        self.api_key = api_key
-        self.settings = settings
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._loop, name="auto-refresh", daemon=True)
-
-    def start(self) -> None:
-        self._for_each_user(mark_interrupted)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        # A refresh in progress is not waited for: its writes are transactions.
-        self._thread.join(timeout=5)
-
-    def tick(self) -> None:
-        """Erase what is due, then refresh what is due for each user."""
-        self._erase_what_is_due()
-        self._for_each_user(self._refresh)
-
-    def _erase_what_is_due(self) -> None:
-        if self.settings is not None:
-            try:
-                self.erase()
-            except Exception:  # tried again at the next tick
-                log.exception("The erasures due could not run")
-
-    def erase(self, now: datetime | None = None) -> None:
-        """What has a date: removed guests after 7 days, and the sign-ins still to revoke.
-        It runs even with the automatic refresh off."""
-        now = now or datetime.now(UTC)
-        erasure.erase_removed_guests(self.settings, now)
-        with open_db(self.database_url, SYSTEM) as conn:
-            revocations.attempt(conn, self.settings, now=now)
-            erasures.prune(conn, now)
-
-    def _for_each_user(self, work: Callable[[Connection], None]) -> None:
-        """Run `work` for every user, the owner first, each on a connection of their own.
-        What fails for one never stops the others."""
-        with open_db(self.database_url, SYSTEM) as conn:
-            users = [
-                row["id"]
-                for row in conn.execute(
-                    "SELECT id FROM users WHERE is_active ORDER BY is_superuser DESC, id"
-                )
-            ]
-        for user_id in users:
-            if self._stop.is_set():
-                return
-            try:
-                with open_db(self.database_url, user_id) as conn:
-                    work(conn)
-            except Exception:  # a locked database, or a fault in one user's data
-                log.exception("Automatic refresh could not run for user %s", user_id)
-
-    def _refresh(self, conn: Connection) -> None:
-        now = datetime.now(UTC)
-        # Google and the mailbox may have been set up in Settings since the last tick.
-        settings = connections.effective(conn, self.settings) if self.settings else None
-        api_key = (settings.youtube_api_key if settings else "") or self.api_key
-        if api_key and switch.network_on(conn, "youtube") and next_run_at(conn, now) <= now:
-            run_once(conn, api_key, settings)
-        if settings is not None and instagram.is_due(conn, now):
-            instagram.run_once(conn, settings)
-        if settings is not None and tiktok.is_due(conn, settings, now):
-            tiktok.run_once(conn, settings)
-        if settings is not None and settings.imap_configured and emails.is_due(conn, now):
-            emails.run_once(conn, settings)
-        if settings is not None and settings.discord_webhook_url:
-            at = connections.summary_time(connections.read_stored(conn, self.settings))
-            if discord.is_due(conn, at, now):
-                discord.run_once(conn, settings)
-
-    def _loop(self) -> None:
-        delay = START_DELAY_SECONDS
-        while not self._stop.wait(delay):
-            delay = TICK_SECONDS
-            try:
-                if self.settings is None or self.settings.auto_refresh:
-                    self.tick()
-                else:
-                    self._erase_what_is_due()
-            except Exception:  # a locked or unreadable database: try again at the next tick
-                log.exception("Automatic refresh could not run")

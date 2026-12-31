@@ -8,6 +8,7 @@ from viewflare.accounts.users import CurrentUser
 from viewflare.api.deps import Context, SignedIn, bad_request
 from viewflare.api.models import InstagramToken
 from viewflare.channels import instagram, records
+from viewflare.core.db import update_lock
 
 
 def router(ctx: Context) -> APIRouter:
@@ -45,8 +46,9 @@ def router(ctx: Context) -> APIRouter:
         return {"connected": True, "channel": channel[0] if channel else None}
 
     def _first_instagram_sync(user: CurrentUser, account_id: int) -> None:
-        with ctx.db(user) as conn:
-            instagram.sync_all(conn, ctx.current(conn), account_id)  # errors are kept per account
+        with ctx.db(user) as conn, update_lock(conn, wait=60) as taken:
+            if taken:  # else the worker reads it: a new account is due at once
+                instagram.sync_all(conn, ctx.current(conn), account_id)  # errors are kept
 
     @api.delete("/accounts/{account_id}/instagram", dependencies=[Depends(ctx.same_site_only)])
     def instagram_disconnect(user: SignedIn, account_id: int) -> dict[str, bool]:

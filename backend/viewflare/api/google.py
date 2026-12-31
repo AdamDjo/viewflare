@@ -12,6 +12,7 @@ from viewflare.api.deps import Context, SignedIn, bad_request
 from viewflare.channels import records
 from viewflare.content import schedule
 from viewflare.core import switch
+from viewflare.core.db import update_lock
 
 
 def router(ctx: Context) -> APIRouter:
@@ -80,8 +81,10 @@ def router(ctx: Context) -> APIRouter:
                 try:
                     outcome, added_to = studio.finish_connect(conn, ctx.current(conn), state, code)
                     # Connected all the same if this fails; the next refresh retries.
-                    with contextlib.suppress(Exception):
-                        if revenue is None:
+                    with contextlib.suppress(Exception), update_lock(conn, wait=2) as taken:
+                        if not taken:
+                            pass  # an update is running: the next one reads this connection
+                        elif revenue is None:
                             studio.sync_all(conn, ctx.current(conn), force=True)
                             schedule.sync_all(conn, ctx.current(conn))
                         else:
