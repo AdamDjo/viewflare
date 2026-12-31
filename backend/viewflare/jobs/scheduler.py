@@ -13,13 +13,23 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import ModuleType
 
 from viewflare.accounts import erasure
-from viewflare.analytics import studio, traffic
+from viewflare.analytics import (
+    channel_analytics,
+    launch_history,
+    money,
+    retention,
+    search_terms,
+    studio,
+    traffic,
+)
 from viewflare.channels import connections, instagram, revocations, tiktok
-from viewflare.content import videos
+from viewflare.content import schedule, videos
 from viewflare.core import erasures, switch
 from viewflare.core.config import Settings
 from viewflare.core.db import SYSTEM, Connection, open_db, transaction
@@ -113,9 +123,81 @@ def _outcome(result: videos.RefreshResult) -> tuple[bool, str]:
     return False, f"{len(result.errors)} of {total} accounts failed: {result.errors[0]}"
 
 
+@dataclass(frozen=True)
+class Step:
+    """One part of the YouTube refresh, after the videos: `module.sync_all` and its name."""
+
+    name: str
+    module: ModuleType
+    # Needs the Google sign-in of a channel, so the settings; else the API key is enough.
+    google: bool = True
+    # Its logs only name the kind of error: a message could hold a private figure.
+    private: bool = False
+
+
+# Run in this order. A step that fails is told in the run's message, and the next one runs.
+STEPS = (
+    Step("Studio metrics", studio),
+    Step("Traffic sources", traffic),
+    Step("Comments", comments, google=False),
+    Step("Retention curves", retention),
+    Step("Search terms", search_terms),
+    Step("Channel analytics", channel_analytics),
+    Step("Launch history", launch_history),
+    Step("Money", money, private=True),
+    Step("Scheduled videos", schedule, private=True),
+)
+
+
+def _unexpected(exc: Exception) -> str:
+    return f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
+
+
+def _run_step(step: Step, conn: Connection, api_key: str, settings: Settings | None) -> list[str]:
+    """The errors of one step. The schedule must survive anything, and say what happened."""
+    if step.google and (settings is None or not settings.google_configured):
+        return []
+    try:
+        return step.module.sync_all(conn, settings if step.google else api_key)
+    except Exception as exc:
+        if step.private:
+            log.error("%s sync failed (%s)", step.name, type(exc).__name__)
+        else:
+            log.exception("%s sync failed", step.name)
+        return [_unexpected(exc)]
+
+
+def _refresh_videos(conn: Connection, api_key: str) -> tuple[bool, str]:
+    """The videos and their public stats: whether it worked, and the run's first sentence."""
+    try:
+        return _outcome(videos.refresh_youtube_videos(conn, api_key))
+    except videos.RefreshRunning:
+        raise
+    except Exception as exc:
+        log.exception("Automatic refresh failed")
+        return False, _unexpected(exc)
+
+
 def run_once(conn: Connection, api_key: str, settings: Settings | None = None) -> bool:
     """Refresh now and record how it went. False when another refresh is already running."""
     previous = last_run(conn)
+    _start_run(conn)
+    try:
+        ok, message = _refresh_videos(conn, api_key)
+    except videos.RefreshRunning:
+        # Someone clicked "Refresh videos": put the record back and try again at the next tick.
+        _restore_run(conn, previous)
+        return False
+    for step in STEPS:
+        errors = _run_step(step, conn, api_key, settings)
+        if errors:
+            ok = False
+            message += f" {step.name} failed: {errors[0]}"
+    _finish_run(conn, ok, message)
+    return True
+
+
+def _start_run(conn: Connection) -> None:
     with transaction(conn):
         conn.execute(
             "INSERT INTO job_runs (job, started_at) VALUES (%s, %s) "
@@ -123,113 +205,29 @@ def run_once(conn: Connection, api_key: str, settings: Settings | None = None) -
             "finished_at = NULL, ok = NULL, message = NULL",
             (JOB, _iso(datetime.now(UTC))),
         )
-    try:
-        ok, message = _outcome(videos.refresh_youtube_videos(conn, api_key))
-        if settings is not None and settings.google_configured:
-            studio_errors = studio.sync_all(conn, settings)
-            if studio_errors:
-                ok = False
-                message += f" Studio metrics failed: {studio_errors[0]}"
-            traffic_errors = traffic.sync_all(conn, settings)
-            if traffic_errors:
-                ok = False
-                message += f" Traffic sources failed: {traffic_errors[0]}"
-        comment_errors = comments.sync_all(conn, api_key)
-        if comment_errors:
-            ok = False
-            message += f" Comments failed: {comment_errors[0]}"
-        if settings is not None and settings.google_configured:
-            # Imported here so this job does not edit the shared import line above.
-            from viewflare.analytics import retention
 
-            retention_errors = retention.sync_all(conn, settings)
-            if retention_errors:
-                ok = False
-                message += f" Retention curves failed: {retention_errors[0]}"
-    except videos.RefreshRunning:
-        # Someone clicked "Refresh videos": put the record back and try again at the next tick.
-        with transaction(conn):
-            if previous is None:
-                conn.execute(
-                    "DELETE FROM job_runs WHERE user_id = viewflare_user_id() AND job = %s", (JOB,)
-                )
-            else:
-                conn.execute(
-                    "UPDATE job_runs SET started_at = %s, finished_at = %s, ok = %s, message = %s "
-                    "WHERE user_id = viewflare_user_id() AND job = %s",
-                    (*(previous[k] for k in ("started_at", "finished_at", "ok", "message")), JOB),
-                )
-        return False
-    except Exception as exc:  # the schedule must survive anything, and say what happened
-        log.exception("Automatic refresh failed")
-        ok, message = False, f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
-    if settings is not None and settings.google_configured:
-        # Imported here so this job does not edit the shared import line above.
-        from viewflare.analytics import search_terms
 
-        try:
-            search_errors = search_terms.sync_all(conn, settings)
-        except Exception as exc:  # the schedule must survive anything
-            log.exception("Search terms sync failed")
-            search_errors = [f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."]
-        if search_errors:
-            ok = False
-            message += f" Search terms failed: {search_errors[0]}"
-    if settings is not None and settings.google_configured:
-        # Imported here so this job does not edit the shared import line above.
-        from viewflare.analytics import channel_analytics
-
-        try:
-            analytics_errors = channel_analytics.sync_all(conn, settings)
-        except Exception as exc:  # the schedule must survive anything
-            log.exception("Channel analytics sync failed")
-            analytics_errors = [f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."]
-        if analytics_errors:
-            ok = False
-            message += f" Channel analytics failed: {analytics_errors[0]}"
-    if settings is not None and settings.google_configured:
-        # Imported here so this job does not edit the shared import line above.
-        from viewflare.analytics import launch_history
-
-        try:
-            launch_errors = launch_history.sync_all(conn, settings)
-        except Exception as exc:  # the schedule must survive anything
-            log.exception("Launch history sync failed")
-            launch_errors = [f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."]
-        if launch_errors:
-            ok = False
-            message += f" Launch history failed: {launch_errors[0]}"
-    if settings is not None and settings.google_configured:
-        # Imported here so this job does not edit the shared import line above.
-        from viewflare.analytics import money
-
-        try:
-            money_errors = money.sync_all(conn, settings)
-        except Exception as exc:  # the schedule must survive anything
-            log.error("Money sync failed (%s)", type(exc).__name__)  # no figure in the logs
-            money_errors = [f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."]
-        if money_errors:
-            ok = False
-            message += f" Money failed: {money_errors[0]}"
-    if settings is not None and settings.google_configured:
-        # Imported here so this job does not edit the shared import line above.
-        from viewflare.content import schedule
-
-        try:
-            schedule_errors = schedule.sync_all(conn, settings)
-        except Exception as exc:  # the schedule must survive anything
-            log.error("Scheduled videos sync failed (%s)", type(exc).__name__)
-            schedule_errors = [f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."]
-        if schedule_errors:
-            ok = False
-            message += f" Scheduled videos failed: {schedule_errors[0]}"
+def _finish_run(conn: Connection, ok: bool, message: str) -> None:
     with transaction(conn):
         conn.execute(
             "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE user_id = "
             "viewflare_user_id() AND job = %s",
             (_iso(datetime.now(UTC)), ok, message, JOB),
         )
-    return True
+
+
+def _restore_run(conn: Connection, previous: dict | None) -> None:
+    with transaction(conn):
+        if previous is None:
+            conn.execute(
+                "DELETE FROM job_runs WHERE user_id = viewflare_user_id() AND job = %s", (JOB,)
+            )
+        else:
+            conn.execute(
+                "UPDATE job_runs SET started_at = %s, finished_at = %s, ok = %s, message = %s "
+                "WHERE user_id = viewflare_user_id() AND job = %s",
+                (*(previous[k] for k in ("started_at", "finished_at", "ok", "message")), JOB),
+            )
 
 
 class AutoRefresh:
