@@ -80,6 +80,21 @@ jobs:
           role="SELECT rolsuper::int + rolbypassrls::int + rolcreaterole::int FROM pg_roles WHERE rolname = 'viewflare_app'"
           test "$(docker compose exec -T db psql -U viewflare -d viewflare -Atc "$role")" = 0
 
+      - name: The worker updates apart from the web app
+        run: |
+          test "$(docker compose ps --format '{{.Health}}' worker)" = healthy
+          curl -fsS "$BASE/api/updates" | grep -q '"alive":true'
+          test "$(docker compose exec -T worker id -u)" != 0
+          # No database password, and it cannot write the data folder.
+          docker compose exec -T worker sh -c 'test -z "$POSTGRES_PASSWORD$PGPASSWORD" && test ! -w /data'
+          docker compose up -d --scale worker=2 --wait --wait-timeout 60
+          docker compose stop worker
+          for id in $(docker compose ps -aq worker); do
+            test "$(docker inspect -f '{{.State.ExitCode}}' "$id")" = 0
+          done
+          curl -fsS -o /dev/null "$BASE/api/channels"
+          docker compose up -d --scale worker=1 --wait --wait-timeout 60
+
       - name: Data and key survive down and up, clean stop
         run: |
           curl -fsS -H 'Content-Type: application/json' -o /dev/null \
@@ -104,7 +119,7 @@ jobs:
           docker compose down -v
           docker compose up -d --wait --wait-timeout 120
           test "$(curl -fsS "$BASE/api/channels" | grep -c 'Kept channel')" = 0
-          docker compose stop viewflare
+          docker compose stop viewflare worker
           docker compose cp ../viewflare-backup/viewflare.dump db:/tmp/viewflare.dump
           docker compose exec -T db dropdb -U viewflare --force viewflare
           docker compose exec -T db createdb -U viewflare viewflare
