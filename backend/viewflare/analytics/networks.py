@@ -54,6 +54,8 @@ class _Series:
     # The figure now; None when the network never gave it.
     views: int | None
     points: list[tuple[int, int]] = field(default_factory=list)
+    # These networks are read every time.
+    lag: int = 0
 
 
 def _figure(series: list[_Series], now: int, days: int) -> tuple[int | None, bool]:

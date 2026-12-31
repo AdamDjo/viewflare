@@ -207,11 +207,17 @@ def test_a_refresh_running_during_the_deletion_brings_nothing_back(
     change("UPDATE tiktok_connections SET access_token = 'x', refresh_token = 'x'")
     deleted = []
 
-    def fetch_while_being_erased(channel_id, api_key, spend, subscribers):
+    def fetch_while_being_erased(video_ids, api_key):
         deleted.append(delete_account(client).status_code)
-        subscribers(5)
-        return [youtube.YouTubeVideo("new-video", "Late", "2026-12-01T00:00:00Z", None, 1, 1, 1, 1)]
+        late = youtube.YouTubeVideo("new-video", "Late", "2026-12-01T00:00:00Z", None, 1, 1, 1, 1)
+        return {"new-video": late}
 
+    monkeypatch.setattr(
+        youtube,
+        "fetch_channels",
+        lambda ids, key: {i: youtube.ChannelStats("uploads", 5) for i in ids},
+    )
+    monkeypatch.setattr(youtube, "fetch_uploads_page", lambda *_: (["new-video"], None))
     monkeypatch.setattr(youtube, "fetch_videos", fetch_while_being_erased)
 
     def work(conn):

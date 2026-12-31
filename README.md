@@ -184,7 +184,7 @@ On the first launch, ViewFlare opens a step-by-step assistant (about 8 minutes).
 2. **Your YouTube key**: create an API key on the Credentials page and paste it. ViewFlare tests it with one call (one quota unit) and stores it encrypted. `YOUTUBE_API_KEY` in `.env` still wins.
 3. **Google sign-in**: see below.
 
-With a YouTube API key, ViewFlare refreshes video stats every hour while it runs (less often for libraries too large for the daily quota) and keeps their history: hour by hour for the last 7 days and each video's first week, then one point a day. Set `VIEWFLARE_AUTO_REFRESH=off` to refresh only by hand.
+With a YouTube API key, ViewFlare refreshes video stats every hour while it runs: videos up to 10 days old every time, older ones at least once a day, and comments when their number changes (less often for libraries too large for the daily quota) and keeps their history: hour by hour for the last 7 days and each video's first week, then one point a day. Set `VIEWFLARE_AUTO_REFRESH=off` to refresh only by hand.
 
 > **Check YouTube's rules for your own copy.** With a plain API key, the [YouTube API Developer Policies](https://developers.google.com/youtube/terms/developer-policies) limit storing statistics to 30 days and restrict derived metrics such as the score, unless YouTube approves your project under its [derived metrics policy](https://developers.google.com/youtube/terms/derived-metrics-policy). ViewFlare does not enforce these limits: you run it with your own key, and you are responsible for how it is used.
 

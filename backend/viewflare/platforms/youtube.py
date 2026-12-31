@@ -5,7 +5,6 @@ from __future__ import annotations
 import http.client
 import json
 import re
-from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -125,8 +124,7 @@ def channel_from_item(item: dict) -> YouTubeChannel:
     )
 
 
-# Videos: one quota unit per call, 50 videos per call. A channel with N videos costs
-# 1 + 2 * ceil(N / 50) units: its uploads playlist, its pages, and their stats.
+# Videos: one quota unit per call, with up to 50 IDs or 50 uploads per call.
 # search.list is never used: it costs 100 units per call.
 PLAYLIST_ITEMS_URL = "https://www.googleapis.com/youtube/v3/playlistItems"
 VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
@@ -171,82 +169,80 @@ def thumbnail(snippet: dict) -> str | None:
     )
 
 
-def fetch_videos(
-    channel_id: str,
-    api_key: str,
-    spend: Callable[[int], None] = lambda units: None,
-    on_subscribers: Callable[[int | None], None] = lambda count: None,
-) -> list[YouTubeVideo]:
-    """Every public video of a channel with its public stats, newest first.
+@dataclass(frozen=True)
+class ChannelStats:
+    """What a refresh needs of a channel: where its uploads are, and its public subscriber
+    count, None when hidden."""
 
-    `spend(units)` runs before each call, so the caller can count quota or stop the fetch
-    by raising. Private and deleted videos are left out. `on_subscribers` receives the
-    channel's public subscriber count, None when hidden: it comes with the first call.
-    """
-    spend(1)
-    params = {"part": "contentDetails,statistics", "id": channel_id}
-    items = get_json(f"{API_URL}?{urlencode(params)}", api_key).get("items") or []
-    if not items:
-        raise YouTubeError("This YouTube channel no longer exists.")
-    uploads = items[0].get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads")
-    if not uploads:
-        # Never read as "no videos": that would empty the stored list on an odd reply.
-        raise YouTubeError("YouTube did not say where this channel's videos are.")
+    uploads: str | None
+    subscribers: int | None
 
-    stats = items[0].get("statistics", {})
-    hidden = stats.get("hiddenSubscriberCount")
-    on_subscribers(None if hidden else _count(stats, "subscriberCount"))
 
-    videos: list[YouTubeVideo] = []
-    page_token = None
-    while True:
-        params = {"part": "contentDetails", "playlistId": uploads, "maxResults": PAGE_SIZE}
-        if page_token:
-            params["pageToken"] = page_token
-        spend(1)
-        try:
-            page = get_json(f"{PLAYLIST_ITEMS_URL}?{urlencode(params)}", api_key)
-        except YouTubeError as exc:
-            # A channel that never uploaded has no uploads playlist yet.
-            if exc.status == 404 and not videos and not page_token:
-                return []
-            raise
-        ids = [
-            item["contentDetails"]["videoId"]
-            for item in page.get("items") or []
-            if item.get("contentDetails", {}).get("videoId")
-        ]
-        if ids:
-            spend(1)
-            params = {
-                "part": "snippet,statistics,contentDetails",
-                "id": ",".join(ids),
-                "maxResults": PAGE_SIZE,
-            }
-            for item in get_json(f"{VIDEOS_URL}?{urlencode(params)}", api_key).get("items") or []:
-                snippet = item.get("snippet", {})
-                stats = item.get("statistics", {})
-                if not snippet.get("publishedAt"):
-                    continue  # not released (yet): nothing to list
-                videos.append(
-                    YouTubeVideo(
-                        video_id=item["id"],
-                        title=snippet.get("title", ""),
-                        published_at=snippet.get("publishedAt", ""),
-                        thumbnail_url=thumbnail(snippet),
-                        duration_seconds=parse_duration(
-                            item.get("contentDetails", {}).get("duration")
-                        ),
-                        views=_count(stats, "viewCount"),
-                        likes=_count(stats, "likeCount"),
-                        comments=_count(stats, "commentCount"),
-                    )
-                )
-        page_token = page.get("nextPageToken")
-        if not page_token:
-            break
-    videos.sort(key=lambda video: video.published_at, reverse=True)
-    return videos
+def fetch_channels(channel_ids: list[str], api_key: str) -> dict[str, ChannelStats]:
+    """Up to 50 channels in one call, by ID. A channel that no longer exists is left out."""
+    params = {
+        "part": "contentDetails,statistics",
+        "id": ",".join(channel_ids),
+        "maxResults": PAGE_SIZE,
+    }
+    found = {}
+    for item in get_json(f"{API_URL}?{urlencode(params)}", api_key).get("items") or []:
+        stats = item.get("statistics", {})
+        hidden = stats.get("hiddenSubscriberCount")
+        found[item["id"]] = ChannelStats(
+            uploads=item.get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads"),
+            subscribers=None if hidden else _count(stats, "subscriberCount"),
+        )
+    return found
+
+
+def fetch_uploads_page(
+    playlist_id: str, api_key: str, page_token: str | None = None
+) -> tuple[list[str], str | None]:
+    """Up to 50 video IDs of an uploads playlist, newest first, and the next page's token."""
+    params = {"part": "contentDetails", "playlistId": playlist_id, "maxResults": PAGE_SIZE}
+    if page_token:
+        params["pageToken"] = page_token
+    try:
+        page = get_json(f"{PLAYLIST_ITEMS_URL}?{urlencode(params)}", api_key)
+    except YouTubeError as exc:
+        # A channel that never uploaded has no uploads playlist yet.
+        if exc.status == 404 and not page_token:
+            return [], None
+        raise
+    ids = [
+        item["contentDetails"]["videoId"]
+        for item in page.get("items") or []
+        if item.get("contentDetails", {}).get("videoId")
+    ]
+    return ids, page.get("nextPageToken")
+
+
+def fetch_videos(video_ids: list[str], api_key: str) -> dict[str, YouTubeVideo]:
+    """Up to 50 videos in one call, with their public stats, by ID. A private or deleted video,
+    or one not released yet, is left out."""
+    params = {
+        "part": "snippet,statistics,contentDetails",
+        "id": ",".join(video_ids),
+        "maxResults": PAGE_SIZE,
+    }
+    found = {}
+    for item in get_json(f"{VIDEOS_URL}?{urlencode(params)}", api_key).get("items") or []:
+        snippet = item.get("snippet", {})
+        stats = item.get("statistics", {})
+        if not snippet.get("publishedAt"):
+            continue
+        found[item["id"]] = YouTubeVideo(
+            video_id=item["id"],
+            title=snippet.get("title", ""),
+            published_at=snippet["publishedAt"],
+            thumbnail_url=thumbnail(snippet),
+            duration_seconds=parse_duration(item.get("contentDetails", {}).get("duration")),
+            views=_count(stats, "viewCount"),
+            likes=_count(stats, "likeCount"),
+            comments=_count(stats, "commentCount"),
+        )
+    return found
 
 
 # Comments: one quota unit per call. A video costs one call (its newest threads, one page).
@@ -270,11 +266,7 @@ class CommentThread:
     reply_authors: tuple[str | None, ...]
 
 
-def fetch_comment_threads(
-    video_id: str,
-    api_key: str,
-    spend: Callable[[int], None] = lambda units: None,
-) -> list[CommentThread]:
+def fetch_comment_threads(video_id: str, api_key: str) -> list[CommentThread]:
     """The newest comment threads of a video: one page, one quota unit. Read-only.
 
     Comments turned off, or a video that is gone, give an empty list.
@@ -286,7 +278,6 @@ def fetch_comment_threads(
         "textFormat": "plainText",
         "maxResults": COMMENT_PAGE_SIZE,
     }
-    spend(1)
     try:
         data = get_json(f"{COMMENT_THREADS_URL}?{urlencode(params)}", api_key)
     except YouTubeError as exc:

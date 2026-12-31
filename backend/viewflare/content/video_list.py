@@ -15,7 +15,14 @@ from viewflare.core.db import Connection
 
 VIDEOS_PER_PAGE = 50
 # Figures about the last 24 hours, hidden once the last refresh is too old to speak of them.
-_FRESH = f"videos.synced_at >= now() - make_interval(secs => {history.STALE_AFTER})"
+# As `history.stale_after`: an older YouTube video is read once a day, so it may be older.
+_FRESH = (
+    "videos.synced_at >= now() - make_interval(secs => CASE WHEN videos.synced_at "
+    f"- videos.published_at >= make_interval(secs => {history.DAILY_FROM}) AND EXISTS "
+    "(SELECT 1 FROM accounts a WHERE a.user_id = viewflare_user_id() "
+    "AND a.id = videos.account_id AND a.platform = 'youtube') "
+    f"THEN {history.DAILY_STALE_AFTER} ELSE {history.STALE_AFTER} END)"
+)
 VIEWS_24H = f"CASE WHEN {_FRESH} THEN videos.views_24h END"
 # Sort keys the Videos table offers, mapped to columns: never put user text in SQL.
 VIDEO_SORTS = {

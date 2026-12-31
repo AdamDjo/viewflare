@@ -67,14 +67,18 @@ def fake_videos(monkeypatch, **by_account) -> list[str]:
     """Replace YouTube. `by_account` says what happens for a platform ID, else it answers."""
     asked = []
 
-    def fetch(platform_id, api_key, spend, subscribers):
-        asked.append(platform_id)
+    def channels(channel_ids, api_key):
+        return {i: youtube.ChannelStats(uploads=i, subscribers=1) for i in channel_ids}
+
+    def uploads(platform_id, api_key, page_token=None):
+        if platform_id not in asked:
+            asked.append(platform_id)
         if act := by_account.get(platform_id.removeprefix("UC-")):
             act()
-        subscribers(1)
-        return []
+        return [], None
 
-    monkeypatch.setattr(youtube, "fetch_videos", fetch)
+    monkeypatch.setattr(youtube, "fetch_channels", channels)
+    monkeypatch.setattr(youtube, "fetch_uploads_page", uploads)
     return asked
 
 

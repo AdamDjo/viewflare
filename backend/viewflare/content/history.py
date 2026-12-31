@@ -32,6 +32,16 @@ MAX_GAP = 12 * HOUR
 # Figures about "now" are hidden once the last snapshot is older than this.
 STALE_AFTER = 6 * HOUR
 
+# A YouTube video younger than this is read every hour, an older one once a day. From ten days
+# on, the score accepts a day of difference in age (AGE_TOLERANCE), and launches, the sinking
+# list and the hourly history all concern the first week.
+HOURLY_AGE = 10 * DAY
+# A video read once a day: how old its figures may be, and how far apart two of its snapshots,
+# for them to still speak of "now" and of "the last 24 hours".
+DAILY_STALE_AFTER = 26 * HOUR
+# A video read from this age may next be read a day later: its figures stay good meanwhile.
+DAILY_FROM = HOURLY_AGE - STALE_AFTER
+
 # Rising: the last 24 hours brought at least this many times the video's earlier daily
 # average, and at least this many views, so tiny counts do not light up.
 RISING_FACTOR = 2.0
@@ -62,19 +72,33 @@ def is_short(video_format: str | None, duration: int | None) -> bool | None:
     return None if duration is None else duration <= SHORT_MAX_SECONDS
 
 
-def record_snapshots(conn: Connection, account_id: int, taken_at: int) -> None:
-    """Store the current counters of an account's listed videos. Runs in the caller's
-    transaction."""
+def read_daily(published: int, synced: int) -> bool:
+    """Whether a YouTube video read at `synced` may wait a day for its next reading."""
+    return synced - published >= DAILY_FROM
+
+
+def stale_after(published: int, synced: int) -> int:
+    """How old the figures of a YouTube video read at `synced` may be before they say nothing
+    of today."""
+    return DAILY_STALE_AFTER if read_daily(published, synced) else STALE_AFTER
+
+
+def record_snapshots(
+    conn: Connection, account_id: int, taken_at: int, read: list[str] | None = None
+) -> None:
+    """Store the current counters of an account's listed videos, or of those just `read` (by
+    platform ID) when only some were. Runs in the caller's transaction."""
     conn.execute(
         "INSERT INTO video_snapshots "
         "(video_id, taken_at, views, likes, comments, reach, shares, saves, avg_watch_seconds) "
         "SELECT id, %s::bigint, views, likes, comments, reach, shares, saves, avg_watch_seconds "
         "FROM videos WHERE account_id = %s AND removed_at IS NULL "
+        "AND (%s::text[] IS NULL OR platform_id = ANY(%s::text[])) "
         "ON CONFLICT (video_id, taken_at) DO UPDATE SET views = excluded.views, "
         "likes = excluded.likes, comments = excluded.comments, reach = excluded.reach, "
         "shares = excluded.shares, saves = excluded.saves, "
         "avg_watch_seconds = excluded.avg_watch_seconds",
-        (taken_at, account_id),
+        (taken_at, account_id, read, read),
     )
 
 
@@ -95,11 +119,11 @@ def thin_snapshots(conn: Connection, account_id: int, now: int) -> None:
     )
 
 
-def views_gained(published: int, points: list[tuple[int, int]]) -> int | None:
+def views_gained(published: int, points: list[tuple[int, int]], daily: bool = False) -> int | None:
     """Views gained in the 24 hours before the newest of `points` (time, views), oldest first.
 
     None until the history reaches that far back. A video released within those 24 hours
-    gained all its views in them.
+    gained all its views in them. With `daily`, an older video's snapshots may be a day apart.
     """
     if not points:
         return None
@@ -113,7 +137,7 @@ def views_gained(published: int, points: list[tuple[int, int]]) -> int | None:
     if after == 0:
         return None
     (t0, v0), (t1, v1) = points[after - 1], points[after]
-    if t1 - t0 > MAX_GAP:
+    if t1 - t0 > (DAILY_STALE_AFTER if daily and t1 - published >= HOURLY_AGE else MAX_GAP):
         return None
     return views - round(v0 + (v1 - v0) * (start - t0) / (t1 - t0))
 
@@ -152,8 +176,17 @@ def stands_out(score: float, low: float | None, high: float | None) -> int:
     return -1 if score <= SLOW_SHARE and (low is None or score < low) else 0
 
 
-def update_metrics(conn: Connection, account_id: int, now: int) -> None:
+def update_metrics(
+    conn: Connection,
+    account_id: int,
+    now: int,
+    read: list[str] | None = None,
+    daily: bool = False,
+) -> None:
     """Recompute each listed video's 24-hour gain, rising flag and score from its history.
+
+    With `read` (platform IDs), only those videos were read at `now`: the others keep what was
+    computed when they were. `daily` says older videos are only read once a day.
 
     Everything is computed before writing, so the database is locked only briefly.
     """
@@ -165,6 +198,15 @@ def update_metrics(conn: Connection, account_id: int, now: int) -> None:
             (account_id,),
         )
     }
+    updated = set(listed)
+    if read is not None:
+        updated = {
+            row["id"]
+            for row in conn.execute(
+                "SELECT id FROM videos WHERE account_id = %s AND platform_id = ANY(%s::text[])",
+                (account_id, read),
+            )
+        }
     history: dict[int, list[tuple[int, int]]] = defaultdict(list)
     for row in conn.execute(
         "SELECT video_snapshots.video_id, taken_at, video_snapshots.views FROM video_snapshots "
@@ -189,6 +231,8 @@ def update_metrics(conn: Connection, account_id: int, now: int) -> None:
 
     results = []
     for video_id, (published, short) in listed.items():
+        if video_id not in updated:
+            continue
         points = history.get(video_id, [])
         # A hidden count today leaves nothing to compare, whatever the past says.
         if not points or points[-1][0] != now:
@@ -196,7 +240,7 @@ def update_metrics(conn: Connection, account_id: int, now: int) -> None:
             continue
         views = points[-1][1]
         age = now - published
-        gained = views_gained(published, points)
+        gained = views_gained(published, points, daily)
         score = peers = low = high = None
         if short is not None:
             others = [

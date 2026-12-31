@@ -69,6 +69,8 @@ class Video:
     # The quarters of the usual, on the scale of `score`.
     score_low: float | None = None
     score_high: float | None = None
+    # For a video read once a day: the age of its last reading.
+    lag: int = 0
 
     @property
     def url(self) -> str:
@@ -112,6 +114,9 @@ def gain(video: Video, start: int, end: int) -> tuple[int | None, bool]:
     if video.published >= end:
         return 0, True
     points = video.points
+    # A video read once a day is measured up to its last reading. Every window moves by as
+    # much, so that two of them never count the same hours.
+    start, end = start - video.lag, end - video.lag
     # Tracked from its first day: it had no views when it was released.
     if points and 0 < points[0][0] - video.published <= DAY:
         points = [(video.published, 0), *points]
@@ -164,7 +169,8 @@ def _load_videos(conn: Connection, now: int, history_since: int | None = None) -
         f"videos.score_low, videos.score_high, videos.synced_at {active} ORDER BY videos.id"
     ):
         synced = history.epoch(row["synced_at"])
-        fresh = now - synced <= history.STALE_AFTER
+        published = history.epoch(row["published_at"])
+        fresh = now - synced <= history.stale_after(published, synced)
         found[row["id"]] = Video(
             id=row["id"],
             channel_id=row["channel_id"],
@@ -172,7 +178,7 @@ def _load_videos(conn: Connection, now: int, history_since: int | None = None) -
             platform_id=row["platform_id"],
             title=row["title"],
             thumbnail_url=row["thumbnail_url"],
-            published=history.epoch(row["published_at"]),
+            published=published,
             duration=row["duration_seconds"],
             format=row["format"],
             views=row["views"],
@@ -192,6 +198,10 @@ def _load_videos(conn: Connection, now: int, history_since: int | None = None) -
         (history_since,) if history_since is not None else (),
     ):
         found[row["video_id"]].points.append((row["taken_at"], row["views"]))
+    for video in found.values():
+        if video.points and history.read_daily(video.published, video.synced):
+            lag = now - video.points[-1][0]
+            video.lag = lag if 0 < lag <= history.DAILY_STALE_AFTER else 0
     return list(found.values())
 
 

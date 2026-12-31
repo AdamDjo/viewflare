@@ -197,9 +197,10 @@ def test_a_disabled_channel_is_left_out_of_the_refresh_cost(tmp_path):
         conn = database.connect()
         from viewflare.content import videos
 
-        assert videos.refresh_cost(conn) == 6
+        # The two channels in one call, an uploads page each, their recent videos together.
+        assert videos.refresh_cost(conn) == (4, 0)
         client.patch(f"/api/channels/{lore}/features", json={"features": {"video_stats": False}})
-        assert videos.refresh_cost(conn) == 3
+        assert videos.refresh_cost(conn) == (3, 0)
         conn.close()
 
 

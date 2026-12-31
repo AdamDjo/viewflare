@@ -6,6 +6,7 @@ import pytest
 from psycopg.conninfo import conninfo_to_dict
 
 from viewflare.core import db, roles
+from viewflare.platforms import youtube
 
 
 class Reused(db.Connection):
@@ -96,6 +97,16 @@ def closing_connections():
 
 def assert_test_database(conninfo: str) -> None:
     assert conninfo_to_dict(conninfo)["dbname"].startswith(database.PREFIX), "not a test database"
+
+
+@pytest.fixture(autouse=True)
+def no_youtube(monkeypatch):
+    """No test reaches the real YouTube API: one that forgets to fake it fails."""
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a test called the real YouTube API")
+
+    monkeypatch.setattr(youtube, "urlopen", refuse)
 
 
 @pytest.fixture(autouse=True)

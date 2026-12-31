@@ -40,7 +40,7 @@ from viewflare.core.db import (
     update_lock,
 )
 from viewflare.core.vault import read_key
-from viewflare.jobs import scheduler, state
+from viewflare.jobs import scheduler, shared_reads, state
 
 # How often the clock is checked. Short waits keep the schedule right after the computer sleeps.
 TICK_SECONDS = 60
@@ -145,17 +145,35 @@ class Worker:
 
         def turn(mine: Connection) -> None:
             nonlocal updated, failed
-            ran, problem = self._turn(mine, refresh, starting)
+            ran, problem = self._turn(mine, refresh, starting, together)
             updated += ran
             failed += ran and problem is not None
 
         try:
+            together = self._read_ahead(conn) if refresh else shared_reads.SharedRead()
             self._for_each_user(turn)
         except deadline.Stopped:
             state.mark_cut_run(conn)
             raise
         if updated:
             state.finish_run(conn, updated, failed)
+
+    def _read_ahead(self, conn: Connection) -> shared_reads.SharedRead:
+        try:
+            return shared_reads.prepare(
+                self._for_each_user,
+                conn,
+                self.settings,
+                self.api_key,
+                datetime.now(UTC),
+                self.time_limit,
+                self.stopping,
+            )
+        except deadline.Stopped:
+            raise
+        except Exception:  # each user's turn then reads for itself
+            log.exception("Could not read ahead for everybody")
+            return shared_reads.SharedRead()
 
     def _for_each_user(
         self, work: Callable[[Connection], None], *, removed_too: bool = False
@@ -183,7 +201,11 @@ class Worker:
         return open_db(self.database_url, user_id)
 
     def _turn(
-        self, conn: Connection, refresh: bool, starting: Callable[[], object]
+        self,
+        conn: Connection,
+        refresh: bool,
+        starting: Callable[[], object],
+        together: shared_reads.SharedRead,
     ) -> tuple[bool, str | None]:
         """One user's updates. Returns whether anything ran, and what failed, if anything.
         `starting` is called before the first job."""
@@ -196,7 +218,9 @@ class Worker:
             try:
                 if refresh:
                     with deadline.limit(self.time_limit, self.stopping):
-                        for run in scheduler.due_jobs(conn, self.settings, self.api_key, now):
+                        reader = together.of(conn.user_id)
+                        jobs = scheduler.due_jobs(conn, self.settings, self.api_key, now, reader)
+                        for run in jobs:
                             deadline.check()
                             if not ran:
                                 starting()

@@ -263,6 +263,7 @@ def test_the_sync_keeps_recording_its_figures(app, monkeypatch):
     )
     monkeypatch.setattr(youtube, "get_json", fake)
     turn(client, lore, False)
+    database.let_time_pass()
 
     assert client.post("/api/videos/refresh").status_code == 200
 

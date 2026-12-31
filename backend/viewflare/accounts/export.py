@@ -43,21 +43,22 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     ),
     "accounts": _columns(
         "id channel_id platform platform_id handle url subscribers videos_synced_at videos_error "
-        "comments_synced_at comments_error comments_stopped archived_at created_at"
+        "videos_listed_at comments_synced_at comments_error comments_stopped archived_at created_at"
     ),
     "channel_features": _columns("channel_id feature enabled"),
     "channel_rpm": _columns("channel_id format low high currency"),
     "videos": _columns(
         "id account_id platform_id title published_at thumbnail_url duration_seconds format "
         "media_type views likes comments reach shares saves avg_watch_seconds insights_at "
-        "views_24h rising score score_peers score_low score_high synced_at removed_at"
+        "views_24h rising score score_peers score_low score_high synced_at removed_at "
+        "comments_read comments_read_at"
     ),
     "video_snapshots": (
         "video_id",
         "taken_at:to_timestamp(taken_at)",
         *_columns("views likes comments reach shares saves avg_watch_seconds"),
     ),
-    "video_changes": _columns("id video_id field old_value new_value detected_at"),
+    "video_changes": _columns("id video_id field old_value new_value detected_at seen_before_at"),
     "video_studio_stats": _columns(
         "video_id ctr impressions avg_view_seconds avg_view_percentage subscribers_gained "
         "updated_at"
@@ -68,6 +69,7 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     "schedule_syncs": _columns("account_id uploads_id synced_at error"),
     "job_runs": _columns("job started_at finished_at ok message"),
     "update_turns": _columns("problem next_run_at changed_at figures_erased_by"),
+    "user_api_usage": _columns("platform day units"),
     "comments_to_answer": _columns(
         "account_id comment_id video_platform_id author text published_at likes is_question"
     ),

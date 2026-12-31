@@ -552,7 +552,7 @@ def test_the_saved_key_is_used_without_a_restart(tmp_path, key_check):
 
 def test_the_scheduler_refreshes_with_a_key_saved_later(tmp_path, key_check, monkeypatch):
     seen = []
-    monkeypatch.setattr(scheduler, "run_once", lambda conn, key, settings: seen.append(key))
+    monkeypatch.setattr(scheduler, "run_once", lambda conn, key, *_: seen.append(key))
     with make_client(tmp_path) as client:
         refresher = worker.Worker(database.APP_URL, "", client.app.state.settings)
         refresher.tick()

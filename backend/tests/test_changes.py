@@ -20,6 +20,7 @@ def fake(monkeypatch):
 
 
 def refresh(tmp_path):
+    database.let_time_pass()
     conn = database.connect()
     try:
         scheduler.videos.refresh_youtube_videos(conn, "test-key")
@@ -120,6 +121,14 @@ def test_ctr_weights_days_by_impressions_and_stops_at_seven_days():
     assert result["after"] == pytest.approx(0.20)
 
 
+def test_ctr_leaves_out_every_day_the_change_may_have_happened_on():
+    days = {day(n): (1000, 50.0 if n < 9 else 90.0) for n in range(7, 14)}
+
+    result = changes.ctr_around(days, day(10), first_day=day(9))
+
+    assert (result["before"], result["days"]) == (0.05, 2)
+
+
 def test_ctr_does_not_cross_another_change_of_the_same_video():
     days = {day(d): (100, 5.0) for d in (6, 7, 8, 9)}
     days.update({day(d): (100, 20.0) for d in (11, 12, 13, 14)})
@@ -157,7 +166,10 @@ def add_google(tmp_path, with_days=True):
                     "INSERT INTO video_reach_days VALUES (%s, 'v1', %s, 1000, %s)",
                     (account, f"202612{d:02d}", clicks),
                 )
-        conn.execute("UPDATE video_changes SET detected_at = '2026-12-10T08:00:00Z'")
+        conn.execute(
+            "UPDATE video_changes SET detected_at = '2026-12-10T08:00:00Z', "
+            "seen_before_at = '2026-12-10T07:00:00Z'"
+        )
     conn.close()
 
 

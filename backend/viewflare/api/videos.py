@@ -17,6 +17,9 @@ from viewflare.core.db import update_lock
 from viewflare.inbox import comments
 from viewflare.jobs import scheduler
 
+# The Refresh button reads again the public figures older than this.
+JUST_READ = timedelta(minutes=5)
+
 
 def router(ctx: Context) -> APIRouter:
     api = APIRouter(prefix="/api")
@@ -71,13 +74,14 @@ def router(ctx: Context) -> APIRouter:
                 api_key = ctx.current(conn).youtube_api_key
                 if not api_key:
                     raise bad_request(None, no_youtube_key(user), status=400)
-                videos.refresh_youtube_videos(conn, api_key)
+                reader = videos.reader(conn, api_key)
+                videos.refresh_youtube_videos(conn, api_key, shared=reader, max_age=JUST_READ)
                 schedule.sync_all(conn, ctx.current(conn))  # errors are kept per account
                 studio.sync_all(conn, ctx.current(conn), force=True)  # errors: see the connection
                 traffic.sync_all(conn, ctx.current(conn), force=True)  # errors are kept per account
                 channel_analytics.sync_all(conn, ctx.current(conn), force=True)  # same
                 money.sync_all(conn, ctx.current(conn), force=True)  # same
-                comments.sync_all(conn, api_key)  # errors are kept on the account
+                comments.sync_all(conn, api_key, shared=reader)  # errors: on the account
             return video_list.list_videos(
                 conn, VideoQuery(), scheduler.auto_refresh_status(conn, ctx.settings)
             )

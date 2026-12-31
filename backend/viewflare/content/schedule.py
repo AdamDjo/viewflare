@@ -38,6 +38,7 @@ def _spend(conn: Connection) -> None:
     if videos.quota_used(conn) + 1 > videos.REFRESH_BUDGET:
         raise videos.QuotaExceeded("Today's YouTube quota is used up.")
     videos.record_usage(conn, 1)
+    videos.charge(conn, 1)
 
 
 def _publish_time(item: dict, now: datetime) -> str | None:
