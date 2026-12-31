@@ -77,7 +77,10 @@ def record_turn(
             "VALUES (%s, %s, %s, %s) "
             "ON CONFLICT (user_id) DO UPDATE SET problem = excluded.problem, "
             "next_run_at = excluded.next_run_at, "
-            "figures_erased_by = excluded.figures_erased_by, changed_at = excluded.changed_at "
+            "figures_erased_by = excluded.figures_erased_by, "
+            # Since when the problem lasts: the next run moving does not restart it.
+            "changed_at = CASE WHEN update_turns.problem IS DISTINCT FROM excluded.problem "
+            "THEN excluded.changed_at ELSE update_turns.changed_at END "
             "WHERE (update_turns.problem, update_turns.next_run_at, "
             "update_turns.figures_erased_by) IS DISTINCT FROM "
             "(excluded.problem, excluded.next_run_at, excluded.figures_erased_by)",

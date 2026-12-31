@@ -471,21 +471,23 @@ def _note_withdrawal(conn: Connection, row: Row, exc: google.GoogleError) -> Non
         conn.execute(
             "UPDATE google_connections SET needs_reconnect = true, "
             "withdrawn_at = coalesce(withdrawn_at, %s) "
-            "WHERE account_id = %s AND refresh_token = %s",
+            "WHERE account_id = %s AND refresh_token = %s AND user_id = viewflare_user_id()",
             (_iso(_now()), row["account_id"], row["refresh_token"]),
         )
 
 
-def confirm_withdrawals(conn: Connection, settings: Settings) -> None:
-    """Ask Google about the connections it refused for another reason, such as a rejected
-    access token: withdrawn access is only known by asking for a new one."""
+def confirm_withdrawals(conn: Connection, settings: Settings, *, everyone: bool = False) -> None:
+    """Ask Google whether access was withdrawn: it is only known by asking for a new access
+    token. It asks about the connections already refused or, with `everyone`, about all of
+    them: an archived channel is never synced, and would otherwise never be found out."""
     if not switch.network_on(conn, "youtube") or not settings.google_configured:
         return
     vault = Vault(settings.secret_key)
     for row in conn.execute(
         "SELECT account_id, refresh_token FROM google_connections "
-        "WHERE user_id = viewflare_user_id() AND needs_reconnect AND withdrawn_at IS NULL "
-        "ORDER BY account_id"
+        "WHERE user_id = viewflare_user_id() AND (needs_reconnect OR %s) "
+        "AND withdrawn_at IS NULL ORDER BY account_id",
+        (everyone,),
     ).fetchall():
         try:
             google.refresh(
@@ -632,8 +634,13 @@ def _access_token(conn: Connection, settings: Settings, vault: Vault, row) -> st
             with transaction(conn):
                 conn.execute(
                     "UPDATE google_connections SET needs_reconnect = true, access_token = NULL, "
-                    "studio_error = %s WHERE account_id = %s",
-                    ("Google no longer accepts this connection. Connect again.", row["account_id"]),
+                    "studio_error = %s WHERE account_id = %s AND refresh_token = %s "
+                    "AND user_id = viewflare_user_id()",
+                    (
+                        "Google no longer accepts this connection. Connect again.",
+                        row["account_id"],
+                        row["refresh_token"],
+                    ),
                 )
             _note_withdrawal(conn, row, exc)
         raise
@@ -899,12 +906,15 @@ def sync_all(conn: Connection, settings: Settings, *, force: bool = False) -> li
         except (google.GoogleError, VaultError, StudioError) as exc:
             message = str(exc)
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
-                with transaction(conn):
-                    conn.execute(
-                        "UPDATE google_connections SET needs_reconnect = true WHERE "
-                        "account_id = %s",
-                        (row["id"],),
-                    )
+                # A dead sign-in is already flagged, on the very token Google refused: not
+                # over a connection made again meanwhile.
+                if exc.code != "invalid_grant":
+                    with transaction(conn):
+                        conn.execute(
+                            "UPDATE google_connections SET needs_reconnect = true "
+                            "WHERE account_id = %s AND user_id = viewflare_user_id()",
+                            (row["id"],),
+                        )
                 message = "Google no longer accepts this connection. Connect again."
         except Exception as exc:  # one account must never stop the others
             log.exception("Studio sync failed")

@@ -792,3 +792,22 @@ def test_a_rejected_access_token_is_checked_for_a_withdrawal(client, fake_google
     erase_after(tmp_path, 0)
 
     assert rows(tmp_path, "SELECT withdrawn_at FROM google_connections")[0][0] is not None
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    ["UPDATE channels SET archived_at = now()", "UPDATE users SET is_active = false"],
+)
+def test_a_withdrawal_is_found_without_any_sync(client, fake_google, tmp_path, hidden):
+    channel, _ = seed(tmp_path)
+    sign_in(client, channel)
+    # An archived channel is never synced, nor is a removed guest updated.
+    with contextlib.closing(database.connect()) as conn:
+        conn.execute(hidden)
+    fake_google.refresh_fails = True
+
+    erase_after(tmp_path, 0)
+
+    assert rows(tmp_path, "SELECT withdrawn_at FROM google_connections")[0][0] is not None
+    erase_after(tmp_path, 8)
+    assert private_rows(tmp_path)[0] == 0

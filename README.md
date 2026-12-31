@@ -90,7 +90,7 @@ The hourly updates, the daily Discord summary and the erasures due by date run i
 
 `VIEWFLARE_AUTO_REFRESH=off` turns the updates off; erasures still run, so keep the worker running.
 
-When Google says access to a YouTube channel was withdrawn, the private figures read through it are erased 7 days later, unless the channel is connected again. The date shows next to **Reconnect Google**.
+The worker checks every connected YouTube channel with Google once a day. When Google says access was withdrawn, the private figures read through it are erased 7 days later, unless the channel is connected again. The date shows next to **Reconnect Google**.
 
 Without Docker, `python -m viewflare` starts the web app and the worker together, and both write to the same terminal. To run them apart, for instance as two services, use `python -m viewflare web` and `python -m viewflare worker`, with the same `.env`, data folder and secret key. The web app sets the database up; the worker waits for it.
 

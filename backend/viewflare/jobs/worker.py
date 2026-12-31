@@ -56,6 +56,9 @@ LOCK = "viewflare.worker"
 # Touched at each beat: the health check of the container reads its age.
 BEAT_FILE = Path(tempfile.gettempdir()) / "viewflare-worker.beat"
 
+# How often Google is asked about connections it has not refused.
+CHECK_ALL_EVERY = timedelta(days=1)
+
 log = logging.getLogger(__name__)
 
 
@@ -81,6 +84,7 @@ class Worker:
         self.time_limit = time_limit
         self.stopping = threading.Event()
         self._confirmed_at: datetime | None = None
+        self._checked_all_at: datetime | None = None
 
     def tick(self, *, refresh: bool = True) -> bool:
         """One round: erase what is due, then (with `refresh`) update what is due for each
@@ -105,13 +109,25 @@ class Worker:
         ask = self._confirmed_at is None or abs(now - self._confirmed_at) >= CONFIRM_EVERY
         if ask:
             self._confirmed_at = now
+        everyone = (
+            self._checked_all_at is None or abs(now - self._checked_all_at) >= CHECK_ALL_EVERY
+        )
+        if everyone:
+            self._checked_all_at = now
 
         def forget(conn: Connection) -> None:
             studio.erase_withdrawn(conn, now)
-            if ask:
-                studio.confirm_withdrawals(conn, connections.effective(conn, self.settings))
+            if not (ask or everyone):
+                return
+            settings = connections.effective(conn, self.settings)
+            try:  # a Google that does not answer must not hold the updates of everyone
+                with deadline.limit(self.time_limit, self.stopping):
+                    studio.confirm_withdrawals(conn, settings, everyone=everyone)
+            except deadline.OutOfTime:
+                log.warning("Asking Google about user %s took too long", conn.user_id)
 
-        self._for_each_user(forget)
+        # Removed guests too: the 7 days of a withdrawn access may end before theirs.
+        self._for_each_user(forget, removed_too=True)
 
     def _erase_what_is_due(self) -> None:
         if self.settings is not None:
@@ -141,19 +157,22 @@ class Worker:
         if updated:
             state.finish_run(conn, updated, failed)
 
-    def _for_each_user(self, work: Callable[[Connection], None]) -> None:
+    def _for_each_user(
+        self, work: Callable[[Connection], None], *, removed_too: bool = False
+    ) -> None:
         """Run `work` for every user, each on a connection of their own. What fails for one
-        never stops the others."""
+        never stops the others. Raises `deadline.Stopped` rather than leave some out."""
         with open_db(self.database_url, SYSTEM) as conn:
             users = [
                 row["id"]
                 for row in conn.execute(
-                    "SELECT id FROM users WHERE is_active ORDER BY is_superuser DESC, id"
+                    "SELECT id FROM users WHERE is_active OR %s ORDER BY is_superuser DESC, id",
+                    (removed_too,),
                 )
             ]
         for user_id in fair_order(users, datetime.now(UTC)):
             if self.stopping.is_set():
-                return
+                raise deadline.Stopped
             try:
                 with self._as(user_id) as conn:
                     work(conn)
