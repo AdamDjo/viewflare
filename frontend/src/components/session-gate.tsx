@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { api, onSignedOut } from '@/lib/api'
 import { useHash } from '@/lib/filter'
-import { SignedInUser } from '@/lib/session'
+import { PublicPages, SignedInUser } from '@/lib/session'
 import { useRequest } from '@/lib/use-request'
 import { SignInPage } from '@/pages/sign-in'
 
@@ -49,7 +49,14 @@ export function SessionGate({ children }: { children: ReactNode }) {
       </main>
     )
   }
-  if (open) return <SignedInUser.Provider value={user}>{children}</SignedInUser.Provider>
+  const publicPages = session?.public_pages === true
+  if (open) {
+    return (
+      <PublicPages.Provider value={publicPages}>
+        <SignedInUser.Provider value={user}>{children}</SignedInUser.Provider>
+      </PublicPages.Provider>
+    )
+  }
   const error = new URLSearchParams(hash.split('?')[1] ?? '').get('error')
-  return <SignInPage error={error ?? (ended ? 'ended' : null)} invitation={invitation} />
+  return <SignInPage error={error ?? (ended ? 'ended' : null)} invitation={invitation} publicPages={publicPages} />
 }

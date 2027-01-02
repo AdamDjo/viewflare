@@ -17,5 +17,7 @@ export default defineConfig({
   build: {
     outDir: '../backend/viewflare/web',
     emptyOutDir: true,
+    // The app, and the shell of the public pages (see prerender.mjs).
+    rollupOptions: { input: ['index.html', 'public.html'] },
   },
 })

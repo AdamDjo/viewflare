@@ -25,12 +25,17 @@ def client_key(address: str) -> str:
     return str(parsed)
 
 
+def prune(conn: Connection, now: datetime | None = None) -> None:
+    """Erase the attempts that no longer count."""
+    since = (now or datetime.now(UTC)) - WINDOW
+    conn.execute("DELETE FROM sign_in_attempts WHERE attempted_at < %s", (since,))
+
+
 def count(conn: Connection, client: str) -> bool:
     """Count one attempt of this client; False, and nothing counted, once over the limit."""
     with transaction(conn):
         lock(conn, f"viewflare.sign_in.{client}")
-        since = datetime.now(UTC) - WINDOW
-        conn.execute("DELETE FROM sign_in_attempts WHERE attempted_at < %s", (since,))
+        prune(conn)
         made = conn.execute(
             "SELECT count(*) FROM sign_in_attempts WHERE client = %s", (client,)
         ).fetchone()[0]

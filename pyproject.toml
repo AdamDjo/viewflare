@@ -39,7 +39,7 @@ include = ["viewflare*"]
 
 # The built interface, present when frontend/ was built before packaging.
 [tool.setuptools.package-data]
-viewflare = ["web/**/*"]
+viewflare = ["web/**/*", "web_pages/*"]
 
 [tool.ruff]
 src = ["backend"]

@@ -1,5 +1,5 @@
 import { useContext, useState } from 'react'
-import { LogOut, UserRound } from 'lucide-react'
+import { LogOut, ScrollText, ShieldCheck, UserRound } from 'lucide-react'
 
 import { ChannelAvatar } from '@/components/channel-avatar'
 import {
@@ -14,7 +14,7 @@ import { SidebarMenuButton, SidebarMenuItem, useSidebar } from '@/components/ui/
 import { api, toApiError } from '@/lib/api'
 import { appHref } from '@/lib/filter'
 import { ACCOUNT, useRoute } from '@/lib/routes'
-import { SignedInUser } from '@/lib/session'
+import { PublicPages, SignedInUser } from '@/lib/session'
 
 /**
  * The signed-in person at the foot of the sidebar, with their account and the way out. In local
@@ -22,6 +22,7 @@ import { SignedInUser } from '@/lib/session'
  */
 export function AccountMenu() {
   const user = useContext(SignedInUser)
+  const publicPages = useContext(PublicPages)
   const [failure, setFailure] = useState<string | null>(null)
   const route = useRoute()
   const { setOpenMobile } = useSidebar()
@@ -70,6 +71,22 @@ export function AccountMenu() {
           <DropdownMenuLabel className="truncate">{user.email}</DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild>{account}</DropdownMenuItem>
+          {publicPages && (
+            <>
+              <DropdownMenuItem asChild>
+                <a href="/privacy">
+                  <ShieldCheck aria-hidden="true" />
+                  Privacy
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <a href="/terms">
+                  <ScrollText aria-hidden="true" />
+                  Terms
+                </a>
+              </DropdownMenuItem>
+            </>
+          )}
           <DropdownMenuItem onSelect={() => void signOut()}>
             <LogOut aria-hidden="true" />
             Sign out

@@ -129,6 +129,22 @@ The first person to sign in with the verified address of `VIEWFLARE_OWNER_EMAIL`
 - **Sessions** last 14 days and are kept in the database, so signing out ends them for good. Sign-in attempts are limited to 20 per client every 15 minutes.
 - **Server secrets** (API keys, mailbox, Google client) can only be set in `.env` on an online app. For Studio metrics, also register `https://your-domain/api/google/callback`.
 
+### Public pages
+
+A service open to other people needs pages anyone can read, and Google asks for them to verify an app. With `VIEWFLARE_PUBLIC_PAGES=on`, ViewFlare serves a home page at `/`, and `/privacy`, `/terms` and `/contact`. Whoever is signed in still gets the app at `/`; everyone else reaches the sign-in screen at `/app`, where the app's own links (`/#/…`, invitations included) lead. Off (the default), nothing changes.
+
+```sh
+VIEWFLARE_PUBLIC_PAGES=on
+VIEWFLARE_OPERATOR_NAME=Example Studio
+VIEWFLARE_OPERATOR_COUNTRY=Exampleland
+VIEWFLARE_CONTACT_EMAIL=contact@example.com
+VIEWFLARE_BACKUP_DAYS=14
+```
+
+It needs accounts mode, and ViewFlare refuses to start with a setting missing. The pages are React, written to HTML by `npm run build` (the Docker image does it), so they read without JavaScript and are not served by `npm run dev`.
+
+**Read the privacy policy and the terms before you turn them on** (`frontend/src/public/`): they describe what this code does, but you run the service and they speak for you. Have them checked for your country. Keeping backups no longer than you say, and limiting how long your server's logs are kept, are yours to do.
+
 ### Sharing the YouTube quota
 
 One server has 10,000 YouTube units a day for everybody, and ViewFlare spends at most 9,000. In accounts mode, each guest has a limit of **5 YouTube channels** and **500 units a day** (a followed channel costs about 40 to 100). Change the default with **Settings > People > Guest limits**, or one person's from the menu on their row. The owner has no personal limit, and local mode has none at all.

@@ -28,4 +28,5 @@ Thumbs.db
 
 # Built web interface (frontend/ -> npm run build)
 backend/viewflare/web/
+backend/viewflare/web_pages/
 node_modules/

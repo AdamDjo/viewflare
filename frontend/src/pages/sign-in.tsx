@@ -31,7 +31,17 @@ const MESSAGES: Record<string, Message> = {
   ended: { title: 'Sign in again', text: 'Your session ended.' },
 }
 
-export function SignInPage({ error, invitation }: { error: string | null; invitation: string | null }) {
+const LINK = 'underline decoration-1 hover:decoration-2'
+
+export function SignInPage({
+  error,
+  invitation,
+  publicPages,
+}: {
+  error: string | null
+  invitation: string | null
+  publicPages: boolean
+}) {
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const message = error ? (MESSAGES[error] ?? MESSAGES.failed) : invitation ? INVITED : WELCOME
@@ -84,6 +94,13 @@ export function SignInPage({ error, invitation }: { error: string | null; invita
         {failure && (
           <p role="alert" className="text-sm text-destructive">
             {failure}
+          </p>
+        )}
+        {publicPages && (
+          <p className="text-sm text-pretty text-muted-foreground">
+            By continuing, you accept the <a className={LINK} href="/terms">terms</a>, the{' '}
+            <a className={LINK} href="/privacy">privacy policy</a> and the{' '}
+            <a className={LINK} href="https://www.youtube.com/t/terms">YouTube Terms of Service</a>.
           </p>
         )}
       </div>

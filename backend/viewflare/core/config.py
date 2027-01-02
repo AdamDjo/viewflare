@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,6 +16,14 @@ DEFAULT_DATA_DIR = "data"
 # The database `npm run dev` starts (compose.dev.yaml): on this computer only, throwaway password.
 DEV_DATABASE_URL = "postgresql://viewflare:viewflare@127.0.0.1:54329/viewflare_dev"
 DEFAULT_IMAP_PORT = 993
+# What the public pages say about who runs the service: all needed to turn them on.
+PUBLIC_PAGES_SETTINGS = {
+    "VIEWFLARE_OPERATOR_NAME": "operator_name",
+    "VIEWFLARE_OPERATOR_COUNTRY": "operator_country",
+    "VIEWFLARE_CONTACT_EMAIL": "contact_email",
+    "VIEWFLARE_BACKUP_DAYS": "backup_days",
+}
+_EMAIL = re.compile(r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 
 
@@ -49,6 +58,15 @@ class Settings:
     # The Google client of the ViewFlare sign-in, from the environment only.
     sign_in_client_id: str = ""
     sign_in_client_secret: str = field(default="", repr=False)
+
+    # Home, privacy, terms and contact pages, readable by anyone, for a service open to others.
+    public_pages: bool = False
+    # Who runs it, their country and where to write, as those pages show them.
+    operator_name: str = ""
+    operator_country: str = ""
+    contact_email: str = ""
+    # For how many days a backup of the database is kept, as the privacy page says.
+    backup_days: int = 0
 
     # Google sign-in for Studio metrics. All secret except the client ID and redirect URI.
     google_client_id: str = ""
@@ -130,6 +148,19 @@ class Settings:
             missing = [name for name, value in needed.items() if not value]
             if missing:
                 return f"accounts mode needs {', '.join(missing)} (see .env.example)."
+        return self.public_pages_problem()
+
+    def public_pages_problem(self) -> str | None:
+        """Why the public pages cannot be shown; None when they may, or are off."""
+        if not self.public_pages:
+            return None
+        if not self.accounts:
+            return "VIEWFLARE_PUBLIC_PAGES=on needs sign-in: set VIEWFLARE_ACCOUNTS=on."
+        missing = [name for name, at in PUBLIC_PAGES_SETTINGS.items() if not getattr(self, at)]
+        if missing:
+            return f"VIEWFLARE_PUBLIC_PAGES=on needs {', '.join(missing)} (see .env.example)."
+        if not _EMAIL.fullmatch(self.contact_email):
+            return "VIEWFLARE_CONTACT_EMAIL must be an email address such as contact@example.com."
         return None
 
 
@@ -182,6 +213,10 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
     if not 1 <= imap_port <= 65535:
         raise ValueError(f"IMAP_PORT must be between 1 and 65535, got {imap_port}")
 
+    backup_text = _get(env, "VIEWFLARE_BACKUP_DAYS", "")
+    if backup_text and not (backup_text.isascii() and backup_text.isdigit() and int(backup_text)):
+        raise ValueError(f"VIEWFLARE_BACKUP_DAYS must be a number of days, got {backup_text!r}")
+
     client = ("VIEWFLARE_SIGN_IN_CLIENT_ID", "VIEWFLARE_SIGN_IN_CLIENT_SECRET")
     if not all(_get(env, name, "") for name in client):
         client = ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
@@ -203,6 +238,11 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
         owner_email=_get(env, "VIEWFLARE_OWNER_EMAIL", "").casefold(),
         sign_in_client_id=_get(env, client[0], ""),
         sign_in_client_secret=_get(env, client[1], ""),
+        public_pages=_switch(env, "VIEWFLARE_PUBLIC_PAGES"),
+        operator_name=_get(env, "VIEWFLARE_OPERATOR_NAME", ""),
+        operator_country=_get(env, "VIEWFLARE_OPERATOR_COUNTRY", ""),
+        contact_email=_get(env, "VIEWFLARE_CONTACT_EMAIL", ""),
+        backup_days=int(backup_text or 0),
         google_client_id=_get(env, "GOOGLE_CLIENT_ID", ""),
         google_client_secret=_get(env, "GOOGLE_CLIENT_SECRET", ""),
         google_redirect_uri=_get(

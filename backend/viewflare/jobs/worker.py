@@ -26,7 +26,7 @@ from contextlib import AbstractContextManager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from viewflare.accounts import erasure
+from viewflare.accounts import attempts, erasure
 from viewflare.analytics import studio
 from viewflare.channels import connections, revocations
 from viewflare.core import deadline, erasures, limits, roles
@@ -112,6 +112,7 @@ class Worker:
         with open_db(self.database_url, SYSTEM) as conn:
             revocations.attempt(conn, self.settings, now=now)
             erasures.prune(conn, now)
+            attempts.prune(conn, now)
         ask = self._confirmed_at is None or abs(now - self._confirmed_at) >= CONFIRM_EVERY
         if ask:
             self._confirmed_at = now
