@@ -71,8 +71,7 @@ class Guard:
         if self.settings.accounts and path not in OPEN_PATHS:
             token = connection.cookies.get(self.sessions.cookie, "")
             user = await run_in_threadpool(self.sessions.user, token)
-            # Guests only come in while invitations are allowed.
-            if user is None or not (user.is_owner or self.settings.dev_invitations):
+            if user is None:
                 refusal = _refusal(401, "Sign in to ViewFlare.")
                 await refusal(scope, receive, send)
                 return

@@ -54,7 +54,7 @@ const REMOVED: Record<Which, string> = {
   discord: 'Discord removed. No more daily summary.',
 }
 
-/** Settings > Connections: one row for Google, one for the mailbox. */
+/** Settings > Connections: a row per service. A guest only has their own Discord. */
 export function ConnectionsSection({ notify }: { notify: (text: string) => void }) {
   const { state, refresh } = useRequest(useCallback((signal: AbortSignal) => api.connections(signal), []))
   // The setup assistant can change things too.
@@ -98,7 +98,7 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
         <h2 id="connections-heading" tabIndex={-1} className="scroll-mt-20 font-heading text-2xl leading-none font-extrabold uppercase">
           Connections
         </h2>
-        {youtube && (
+        {youtube && state.status === 'success' && state.data.server && (
           <Button variant="outline" size="sm" onClick={openSetupAssistant}>
             Setup assistant
           </Button>
@@ -117,7 +117,7 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
       {state.status === 'success' && (
         <>
           <ul className="frame flex flex-col divide-y divide-border px-4">
-            {youtube && (
+            {youtube && state.data.server && (
               <>
               <ConnectionRow
                 name="YouTube key"
@@ -135,17 +135,19 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
               />
               </>
             )}
-            <ConnectionRow
-              name="Mailbox"
-              detail={
-                state.data.mailbox.state === 'not_set_up'
-                  ? 'Unread emails per channel'
-                  : `${state.data.mailbox.user} on ${state.data.mailbox.host}`
-              }
-              info={state.data.mailbox}
-              onOpen={() => setOpen('mailbox')}
-              onForget={() => forget('mailbox')}
-            />
+            {state.data.server && (
+              <ConnectionRow
+                name="Mailbox"
+                detail={
+                  state.data.mailbox.state === 'not_set_up'
+                    ? 'Unread emails per channel'
+                    : `${state.data.mailbox.user} on ${state.data.mailbox.host}`
+                }
+                info={state.data.mailbox}
+                onOpen={() => setOpen('mailbox')}
+                onForget={() => forget('mailbox')}
+              />
+            )}
             <ConnectionRow
               name="Discord"
               detail={

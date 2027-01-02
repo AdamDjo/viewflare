@@ -7,7 +7,6 @@ import pytest
 from test_switch import NOW, add_channel, client_for, iso, turn
 
 from viewflare.content.history import DAY, HOUR
-from viewflare.core.db import connect
 
 
 def add_network(
@@ -61,7 +60,7 @@ def add_network(
 @pytest.fixture
 def app(tmp_path):
     with client_for(tmp_path) as client:
-        conn = connect(database.URL)
+        conn = database.connect()
         with conn.transaction():
             lore = add_channel(conn, "Lore")
         yield client, conn, lore

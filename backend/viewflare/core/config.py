@@ -46,8 +46,6 @@ class Settings:
     behind_proxy: bool = False
     # Whoever signs in with this verified Google address first is the owner.
     owner_email: str = field(default="", repr=False)
-    # Development only: data is not separated between users yet.
-    dev_invitations: bool = False
     # The Google client of the ViewFlare sign-in, from the environment only.
     sign_in_client_id: str = ""
     sign_in_client_secret: str = field(default="", repr=False)
@@ -118,8 +116,6 @@ class Settings:
                 )
             if not self.public_url.startswith("https://"):
                 return "set VIEWFLARE_PUBLIC_URL to the https address people open."
-            if self.dev_invitations:
-                return "VIEWFLARE_DEV_ALLOW_INVITATIONS is for development on this computer only."
             if not self.behind_proxy:
                 # Without it every visitor is the proxy, and shares one sign-in limit.
                 return "set VIEWFLARE_BEHIND_PROXY=on: the https address is that of a proxy."
@@ -205,8 +201,6 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
         public_url=public_url,
         behind_proxy=_switch(env, "VIEWFLARE_BEHIND_PROXY"),
         owner_email=_get(env, "VIEWFLARE_OWNER_EMAIL", "").casefold(),
-        dev_invitations=_get(env, "VIEWFLARE_DEV_ALLOW_INVITATIONS", "").lower()
-        in ("1", "true", "on", "yes"),
         sign_in_client_id=_get(env, client[0], ""),
         sign_in_client_secret=_get(env, client[1], ""),
         google_client_id=_get(env, "GOOGLE_CLIENT_ID", ""),

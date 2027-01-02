@@ -7,24 +7,23 @@ from typing import Literal
 from fastapi import APIRouter, Depends
 
 from viewflare.analytics import money
-from viewflare.api.deps import Context, bad_request
+from viewflare.api.deps import Context, SignedIn, bad_request
 from viewflare.api.models import RpmUpdate
 from viewflare.channels import records
-from viewflare.core.db import open_db
 
 
 def router(ctx: Context) -> APIRouter:
     api = APIRouter(prefix="/api")
 
     @api.get("/channels/{channel_id}/rpm")
-    def get_rpm(channel_id: int) -> dict:
-        with open_db(ctx.settings.database_url) as conn:
+    def get_rpm(user: SignedIn, channel_id: int) -> dict:
+        with ctx.db(user) as conn:
             records.require(conn, channel_id)
             return money.typed_rpm(conn, channel_id)
 
     @api.put("/channels/{channel_id}/rpm", dependencies=[Depends(ctx.same_site_only)])
-    def put_rpm(channel_id: int, update: RpmUpdate) -> dict:
-        with open_db(ctx.settings.database_url) as conn:
+    def put_rpm(user: SignedIn, channel_id: int, update: RpmUpdate) -> dict:
+        with ctx.db(user) as conn:
             records.require(conn, channel_id)
             ranges = {
                 kind: (value.low, value.high)
@@ -37,8 +36,10 @@ def router(ctx: Context) -> APIRouter:
             return money.typed_rpm(conn, channel_id)
 
     @api.get("/money")
-    def get_money(channel_id: int | None = None, period: Literal["7", "28", "90"] = "28") -> dict:
+    def get_money(
+        user: SignedIn, channel_id: int | None = None, period: Literal["7", "28", "90"] = "28"
+    ) -> dict:
         """Real or estimated revenue and Partner Program progress. Reads the database only."""
-        return ctx.youtube_figures(lambda conn: money.build(conn, int(period), channel_id))
+        return ctx.youtube_figures(user, lambda conn: money.build(conn, int(period), channel_id))
 
     return api

@@ -9,11 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from viewflare.accounts import attempts, invitations, sign_in, states
+from viewflare.accounts import attempts, invitations, sign_in, states, users
 from viewflare.accounts.sessions import Sessions
 from viewflare.accounts.users import CurrentUser
 from viewflare.api.deps import Context, SignedIn, bad_request
-from viewflare.core.db import open_db
+from viewflare.core.db import SYSTEM, open_db
 from viewflare.platforms.google_signin import GoogleSignIn, SignInError
 
 STATE_COOKIE = "viewflare_sign_in"
@@ -61,21 +61,18 @@ def router(ctx: Context, sessions: Sessions) -> APIRouter:
     def session(request: Request) -> dict:
         """Which mode the app is in, and who is signed in."""
         if not settings.accounts:
-            return {"accounts": False, "user": None, "invitations": False}
+            return {"accounts": False, "user": None}
         token = request.cookies.get(sessions.cookie, "")
         user = sessions.user(token)
-        if user is not None and not (user.is_owner or settings.dev_invitations):
-            user = None
         return {
             "accounts": True,
             "user": user and {"email": user.email, "name": user.name, "is_owner": user.is_owner},
-            "invitations": settings.dev_invitations,
         }
 
     @api.post("/auth/google/start", dependencies=ACCOUNTS)
     def start(body: Start, request: Request) -> Response:
         """Begin signing in: the Google address to open."""
-        with open_db(settings.database_url) as conn:
+        with open_db(settings.database_url, SYSTEM) as conn:
             if not attempts.count(conn, client(request)):
                 raise bad_request(None, "Too many attempts. Try again in 15 minutes.", status=429)
             state, browser, verifier = states.create(conn, body.invitation)
@@ -107,7 +104,7 @@ def router(ctx: Context, sessions: Sessions) -> APIRouter:
             # No sign-in started here: not an attempt. Another page can send a browser to
             # this address (an image is enough), and must not use up its attempts.
             return RedirectResponse("/#/sign-in?error=failed", 303)
-        with open_db(settings.database_url) as conn:
+        with open_db(settings.database_url, SYSTEM) as conn:
             if not attempts.count(conn, client(request)):
                 return refused("too_many")
             taken = states.take(conn, state, browser)
@@ -146,26 +143,34 @@ def router(ctx: Context, sessions: Sessions) -> APIRouter:
 
     @api.get("/invitations")
     def list_invitations(user: Owner) -> dict:
-        with open_db(settings.database_url) as conn:
-            return {"enabled": settings.dev_invitations, "invitations": invitations.pending(conn)}
+        with open_db(settings.database_url, user.id) as conn:
+            return {"invitations": invitations.pending(conn)}
 
     @api.post("/invitations")
     def create_invitation(user: Owner) -> dict:
         """A new invitation link. It is shown this once: only its hash is kept."""
-        if not settings.dev_invitations:
-            raise bad_request(
-                None, "Invitations open when each user's data is kept apart.", status=409
-            )
-        with open_db(settings.database_url) as conn:
+        with open_db(settings.database_url, user.id) as conn:
             made = invitations.create(conn, user.id)
         link = f"{settings.address}/#/invite/{made['token']}"
         return {"id": made["id"], "expires_at": made["expires_at"], "link": link}
 
     @api.delete("/invitations/{invitation_id}")
     def revoke_invitation(invitation_id: int, user: Owner) -> dict:
-        with open_db(settings.database_url) as conn:
+        with open_db(settings.database_url, user.id) as conn:
             if not invitations.revoke(conn, invitation_id):
                 raise bad_request(None, "This invitation is no longer open.", status=404)
         return {"revoked": True}
+
+    @api.get("/people")
+    def list_people(user: Owner) -> dict:
+        with open_db(settings.database_url, user.id) as conn:
+            return {"people": users.guests(conn)}
+
+    @api.delete("/people/{person_id}")
+    def remove_person(person_id: int, user: Owner) -> dict:
+        with open_db(settings.database_url, user.id) as conn:
+            if not users.remove_guest(conn, person_id):
+                raise bad_request(None, "This person has no access to remove.", status=404)
+        return {"removed": True}
 
     return api

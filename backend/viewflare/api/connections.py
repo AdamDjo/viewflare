@@ -6,7 +6,8 @@ import time
 
 from fastapi import APIRouter, Depends, Request
 
-from viewflare.api.deps import Context, bad_request
+from viewflare.accounts.users import CurrentUser
+from viewflare.api.deps import Context, SignedIn, bad_request, server_owner
 from viewflare.api.models import (
     DiscordSetup,
     DiscordTest,
@@ -16,7 +17,7 @@ from viewflare.api.models import (
 )
 from viewflare.channels import connections
 from viewflare.content import videos
-from viewflare.core.db import Connection, open_db, transaction
+from viewflare.core.db import Connection, transaction
 from viewflare.inbox import emails
 from viewflare.jobs import discord
 from viewflare.platforms import discord_api, youtube
@@ -26,32 +27,37 @@ KEY_TEST_COOLDOWN_SECONDS = 3
 
 def router(ctx: Context) -> APIRouter:
     api = APIRouter(prefix="/api")
-    # When a key or a webhook was last tested: one test every few seconds at most.
+    OWNER_ONLY = [Depends(server_owner), Depends(ctx.local_changes_only)]  # noqa: N806
+    # When the server's key, or a user's webhook, was last tested: one every few seconds.
     last_key_test = [float("-inf")]
-    last_discord_test = [float("-inf")]
+    last_discord_test: dict[int, float] = {}
 
     def _connections(conn: Connection) -> dict:
         return connections.status(conn, ctx.settings)
+
+    def _env_webhook(user: CurrentUser) -> str | None:
+        # The webhook of .env is the owner's: for anyone else it does not exist.
+        return "env" if user.is_owner and ctx.settings.discord_webhook_url else None
 
     def _not_from_env(source: str | None) -> None:
         if source == "env":
             raise bad_request(None, "This is set in the .env file: change it there.", status=409)
 
     @api.get("/connections", dependencies=[Depends(ctx.same_site_only)])
-    def get_connections() -> dict:
+    def get_connections(user: SignedIn) -> dict:
         """State and non-secret fields of Google and the mailbox. Never a secret."""
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             return _connections(conn)
 
-    def _save_google(client_id: str, client_secret: str) -> dict:
+    def _save_google(user: CurrentUser, client_id: str, client_secret: str) -> dict:
         _not_from_env(connections.google_source(ctx.settings))
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             values = {"google_client_id": client_id, "google_client_secret": client_secret}
             connections.save(conn, ctx.settings, values)
             return _connections(conn)
 
-    @api.put("/connections/google", dependencies=[Depends(ctx.local_changes_only)])
-    def put_google(client: GoogleClient) -> dict:
+    @api.put("/connections/google", dependencies=OWNER_ONLY)
+    def put_google(user: SignedIn, client: GoogleClient) -> dict:
         """Save the Google OAuth client pasted in the form."""
         try:
             client_id, client_secret = connections.clean_google(
@@ -59,10 +65,10 @@ def router(ctx: Context) -> APIRouter:
             )
         except connections.SetupError as exc:
             raise bad_request("client_id", str(exc)) from exc
-        return _save_google(client_id, client_secret)
+        return _save_google(user, client_id, client_secret)
 
-    @api.post("/connections/google/file", dependencies=[Depends(ctx.local_changes_only)])
-    async def post_google_file(request: Request) -> dict:
+    @api.post("/connections/google/file", dependencies=OWNER_ONLY)
+    async def post_google_file(user: SignedIn, request: Request) -> dict:
         """Save the client file downloaded from Google (the raw JSON is the request body)."""
         limit = connections.MAX_CLIENT_FILE_BYTES
         too_big = "This file is too big to be the one Google gave you."
@@ -78,18 +84,18 @@ def router(ctx: Context) -> APIRouter:
             client_id, client_secret = connections.parse_client_file(bytes(body))
         except connections.SetupError as exc:
             raise bad_request(None, str(exc)) from exc
-        return _save_google(client_id, client_secret)
+        return _save_google(user, client_id, client_secret)
 
-    @api.delete("/connections/google", dependencies=[Depends(ctx.local_changes_only)])
-    def delete_google() -> dict:
+    @api.delete("/connections/google", dependencies=OWNER_ONLY)
+    def delete_google(user: SignedIn) -> dict:
         """Forget the Google client saved in the app. Channels must be connected again."""
         _not_from_env(connections.google_source(ctx.settings))
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             connections.forget(conn, connections.GOOGLE_KEYS)
             return _connections(conn)
 
-    @api.put("/connections/youtube", dependencies=[Depends(ctx.local_changes_only)])
-    def put_youtube(key: YouTubeKey) -> dict:
+    @api.put("/connections/youtube", dependencies=OWNER_ONLY)
+    def put_youtube(user: SignedIn, key: YouTubeKey) -> dict:
         """Test a YouTube Data API key with one cheap call (one quota unit), save it if it works."""
         _not_from_env("env" if ctx.settings.youtube_api_key else None)
         try:
@@ -100,7 +106,7 @@ def router(ctx: Context) -> APIRouter:
         if now - last_key_test[0] < KEY_TEST_COOLDOWN_SECONDS:
             raise bad_request("api_key", "Wait a few seconds, then try again.", status=429)
         last_key_test[0] = now
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             ctx.need_network(conn, "youtube", "api_key")
             if videos.quota_used(conn) >= videos.DAILY_QUOTA:
                 raise bad_request(
@@ -117,26 +123,26 @@ def router(ctx: Context) -> APIRouter:
                 raise bad_request("api_key", str(exc), status=400) from exc
             return _connections(conn)
 
-    @api.delete("/connections/youtube", dependencies=[Depends(ctx.local_changes_only)])
-    def delete_youtube() -> dict:
+    @api.delete("/connections/youtube", dependencies=OWNER_ONLY)
+    def delete_youtube(user: SignedIn) -> dict:
         """Forget the YouTube key saved in the app."""
         _not_from_env("env" if ctx.settings.youtube_api_key else None)
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             connections.forget(conn, connections.YOUTUBE_KEYS)
             return _connections(conn)
 
-    @api.post("/connections/setup/apis", dependencies=[Depends(ctx.local_changes_only)])
-    def post_apis_enabled() -> dict:
+    @api.post("/connections/setup/apis", dependencies=OWNER_ONLY)
+    def post_apis_enabled(user: SignedIn) -> dict:
         """The user says the three Google APIs are turned on (step 1 of the assistant)."""
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             connections.save(conn, ctx.settings, {connections.APIS_FLAG: "1"})
             return _connections(conn)
 
-    @api.post("/connections/mailbox", dependencies=[Depends(ctx.local_changes_only)])
-    def post_mailbox(login: MailboxLogin) -> dict:
+    @api.post("/connections/mailbox", dependencies=OWNER_ONLY)
+    def post_mailbox(user: SignedIn, login: MailboxLogin) -> dict:
         """Test the mailbox (sign in, open INBOX read-only) and save it when that works."""
         _not_from_env(connections.imap_source(ctx.settings))
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             try:
                 user, host, port = connections.clean_mailbox(login.user, login.host, login.port)
             except connections.SetupError as exc:
@@ -164,27 +170,27 @@ def router(ctx: Context) -> APIRouter:
                 emails.forget_last_run(conn)
             return _connections(conn)
 
-    @api.delete("/connections/mailbox", dependencies=[Depends(ctx.local_changes_only)])
-    def delete_mailbox() -> dict:
+    @api.delete("/connections/mailbox", dependencies=OWNER_ONLY)
+    def delete_mailbox(user: SignedIn) -> dict:
         """Forget the mailbox saved in the app."""
         _not_from_env(connections.imap_source(ctx.settings))
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             connections.forget(conn, connections.IMAP_KEYS)
             with transaction(conn):
                 emails.forget_last_run(conn)
             return _connections(conn)
 
-    @api.put("/connections/discord", dependencies=[Depends(ctx.local_changes_only)])
-    def put_discord(setup: DiscordSetup) -> dict:
+    @api.put("/connections/discord", dependencies=[Depends(ctx.same_site_only)])
+    def put_discord(user: SignedIn, setup: DiscordSetup) -> dict:
         """Save the webhook URL and the time of the daily summary. Sends nothing."""
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             try:
                 time_of_day = discord.clean_time(setup.time)
             except discord_api.SetupError as exc:
                 raise bad_request("time", str(exc)) from exc
             values = {"discord_time": time_of_day}
             if setup.webhook_url.strip():
-                _not_from_env("env" if ctx.settings.discord_webhook_url else None)
+                _not_from_env(_env_webhook(user))
                 try:
                     values["discord_webhook_url"] = discord_api.clean_webhook(setup.webhook_url)
                 except discord_api.SetupError as exc:
@@ -194,20 +200,20 @@ def router(ctx: Context) -> APIRouter:
             connections.save(conn, ctx.settings, values)
             return _connections(conn)
 
-    @api.delete("/connections/discord", dependencies=[Depends(ctx.local_changes_only)])
-    def delete_discord() -> dict:
+    @api.delete("/connections/discord", dependencies=[Depends(ctx.same_site_only)])
+    def delete_discord(user: SignedIn) -> dict:
         """Forget the Discord webhook saved in the app: no more daily summary."""
-        _not_from_env("env" if ctx.settings.discord_webhook_url else None)
-        with open_db(ctx.settings.database_url) as conn:
+        _not_from_env(_env_webhook(user))
+        with ctx.db(user) as conn:
             connections.forget(conn, ("discord_webhook_url",))
             with transaction(conn):
                 discord_api.forget_last_run(conn)
             return _connections(conn)
 
-    @api.post("/connections/discord/test", dependencies=[Depends(ctx.local_changes_only)])
-    def test_discord(test: DiscordTest) -> dict[str, bool]:
+    @api.post("/connections/discord/test", dependencies=[Depends(ctx.same_site_only)])
+    def test_discord(user: SignedIn, test: DiscordTest) -> dict[str, bool]:
         """Send today's summary now, marked as a test, to the typed or the saved webhook."""
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             if test.webhook_url.strip():
                 try:
                     url = discord_api.clean_webhook(test.webhook_url)
@@ -218,9 +224,9 @@ def router(ctx: Context) -> APIRouter:
                 if not url:
                     raise bad_request("webhook_url", "Paste the webhook URL copied from Discord.")
             now = time.monotonic()
-            if now - last_discord_test[0] < KEY_TEST_COOLDOWN_SECONDS:
+            if now - last_discord_test.get(user.id, float("-inf")) < KEY_TEST_COOLDOWN_SECONDS:
                 raise bad_request(None, "Wait a few seconds, then try again.", status=429)
-            last_discord_test[0] = now
+            last_discord_test[user.id] = now
             text = discord.preview(conn, note="*Test from ViewFlare*")["text"]
             try:
                 discord_api.send(url, text)
@@ -229,9 +235,9 @@ def router(ctx: Context) -> APIRouter:
             return {"sent": True}
 
     @api.get("/summary")
-    def get_summary() -> dict:
+    def get_summary(user: SignedIn) -> dict:
         """Today's summary, the same one Discord gets. Reads the database only."""
-        with open_db(ctx.settings.database_url) as conn:
+        with ctx.db(user) as conn:
             return discord.preview(conn)
 
     return api

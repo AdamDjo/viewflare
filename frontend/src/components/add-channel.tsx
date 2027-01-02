@@ -9,6 +9,7 @@ import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from '@
 import { api, toApiError, type ApiError, type Channel, type Platform } from '@/lib/api'
 import { PLATFORM_LABELS } from '@/lib/format'
 import { canAddNetwork, hasYouTube, instagramConnected, useNetworkOn } from '@/lib/networks'
+import { useIsGuest } from '@/lib/session'
 import { announceChannelsChanged, openSetupAssistant } from '@/lib/setup-events'
 import { useRequest } from '@/lib/use-request'
 import { useReturnFocus } from '@/lib/use-return-focus'
@@ -203,7 +204,8 @@ function YouTubeStep({
     setError(null)
     try {
       const connections = await api.connections()
-      if (connections[kind === 'google' ? 'google' : 'youtube'].state === 'not_set_up') {
+      // A guest cannot set keys up: the request below says what is missing.
+      if (connections.server && connections[kind === 'google' ? 'google' : 'youtube'].state === 'not_set_up') {
         onSetup()
         openSetupAssistant()
         return
@@ -277,7 +279,9 @@ function DoneStep({
   onAnother: (channel: Channel) => void
 }) {
   const on = useNetworkOn()
-  const suggested = channel.email_alias ? null : channel.email_suggestion
+  // Emails are read from the server's mailbox, which is the owner's.
+  const guest = useIsGuest()
+  const suggested = guest || channel.email_alias ? null : channel.email_suggestion
   const [name, setName] = useState(channel.name)
   const [email, setEmail] = useState(channel.email_alias ?? suggested ?? '')
   const [error, setError] = useState<ApiError | null>(null)
@@ -327,16 +331,18 @@ function DoneStep({
             onChange={setName}
             error={error?.field === 'name' ? error.message : undefined}
           />
-          <Field
-            name="email_alias"
-            label="Contact email (optional)"
-            type="email"
-            placeholder="channel@example.com"
-            hint={suggested ? 'Found in the channel description.' : undefined}
-            value={email}
-            onChange={setEmail}
-            error={error?.field === 'email_alias' ? error.message : undefined}
-          />
+          {!guest && (
+            <Field
+              name="email_alias"
+              label="Contact email (optional)"
+              type="email"
+              placeholder="channel@example.com"
+              hint={suggested ? 'Found in the channel description.' : undefined}
+              value={email}
+              onChange={setEmail}
+              error={error?.field === 'email_alias' ? error.message : undefined}
+            />
+          )}
           <ErrorLine message={error && error.field !== 'name' && error.field !== 'email_alias' ? error.message : null} />
           <DialogFooter>
             <Button type="submit" autoFocus={autoFocus} disabled={saving}>

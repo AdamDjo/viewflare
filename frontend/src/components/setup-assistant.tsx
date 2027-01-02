@@ -93,6 +93,9 @@ export function SetupAssistant() {
     }
   }
 
+  // The keys are the server's: a guest has nothing to set up.
+  if (data && !data.server) return null
+
   const setup = data?.setup
   const current = setup?.steps.find((step) => !step.done)?.id ?? null
   const expanded = shown ?? current

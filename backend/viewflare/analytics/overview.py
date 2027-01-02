@@ -151,7 +151,8 @@ def _load_videos(conn: Connection, now: int, history_since: int | None = None) -
     active = (
         "FROM videos JOIN accounts ON accounts.id = videos.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
-        "WHERE accounts.platform = 'youtube' AND accounts.archived_at IS NULL "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.platform = 'youtube' "
+        "AND accounts.archived_at IS NULL "
         "AND channels.archived_at IS NULL AND videos.removed_at IS NULL "
     )
     found: dict[int, Video] = {}
@@ -613,7 +614,7 @@ def monthly_change(videos: list[Video], now: int, current: tuple[int | None, boo
 def _active_channels(conn: Connection) -> list[Row]:
     return conn.execute(
         f"SELECT id, name, {switch.avatar_sql(conn)}, emails_unread FROM channels "
-        "WHERE archived_at IS NULL "
+        "WHERE user_id = viewflare_user_id() AND archived_at IS NULL "
         "ORDER BY created_at, id"
     ).fetchall()
 
@@ -625,7 +626,8 @@ def _youtube_accounts(conn: Connection) -> list[Row]:
         "SELECT accounts.id, accounts.channel_id, channels.name AS channel_name, "
         "accounts.subscribers, accounts.videos_synced_at, accounts.videos_error FROM accounts "
         "JOIN channels ON channels.id = accounts.channel_id "
-        "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.platform = 'youtube' "
+        "AND accounts.platform_id IS NOT NULL "
         "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
         "ORDER BY accounts.id"
     ).fetchall()

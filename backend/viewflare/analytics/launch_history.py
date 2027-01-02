@@ -87,6 +87,7 @@ def estimates(conn: Connection) -> dict[int, int]:
     found = {}
     for row in conn.execute(
         "SELECT d.*, v.published_at FROM launch_history_days d JOIN videos v ON v.id = d.video_id "
+        "WHERE d.user_id = viewflare_user_id() "
         "ORDER BY d.video_id"
     ):
         if history.epoch(row["published_at"]) != row["published"]:
@@ -283,7 +284,8 @@ def sync_all(conn: Connection, settings: Settings, *, force: bool = False) -> li
             "FROM google_connections g JOIN accounts ON accounts.id = g.account_id "
             "JOIN channels ON channels.id = accounts.channel_id "
             "LEFT JOIN launch_history_syncs s ON s.account_id = g.account_id "
-            "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+            "WHERE accounts.user_id = viewflare_user_id() AND accounts.archived_at IS NULL "
+            "AND channels.archived_at IS NULL "
             "ORDER BY accounts.id"
         ).fetchall()
         if row["channel_id"] not in off

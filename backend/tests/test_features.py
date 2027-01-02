@@ -3,12 +3,12 @@ import pytest
 from test_videos import LORE, RAID, add_channel, fake_youtube, make_client  # noqa: F401
 
 from viewflare.core import features
-from viewflare.core.db import connect, init_db
+from viewflare.core.db import init_db
 from viewflare.jobs import scheduler
 
 
 def count_snapshots(path) -> int:
-    conn = connect(path)
+    conn = database.connect()
     try:
         return conn.execute("SELECT count(*) FROM video_snapshots").fetchone()[0]
     finally:
@@ -18,10 +18,10 @@ def count_snapshots(path) -> int:
 def test_a_channel_without_any_choice_has_every_feature_on(tmp_path):
     path = database.URL
     init_db(path)
-    with connect(path) as old:
+    with database.connect() as old:
         old.execute("INSERT INTO channels (name) VALUES ('Lore')")
 
-    conn = connect(path)
+    conn = database.connect()
     assert conn.execute("SELECT count(*) FROM channel_features").fetchone()[0] == 0
     channel_id = conn.execute("SELECT id FROM channels").fetchone()[0]
     assert features.enabled_for(conn, channel_id) == {
@@ -48,7 +48,7 @@ def test_a_channel_without_any_choice_has_every_feature_on(tmp_path):
 
 def test_features_are_deleted_with_their_channel(tmp_path):
     init_db(database.URL)
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         conn.execute("INSERT INTO channels (id, name) VALUES (1, 'Lore')")
         features.set_enabled(conn, 1, {"video_stats": False})
@@ -183,7 +183,7 @@ def test_all_channels_off_means_no_call_at_all(tmp_path, fake_youtube):  # noqa:
     with make_client(tmp_path) as client:
         lore = add_channel(tmp_path, "Lore", LORE)
         client.patch(f"/api/channels/{lore}/features", json={"features": {"video_stats": False}})
-        conn = connect(database.URL)
+        conn = database.connect()
         assert scheduler.run_once(conn, "test-key") is True
         conn.close()
         assert client.get("/api/videos").json()["quota"]["used"] == 0
@@ -194,7 +194,7 @@ def test_a_disabled_channel_is_left_out_of_the_refresh_cost(tmp_path):
     with make_client(tmp_path) as client:
         lore = add_channel(tmp_path, "Lore", LORE)
         add_channel(tmp_path, "Raid", RAID)
-        conn = connect(database.URL)
+        conn = database.connect()
         from viewflare.content import videos
 
         assert videos.refresh_cost(conn) == 6
@@ -211,7 +211,7 @@ def test_stats_history_off_keeps_the_videos_but_stores_no_snapshot(tmp_path, fak
         body = client.post("/api/videos/refresh").json()
 
     assert {v["channel_name"] for v in body["videos"]} == {"Lore", "Raid"}
-    conn = connect(database.URL)
+    conn = database.connect()
     names = [
         row["name"]
         for row in conn.execute(
@@ -228,7 +228,7 @@ def test_stats_history_off_keeps_the_videos_but_stores_no_snapshot(tmp_path, fak
 @pytest.mark.parametrize("key", list(features.REGISTRY))
 def test_unknown_keys_fail_loudly_in_helpers(tmp_path, key):
     init_db(database.URL)
-    conn = connect(database.URL)
+    conn = database.connect()
     assert features.disabled_channels(conn, key) == set()
     with pytest.raises(KeyError):
         features.disabled_channels(conn, "nope")

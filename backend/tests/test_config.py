@@ -61,7 +61,6 @@ def test_env_example_lists_every_setting():
         "VIEWFLARE_BEHIND_PROXY=",
         "VIEWFLARE_SIGN_IN_CLIENT_ID=",
         "VIEWFLARE_SIGN_IN_CLIENT_SECRET=",
-        "VIEWFLARE_DEV_ALLOW_INVITATIONS=",
         "VIEWFLARE_LOCAL_ONLY=",
         "TZ=",
         "YOUTUBE_API_KEY=",

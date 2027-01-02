@@ -13,7 +13,6 @@ from viewflare.analytics import verdict
 from viewflare.app import create_app
 from viewflare.content.history import DAY, HOUR
 from viewflare.core.config import Settings
-from viewflare.core.db import connect
 from viewflare.core.vault import Vault
 from viewflare.jobs import discord, scheduler
 from viewflare.platforms import google, instagram_api, tiktok_api, youtube
@@ -102,7 +101,7 @@ def add_other(conn, channel: int, network: str) -> int:
 def app(tmp_path, calls):
     """ "Lore" has all three networks, "Insta" only Instagram."""
     with TestClient(create_app(make_settings(tmp_path)), base_url="http://localhost") as client:
-        conn = connect(database.URL)
+        conn = database.connect()
         with conn.transaction():
             lore = add_channel(conn, "Lore")
             account = conn.execute("SELECT id FROM accounts").fetchone()["id"]
@@ -128,11 +127,11 @@ def turn(client, network: str, on: bool):
 
 def refresh_everything(client, tmp_path) -> None:
     """The hourly tick and every manual or page-load request that could reach a network."""
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         conn.execute("DELETE FROM job_runs")
     conn.close()
-    scheduler.AutoRefresh(database.URL, settings=make_settings(tmp_path)).tick()
+    scheduler.AutoRefresh(database.APP_URL, settings=make_settings(tmp_path)).tick()
     with contextlib.suppress(AssertionError):  # the fake sender, when YouTube is on
         client.post("/api/videos/refresh")
     for path in ("overview", "videos", "filter-channels", "channels", "connections", "summary"):

@@ -184,7 +184,8 @@ def sync_all(conn: Connection, settings: Settings, *, force: bool = False) -> li
         "FROM google_connections g JOIN accounts ON accounts.id = g.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         "LEFT JOIN retention_syncs r ON r.account_id = g.account_id "
-        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.archived_at IS NULL "
+        "AND channels.archived_at IS NULL "
         "ORDER BY accounts.id"
     ).fetchall():
         if row["channel_id"] in off or row["needs_reconnect"]:
@@ -249,7 +250,8 @@ def list_curves(conn: Connection, video_ids: list[int]) -> list[dict]:
         "LEFT JOIN retention_syncs s ON s.account_id = accounts.id "
         "LEFT JOIN retention_curves r ON r.account_id = videos.account_id "
         "AND r.video_platform_id = videos.platform_id "
-        f"WHERE videos.id IN ({marks}) AND videos.removed_at IS NULL "
+        f"WHERE videos.user_id = viewflare_user_id() AND videos.id IN ({marks}) "
+        "AND videos.removed_at IS NULL "
         "AND accounts.platform = 'youtube' "
         "ORDER BY channels.created_at, channels.id, videos.id",
         video_ids,

@@ -15,9 +15,10 @@ import logging
 import math
 from datetime import UTC, datetime, timedelta
 
+from viewflare.channels import connections
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import Connection, Row, lock, transaction
+from viewflare.core.db import Connection, Row, another_user_has, lock, transaction
 from viewflare.core.vault import Vault, VaultError
 from viewflare.platforms import google, youtube
 
@@ -51,11 +52,14 @@ def _iso(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _require_configured(settings: Settings) -> Vault:
+def _require_configured(settings: Settings, conn: Connection | None = None) -> Vault:
+    """The vault of Google's tokens. Only the owner of the install is told how to set it up."""
     if not settings.google_configured:
-        raise StudioError(
-            "Google sign-in is not set up. Set up Google in Settings, under Connections."
-        )
+        if conn is None or connections.is_owner(conn):
+            raise StudioError(
+                "Google sign-in is not set up. Set up Google in Settings, under Connections."
+            )
+        raise StudioError("Google sign-in is not set up on this ViewFlare.")
     return Vault(settings.secret_key)
 
 
@@ -66,7 +70,8 @@ def youtube_account(conn: Connection, channel_id: int) -> Row | None:
         "JOIN channels ON channels.id = accounts.channel_id "
         "WHERE accounts.channel_id = %s AND accounts.platform = 'youtube' "
         "AND accounts.platform_id IS NOT NULL AND accounts.archived_at IS NULL "
-        "AND channels.archived_at IS NULL ORDER BY accounts.id LIMIT 1",
+        "AND channels.archived_at IS NULL AND accounts.user_id = viewflare_user_id() "
+        "ORDER BY accounts.id LIMIT 1",
         (channel_id,),
     ).fetchone()
 
@@ -84,7 +89,6 @@ def _new_state(
     account_id: int | None,
     intent: str,
     into: int | None = None,
-    user_id: int | None = None,
 ) -> str:
     """Remember a one-time state (and PKCE verifier) and return Google's sign-in URL.
 
@@ -97,17 +101,20 @@ def _new_state(
     now = int(_now().timestamp())
     with transaction(conn):
         conn.execute(
-            "DELETE FROM google_oauth_states WHERE created_at < %s", (now - STATE_MAX_AGE_SECONDS,)
+            "DELETE FROM google_oauth_states WHERE user_id = viewflare_user_id() "
+            "AND created_at < %s",
+            (now - STATE_MAX_AGE_SECONDS,),
         )
         conn.execute(
-            "DELETE FROM google_oauth_states WHERE state NOT IN "
-            "(SELECT state FROM google_oauth_states ORDER BY created_at DESC LIMIT %s)",
+            "DELETE FROM google_oauth_states WHERE user_id = viewflare_user_id() "
+            "AND state NOT IN (SELECT state FROM google_oauth_states "
+            "WHERE user_id = viewflare_user_id() ORDER BY created_at DESC LIMIT %s)",
             (MAX_PENDING_STATES - 1,),
         )
         conn.execute(
             "INSERT INTO google_oauth_states (state, account_id, intent, code_verifier, "
-            "created_at, user_id) VALUES (%s, %s, %s, %s, %s, %s)",
-            (state, account_id, intent, verifier, now, user_id),
+            "created_at) VALUES (%s, %s, %s, %s, %s)",
+            (state, account_id, intent, verifier, now),
         )
     # A channel that turned real revenue on asks for it again, so reconnecting keeps it.
     revenue = intent == "revenue" or bool(
@@ -118,28 +125,26 @@ def _new_state(
     )
 
 
-def begin_connect(
-    conn: Connection, settings: Settings, channel_id: int, user_id: int | None = None
-) -> str:
+def begin_connect(conn: Connection, settings: Settings, channel_id: int) -> str:
     """Sign-in URL to connect the channel's YouTube account, or to add the one picked on
     Google's screen to a channel that has none."""
-    _require_configured(settings)
+    _require_configured(settings, conn)
     account = youtube_account(conn, channel_id)
     if account is None:
         open_channel = conn.execute(
-            "SELECT 1 FROM channels WHERE id = %s AND archived_at IS NULL", (channel_id,)
+            "SELECT 1 FROM channels WHERE user_id = viewflare_user_id() AND id = %s "
+            "AND archived_at IS NULL",
+            (channel_id,),
         ).fetchone()
         if open_channel is None:
             raise StudioError("Restore this channel first.")
-        return _new_state(conn, settings, None, "new", into=channel_id, user_id=user_id)
-    return _new_state(conn, settings, account["id"], "account", user_id=user_id)
+        return _new_state(conn, settings, None, "new", into=channel_id)
+    return _new_state(conn, settings, account["id"], "account")
 
 
-def begin_revenue(
-    conn: Connection, settings: Settings, channel_id: int, user_id: int | None = None
-) -> str:
+def begin_revenue(conn: Connection, settings: Settings, channel_id: int) -> str:
     """Sign-in URL that adds read-only revenue access to a connected channel."""
-    _require_configured(settings)
+    _require_configured(settings, conn)
     account = youtube_account(conn, channel_id)
     if (
         account is None
@@ -148,36 +153,36 @@ def begin_revenue(
         ).fetchone()
     ):
         raise StudioError("Connect Google to this channel first.")
-    return _new_state(conn, settings, account["id"], "revenue", user_id=user_id)
+    return _new_state(conn, settings, account["id"], "revenue")
 
 
-def begin_connect_new(conn: Connection, settings: Settings, user_id: int | None = None) -> str:
+def begin_connect_new(conn: Connection, settings: Settings) -> str:
     """Sign-in URL to add the YouTube channel the user picks on Google's screen."""
-    _require_configured(settings)
-    return _new_state(conn, settings, None, "new", user_id=user_id)
+    _require_configured(settings, conn)
+    return _new_state(conn, settings, None, "new")
 
 
-def revenue_state(conn: Connection, state: str, user_id: int | None = None) -> Row | None:
+def revenue_state(conn: Connection, state: str) -> Row | None:
     """The account and channel of a pending revenue sign-in; None for any other sign-in."""
     return conn.execute(
         "SELECT accounts.id, accounts.channel_id FROM google_oauth_states s "
         "JOIN accounts ON accounts.id = s.account_id "
-        "WHERE s.state = %s AND s.intent = 'revenue' AND s.user_id IS NOT DISTINCT FROM %s",
-        (state, user_id),
+        "WHERE s.user_id = viewflare_user_id() AND s.state = %s AND s.intent = 'revenue'",
+        (state,),
     ).fetchone()
 
 
-def drop_state(conn: Connection, state: str, user_id: int | None = None) -> None:
+def drop_state(conn: Connection, state: str) -> None:
     """Forget a sign-in that will not be finished."""
     with transaction(conn):
         conn.execute(
-            "DELETE FROM google_oauth_states WHERE state = %s AND user_id IS NOT DISTINCT FROM %s",
-            (state, user_id),
+            "DELETE FROM google_oauth_states WHERE user_id = viewflare_user_id() AND state = %s",
+            (state,),
         )
 
 
 def finish_connect(
-    conn: Connection, settings: Settings, state: str, code: str, user_id: int | None = None
+    conn: Connection, settings: Settings, state: str, code: str
 ) -> tuple[str, int | None]:
     """Handle Google's reply: check the state, exchange the code, store the tokens.
 
@@ -191,16 +196,17 @@ def finish_connect(
     now = int(_now().timestamp())
     with transaction(conn):  # single use, and atomic: two callbacks can't both take the same state
         row = conn.execute(
-            "DELETE FROM google_oauth_states WHERE state = %s AND user_id IS NOT DISTINCT FROM %s "
+            "DELETE FROM google_oauth_states WHERE user_id = viewflare_user_id() AND state = %s "
             "RETURNING account_id, intent, code_verifier, created_at",
-            (state, user_id),
+            (state,),
         ).fetchone()
     if row is None or now - row["created_at"] > STATE_MAX_AGE_SECONDS:
         raise StudioError("This sign-in link expired. Start again.", "expired")
     account = None
     if row["intent"] in ("account", "revenue"):
         account = conn.execute(
-            "SELECT id, platform_id FROM accounts WHERE id = %s AND archived_at IS NULL",
+            "SELECT id, platform_id FROM accounts WHERE user_id = viewflare_user_id() "
+            "AND id = %s AND archived_at IS NULL",
             (row["account_id"],),
         ).fetchone()
         if account is None:
@@ -218,7 +224,7 @@ def finish_connect(
             row["code_verifier"],
         )
         if not google.has_required_scopes(tokens.scope) or not tokens.refresh_token:
-            google.revoke(tokens.refresh_token or tokens.access_token)
+            _revoke(conn, tokens.refresh_token or tokens.access_token)
             raise StudioError(
                 "Google did not give both read-only permissions. Connect again and keep "
                 "every box ticked.",
@@ -231,19 +237,19 @@ def finish_connect(
             else:
                 picked = google.own_channel(tokens.access_token)
         except google.GoogleError:
-            google.revoke(tokens.refresh_token)
+            _revoke(conn, tokens.refresh_token)
             raise
     except google.GoogleError as exc:
         raise StudioError(str(exc)) from exc
     if account is not None and owned != account["platform_id"]:
-        google.revoke(tokens.refresh_token)  # do not keep access to the wrong channel
+        _revoke(conn, tokens.refresh_token, owned)  # not kept for the wrong channel
         raise StudioError(
             "This Google account is not the owner of that YouTube channel. Pick the right "
             "account, or the brand account of the channel, then connect again.",
             "wrong_channel",
         )
     if account is None and picked is None:
-        google.revoke(tokens.refresh_token)
+        _revoke(conn, tokens.refresh_token)
         raise StudioError("This Google account has no YouTube channel.", "no_channel")
     outcome = "connected"
     into = state.partition(_INTO)[2]
@@ -255,7 +261,8 @@ def finish_connect(
         elif account is None:
             account_id, outcome = _account_for_pick(conn, youtube.channel_from_item(picked))
             channel_id = conn.execute(
-                "SELECT channel_id FROM accounts WHERE id = %s", (account_id,)
+                "SELECT channel_id FROM accounts WHERE user_id = viewflare_user_id() AND id = %s",
+                (account_id,),
             ).fetchone()["channel_id"]
         else:
             account_id = account["id"]
@@ -342,7 +349,8 @@ def _account_for_pick(conn: Connection, picked: youtube.YouTubeChannel) -> tuple
         "SELECT accounts.id, accounts.channel_id, accounts.archived_at, "
         "channels.archived_at AS channel_archived FROM accounts "
         "LEFT JOIN channels ON channels.id = accounts.channel_id "
-        "WHERE accounts.platform = 'youtube' AND accounts.platform_id = %s",
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.platform = 'youtube' "
+        "AND accounts.platform_id = %s",
         (picked.channel_id,),
     ).fetchone()
     if existing is not None and existing["channel_id"] is not None:
@@ -387,13 +395,15 @@ def _account_into(
     connection the other channel may be using. Returns (account ID, outcome word).
     """
     channel = conn.execute(
-        "SELECT 1 FROM channels WHERE id = %s AND archived_at IS NULL", (channel_id,)
+        "SELECT 1 FROM channels WHERE user_id = viewflare_user_id() AND id = %s "
+        "AND archived_at IS NULL",
+        (channel_id,),
     ).fetchone()
     if channel is None:
         raise StudioError("This channel no longer exists.", "failed")
     existing = conn.execute(
         "SELECT id, channel_id, archived_at FROM accounts "
-        "WHERE platform = 'youtube' AND platform_id = %s",
+        "WHERE user_id = viewflare_user_id() AND platform = 'youtube' AND platform_id = %s",
         (picked.channel_id,),
     ).fetchone()
     if existing is not None and existing["channel_id"] == channel_id:
@@ -434,6 +444,19 @@ def fill_channel(conn: Connection, channel_id: int, found: youtube.YouTubeChanne
     )
 
 
+def _revoke(conn: Connection, token: str, channel: str | None = None) -> None:
+    """Ask Google to forget a sign-in, unless another user may be using it: Google drops the
+    whole grant. Without `channel`, any Google connection of theirs counts."""
+    query = (
+        "SELECT 1 FROM google_connections c JOIN accounts a ON a.id = c.account_id "
+        "WHERE c.user_id = viewflare_user_id()"
+    )
+    if channel is not None:
+        query += " AND a.platform_id = %s"
+    if not another_user_has(conn, query, () if channel is None else (channel,)):
+        google.revoke(token)
+
+
 def disconnect(conn: Connection, settings: Settings, channel_id: int) -> None:
     """Forget the Google connection of a channel: revoke the token, delete what it fetched."""
     account = youtube_account(conn, channel_id)
@@ -447,7 +470,11 @@ def disconnect(conn: Connection, settings: Settings, channel_id: int) -> None:
     if settings.secret_key:
         # A token that can't be read can't be revoked; it is deleted all the same.
         with contextlib.suppress(VaultError):
-            google.revoke(Vault(settings.secret_key).decrypt(row["refresh_token"]))
+            _revoke(
+                conn,
+                Vault(settings.secret_key).decrypt(row["refresh_token"]),
+                account["platform_id"],
+            )
     with transaction(conn):
         conn.execute("DELETE FROM google_connections WHERE account_id = %s", (account["id"],))
         conn.execute("DELETE FROM video_reach_days WHERE account_id = %s", (account["id"],))
@@ -478,7 +505,7 @@ def connection_states(conn: Connection) -> dict[int, dict]:
         }
         for row in conn.execute(
             "SELECT account_id, needs_reconnect, studio_error, studio_synced_at "
-            "FROM google_connections"
+            "FROM google_connections WHERE user_id = viewflare_user_id()"
         )
     }
 
@@ -751,7 +778,8 @@ def sync_all(conn: Connection, settings: Settings, *, force: bool = False) -> li
         "SELECT accounts.id, accounts.channel_id, g.studio_synced_at, g.needs_reconnect "
         "FROM google_connections g JOIN accounts ON accounts.id = g.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
-        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.archived_at IS NULL "
+        "AND channels.archived_at IS NULL "
         "ORDER BY accounts.id"
     ).fetchall():
         if row["channel_id"] in off or row["needs_reconnect"]:

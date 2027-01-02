@@ -308,7 +308,8 @@ def sync_all(conn: Connection, settings: Settings, *, force: bool = False) -> li
         "FROM google_connections g JOIN accounts ON accounts.id = g.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         "LEFT JOIN channel_analytics_syncs s ON s.account_id = g.account_id "
-        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.archived_at IS NULL "
+        "AND channels.archived_at IS NULL "
         "ORDER BY accounts.id"
     ).fetchall():
         if row["channel_id"] in off or row["needs_reconnect"]:

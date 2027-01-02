@@ -1,5 +1,7 @@
 """The automatic refresh: while ViewFlare runs, video stats are fetched every hour.
 
+It works user by user, each with a connection of their own that only sees their data.
+
 Each run is written to the database, so the Videos page can say when the last one happened
 and how it went. The schedule also comes from there: restarting the app does not refresh
 again before the hour is over.
@@ -9,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -17,7 +20,7 @@ from viewflare.channels import connections, instagram, tiktok
 from viewflare.content import videos
 from viewflare.core import switch
 from viewflare.core.config import Settings
-from viewflare.core.db import Connection, open_db, transaction
+from viewflare.core.db import SYSTEM, Connection, open_db, transaction
 from viewflare.inbox import comments, emails
 from viewflare.jobs import discord
 from viewflare.platforms import discord_api
@@ -39,7 +42,9 @@ def _iso(moment: datetime) -> str:
 def last_run(conn: Connection) -> dict | None:
     """The latest automatic refresh. `ok` and `finished_at` are None while it runs."""
     row = conn.execute(
-        "SELECT started_at, finished_at, ok, message FROM job_runs WHERE job = %s", (JOB,)
+        "SELECT started_at, finished_at, ok, message FROM job_runs WHERE user_id = "
+        "viewflare_user_id() AND job = %s",
+        (JOB,),
     ).fetchone()
     if row is None:
         return None
@@ -71,6 +76,8 @@ def auto_refresh_status(conn: Connection, settings: Settings) -> dict:
     off_reason = None
     if not youtube_on:
         pass
+    elif not enabled and not connections.is_owner(conn):  # nothing of the server's to say
+        off_reason = "Automatic updates are not set up on this ViewFlare."
     elif not settings.auto_refresh:
         off_reason = "VIEWFLARE_AUTO_REFRESH is off in the .env file."
     elif not settings.youtube_api_key:
@@ -89,7 +96,8 @@ def mark_interrupted(conn: Connection) -> None:
         conn.execute(
             "UPDATE job_runs SET finished_at = %s, ok = false, "
             "message = 'ViewFlare stopped before this refresh finished.' "
-            "WHERE job IN (%s, %s, %s, %s, %s) AND finished_at IS NULL",
+            "WHERE user_id = viewflare_user_id() AND job IN (%s, %s, %s, %s, %s) "
+            "AND finished_at IS NULL",
             (_iso(datetime.now(UTC)), JOB, emails.JOB, discord_api.JOB, instagram.JOB, tiktok.JOB),
         )
 
@@ -109,7 +117,7 @@ def run_once(conn: Connection, api_key: str, settings: Settings | None = None) -
     with transaction(conn):
         conn.execute(
             "INSERT INTO job_runs (job, started_at) VALUES (%s, %s) "
-            "ON CONFLICT (job) DO UPDATE SET started_at = excluded.started_at, "
+            "ON CONFLICT (user_id, job) DO UPDATE SET started_at = excluded.started_at, "
             "finished_at = NULL, ok = NULL, message = NULL",
             (JOB, _iso(datetime.now(UTC))),
         )
@@ -140,11 +148,13 @@ def run_once(conn: Connection, api_key: str, settings: Settings | None = None) -
         # Someone clicked "Refresh videos": put the record back and try again at the next tick.
         with transaction(conn):
             if previous is None:
-                conn.execute("DELETE FROM job_runs WHERE job = %s", (JOB,))
+                conn.execute(
+                    "DELETE FROM job_runs WHERE user_id = viewflare_user_id() AND job = %s", (JOB,)
+                )
             else:
                 conn.execute(
                     "UPDATE job_runs SET started_at = %s, finished_at = %s, ok = %s, message = %s "
-                    "WHERE job = %s",
+                    "WHERE user_id = viewflare_user_id() AND job = %s",
                     (*(previous[k] for k in ("started_at", "finished_at", "ok", "message")), JOB),
                 )
         return False
@@ -213,7 +223,8 @@ def run_once(conn: Connection, api_key: str, settings: Settings | None = None) -
             message += f" Scheduled videos failed: {schedule_errors[0]}"
     with transaction(conn):
         conn.execute(
-            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE job = %s",
+            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE user_id = "
+            "viewflare_user_id() AND job = %s",
             (_iso(datetime.now(UTC)), ok, message, JOB),
         )
     return True
@@ -230,8 +241,7 @@ class AutoRefresh:
         self._thread = threading.Thread(target=self._loop, name="auto-refresh", daemon=True)
 
     def start(self) -> None:
-        with open_db(self.database_url) as conn:
-            mark_interrupted(conn)
+        self._for_each_user(mark_interrupted)
         self._thread.start()
 
     def stop(self) -> None:
@@ -240,24 +250,45 @@ class AutoRefresh:
         self._thread.join(timeout=5)
 
     def tick(self) -> None:
-        """Refresh if the next automatic run is due."""
-        with open_db(self.database_url) as conn:
-            now = datetime.now(UTC)
-            # Google and the mailbox may have been set up in Settings since the last tick.
-            settings = connections.effective(conn, self.settings) if self.settings else None
-            api_key = (settings.youtube_api_key if settings else "") or self.api_key
-            if api_key and switch.network_on(conn, "youtube") and next_run_at(conn, now) <= now:
-                run_once(conn, api_key, settings)
-            if settings is not None and instagram.is_due(conn, now):
-                instagram.run_once(conn, settings)
-            if settings is not None and tiktok.is_due(conn, settings, now):
-                tiktok.run_once(conn, settings)
-            if settings is not None and settings.imap_configured and emails.is_due(conn, now):
-                emails.run_once(conn, settings)
-            if settings is not None and settings.discord_webhook_url:
-                at = connections.summary_time(connections.read_stored(conn, self.settings))
-                if discord.is_due(conn, at, now):
-                    discord.run_once(conn, settings)
+        """For each user, refresh what is due."""
+        self._for_each_user(self._refresh)
+
+    def _for_each_user(self, work: Callable[[Connection], None]) -> None:
+        """Run `work` for every user, the owner first, each on a connection of their own.
+        What fails for one never stops the others."""
+        with open_db(self.database_url, SYSTEM) as conn:
+            users = [
+                row["id"]
+                for row in conn.execute(
+                    "SELECT id FROM users WHERE is_active ORDER BY is_superuser DESC, id"
+                )
+            ]
+        for user_id in users:
+            if self._stop.is_set():
+                return
+            try:
+                with open_db(self.database_url, user_id) as conn:
+                    work(conn)
+            except Exception:  # a locked database, or a fault in one user's data
+                log.exception("Automatic refresh could not run for user %s", user_id)
+
+    def _refresh(self, conn: Connection) -> None:
+        now = datetime.now(UTC)
+        # Google and the mailbox may have been set up in Settings since the last tick.
+        settings = connections.effective(conn, self.settings) if self.settings else None
+        api_key = (settings.youtube_api_key if settings else "") or self.api_key
+        if api_key and switch.network_on(conn, "youtube") and next_run_at(conn, now) <= now:
+            run_once(conn, api_key, settings)
+        if settings is not None and instagram.is_due(conn, now):
+            instagram.run_once(conn, settings)
+        if settings is not None and tiktok.is_due(conn, settings, now):
+            tiktok.run_once(conn, settings)
+        if settings is not None and settings.imap_configured and emails.is_due(conn, now):
+            emails.run_once(conn, settings)
+        if settings is not None and settings.discord_webhook_url:
+            at = connections.summary_time(connections.read_stored(conn, self.settings))
+            if discord.is_due(conn, at, now):
+                discord.run_once(conn, settings)
 
     def _loop(self) -> None:
         delay = START_DELAY_SECONDS

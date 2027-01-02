@@ -10,7 +10,6 @@ from test_studio import FakeGoogle, rows, seed, settings_for, sign_in
 
 from viewflare.app import create_app
 from viewflare.content import releases, schedule, videos
-from viewflare.core.db import connect
 from viewflare.platforms import google
 
 SECRET = "Unreleased finale"
@@ -107,7 +106,7 @@ def connected(tmp_path, uploads):
 
 
 def sync(tmp_path) -> list[str]:
-    conn = connect(database.URL)
+    conn = database.connect()
     try:
         return schedule.sync_all(conn, settings_for(tmp_path))
     finally:
@@ -146,7 +145,7 @@ def test_only_scheduled_videos_are_stored(connected, tmp_path, uploads):
 
 def test_each_call_is_counted_and_the_playlist_is_asked_once(connected, tmp_path, uploads):
     def used():
-        conn = connect(database.URL)
+        conn = database.connect()
         try:
             return videos.quota_used(conn)
         finally:
@@ -194,7 +193,7 @@ def test_an_unscheduled_or_deleted_video_goes(connected, tmp_path, uploads):
 
 def test_a_published_video_is_listed_once(connected, tmp_path, uploads):
     client, _ = connected
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():  # the public refresh saw it before the schedule did
         conn.execute(
             "INSERT INTO videos (account_id, platform_id, title, published_at, synced_at) "
@@ -277,7 +276,7 @@ def test_a_switched_off_calendar_is_neither_read_nor_shown(connected, tmp_path, 
             f"/api/channels/{channel}/features", json={"features": {"release_calendar": False}}
         )
     else:
-        conn = connect(database.URL)
+        conn = database.connect()
         with conn.transaction():
             if switched == "network":
                 conn.execute(
@@ -319,7 +318,7 @@ def test_a_revoked_connection_asks_to_connect_again(connected, tmp_path, uploads
 
 
 def test_nothing_is_called_once_the_budget_is_spent(connected, tmp_path, uploads):
-    conn = connect(database.URL)
+    conn = database.connect()
     videos.record_usage(conn, videos.REFRESH_BUDGET)
     conn.close()
     uploads.calls.clear()
@@ -347,7 +346,7 @@ def library(tmp_path):
     from viewflare.core.db import init_db
 
     init_db(database.URL)
-    conn = connect(database.URL)
+    conn = database.connect()
     accounts = {}
     with conn.transaction():
         for name in ("Lore", "Raid", "Cast"):

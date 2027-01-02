@@ -5,7 +5,6 @@ import test_studio
 
 from viewflare.analytics import channel_analytics
 from viewflare.content import history
-from viewflare.core.db import connect
 from viewflare.platforms import google
 
 # The Studio tests' fake Google and app, shared as fixtures.
@@ -20,7 +19,7 @@ def _day(back: int) -> str:
 
 
 def _sync(tmp_path, **kwargs) -> list[str]:
-    conn = connect(database.URL)
+    conn = database.connect()
     try:
         return channel_analytics.sync_all(conn, test_studio.settings_for(tmp_path), **kwargs)
     finally:
@@ -44,7 +43,7 @@ def _formats(tmp_path) -> dict[str, str | None]:
 
 
 def _set(tmp_path, sql: str, *values) -> None:
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         conn.execute(sql, values)
     conn.close()
@@ -72,6 +71,7 @@ def test_first_sync_backfills_ninety_days_split_by_format(client, fake_google, t
     days = _days(tmp_path)
     assert [row["format"] for row in days] == ["other", "live", "short", "video"]
     assert days[2] == {
+        "user_id": database.OWNER,
         "account_id": days[2]["account_id"],
         "day": _day(1),
         "format": "short",

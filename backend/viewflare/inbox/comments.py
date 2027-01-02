@@ -159,7 +159,8 @@ def sync_all(conn: Connection, api_key: str, budget: int = videos.REFRESH_BUDGET
     accounts = conn.execute(
         "SELECT accounts.id, accounts.channel_id, accounts.platform_id FROM accounts "
         "JOIN channels ON channels.id = accounts.channel_id "
-        "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.platform = 'youtube' "
+        "AND accounts.platform_id IS NOT NULL "
         "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
         "ORDER BY accounts.id"
     ).fetchall()
@@ -187,7 +188,8 @@ def counts(
         "SELECT count(*) AS total, count(*) FILTER (WHERE c.is_question) AS questions "
         "FROM comments_to_answer c JOIN accounts ON accounts.id = c.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
-        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.archived_at IS NULL "
+        "AND channels.archived_at IS NULL "
         + (f"AND accounts.channel_id NOT IN ({marks}) " if off else "")
         + ("AND accounts.channel_id = %s" if channel_id is not None else ""),
         [*off, *([channel_id] if channel_id is not None else [])],
@@ -222,7 +224,8 @@ def list_by_channel(conn: Connection, video_id: int | None = None) -> list[dict]
         "SELECT channels.id, channels.name, channels.avatar_url, accounts.id AS account_id, "
         "accounts.comments_synced_at AS synced_at, accounts.comments_error AS error "
         "FROM accounts JOIN channels ON channels.id = accounts.channel_id "
-        "WHERE accounts.platform = 'youtube' AND accounts.platform_id IS NOT NULL "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.platform = 'youtube' "
+        "AND accounts.platform_id IS NOT NULL "
         "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
         "ORDER BY channels.created_at, channels.id, accounts.id"
     ):

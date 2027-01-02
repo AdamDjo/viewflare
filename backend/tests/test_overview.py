@@ -11,7 +11,6 @@ from viewflare.analytics import overview, publishing_time
 from viewflare.app import create_app
 from viewflare.content.history import DAY, HOUR
 from viewflare.core.config import Settings
-from viewflare.core.db import connect
 from viewflare.platforms import youtube
 
 NOW = int(datetime.now(UTC).timestamp())
@@ -146,7 +145,7 @@ def test_overview_reads_only_the_database(tmp_path, fake_youtube):
         add_channel(tmp_path, "Old", None, archived=True)
         client.post("/api/videos/refresh")
         calls = len(fake_youtube.calls)
-        connection = connect(database.URL)
+        connection = database.connect()
         with connection.transaction():
             connection.execute("UPDATE videos SET score = 0.3 WHERE platform_id = 'slow'")
             connection.execute(
@@ -174,7 +173,7 @@ def test_today_puts_a_refused_key_first_and_leaves_new_videos_out(tmp_path, fake
     with TestClient(create_app(settings), base_url="http://localhost") as client:
         add_channel(tmp_path, "Lore", LORE)
         client.post("/api/videos/refresh")
-        connection = connect(database.URL)
+        connection = database.connect()
         with connection.transaction():
             connection.execute(
                 "UPDATE accounts SET videos_error = 'YouTube API error 400: API key not valid.'"
@@ -229,7 +228,9 @@ def test_the_same_error_on_many_accounts_is_one_line():
     assert [item["title"] for item in urgent] == ["3 accounts could not be refreshed"]
 
 
-@pytest.mark.parametrize(("synced", "shown"), [(iso(NOW - 2 * HOUR), 1), (iso(NOW), 0)])
+@pytest.mark.parametrize(
+    ("synced", "shown"), [(iso(NOW - 2 * HOUR), 1), (iso(NOW), 0)], ids=["before", "after"]
+)
 def test_a_failed_run_is_forgotten_after_a_later_refresh(synced, shown):
     accounts = [{"videos_error": None, "channel_name": "A", "videos_synced_at": synced}]
     run = {
@@ -280,7 +281,7 @@ def test_filter_channels_flags_the_ones_with_something_to_do(tmp_path, fake_yout
         quiet = add_channel(tmp_path, "Quiet", None)
         add_channel(tmp_path, "Old", None, archived=True)
         client.post("/api/videos/refresh")
-        connection = connect(database.URL)
+        connection = database.connect()
         with connection.transaction():
             connection.execute("UPDATE videos SET rising = true WHERE platform_id = 'hot'")
         connection.close()

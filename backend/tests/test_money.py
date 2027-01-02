@@ -11,7 +11,6 @@ import pytest
 from test_studio import SCOPE, FakeGoogle, client, seed, settings_for, sign_in
 
 from viewflare.analytics import money, partner
-from viewflare.core.db import connect
 from viewflare.platforms import google
 
 __all__ = ["client"]  # a fixture shared with the Studio tests
@@ -30,7 +29,7 @@ class Db:
         self.path = path
 
     def run(self, sql: str, *values) -> int:
-        conn = connect(self.path)
+        conn = database.connect()
         try:
             with conn.transaction():
                 returns_id = sql.startswith(
@@ -42,7 +41,7 @@ class Db:
             conn.close()
 
     def rows(self, sql: str, *values) -> list:
-        conn = connect(self.path)
+        conn = database.connect()
         try:
             return conn.execute(sql, values).fetchall()
         finally:
@@ -90,14 +89,14 @@ class Db:
             )
 
     def build(self, days=28, channel_id=None, today=TODAY):
-        conn = connect(self.path)
+        conn = database.connect()
         try:
             return money.build(conn, days, channel_id, today)
         finally:
             conn.close()
 
     def rpm(self, channel, currency="USD", **ranges):
-        conn = connect(self.path)
+        conn = database.connect()
         try:
             money.set_rpm(conn, channel, currency, ranges)
         finally:
@@ -106,7 +105,7 @@ class Db:
 
 @pytest.fixture
 def db(client, tmp_path):
-    return Db(database.URL)
+    return Db(database.APP_URL)
 
 
 def lines(card: dict) -> dict:
@@ -281,7 +280,7 @@ def test_states_without_figures(db):
 
 
 def progress(db, account, *, today=TODAY, forecast=True):
-    conn = connect(db.path)
+    conn = database.connect()
     try:
         return partner.progress(conn, [account], today, END, forecast=forecast)
     finally:
@@ -528,7 +527,7 @@ def test_disconnecting_forgets_revenue(client, db, fake, tmp_path):
 
 
 def sync(db, tmp_path) -> list[str]:
-    conn = connect(db.path)
+    conn = database.connect()
     try:
         return money.sync_all(conn, settings_for(tmp_path), force=True)
     finally:

@@ -7,7 +7,6 @@ import pytest
 import test_studio
 
 from viewflare.analytics import retention
-from viewflare.core.db import connect
 from viewflare.platforms import google
 
 # The Studio tests' fake Google, app and helpers.
@@ -50,7 +49,7 @@ def retention_google(fake_google, monkeypatch):
 
 
 def _sync(tmp_path, **kwargs) -> list[str]:
-    conn = connect(database.URL)
+    conn = database.connect()
     try:
         return retention.sync_all(conn, settings_for(tmp_path), **kwargs)
     finally:
@@ -94,7 +93,7 @@ def test_an_empty_answer_keeps_the_stored_curve(client, retention_google, tmp_pa
     sign_in(client, channel)
     _sync(tmp_path)
     retention_google["curves"]["v1"] = []
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         conn.execute("UPDATE retention_curves SET fetched_at = '2000-01-01T00:00:00Z'")
     conn.close()
@@ -121,7 +120,7 @@ def test_old_videos_are_fetched_again_after_a_week(client, retention_google, tmp
     sign_in(client, channel)
     _sync(tmp_path)
     week_ago = (datetime.now(UTC) - timedelta(days=8)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         conn.execute("UPDATE retention_curves SET fetched_at = %s", (week_ago,))
     conn.close()

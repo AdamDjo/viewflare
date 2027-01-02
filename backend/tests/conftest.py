@@ -3,8 +3,9 @@
 import database
 import psycopg
 import pytest
+from psycopg.conninfo import conninfo_to_dict
 
-from viewflare.core import db
+from viewflare.core import db, roles
 
 
 class Reused(db.Connection):
@@ -14,13 +15,17 @@ class Reused(db.Connection):
     without this, two runs in a row use up every port of the computer.
     """
 
-    idle: list["Reused"] = []
+    idle: dict[str, list["Reused"]] = {}
+    conninfo: str
 
     def close(self) -> None:
+        # Closing twice must not put it back twice: two holders would then share it.
+        if self in self.idle.get(self.conninfo, []):
+            return
         if self.closed or self.broken or self.in_transaction:
             super().close()
             return
-        self.idle.append(self)
+        self.idle.setdefault(self.conninfo, []).append(self)
 
 
 def create_database(name: str, template: str = "template1") -> None:
@@ -35,6 +40,12 @@ def drop_database(name: str) -> None:
         admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
+def drop_role(name: str) -> None:
+    assert name.startswith(database.PREFIX)
+    with psycopg.connect(database.ADMIN_URL, autocommit=True) as admin:
+        admin.execute(f'DROP ROLE IF EXISTS "{name}"')
+
+
 @pytest.fixture(scope="session")
 def schema():
     """The test database with its schema; returns the function that empties it."""
@@ -43,8 +54,8 @@ def schema():
     except psycopg.OperationalError:
         pytest.exit("The tests need PostgreSQL: run `npm run db` first.", returncode=1)
     try:
-        db.init_db(database.URL)
-        with db.open_db(database.URL) as conn:
+        db.init_db(database.URL, app_password=database.APP_PASSWORD)
+        with db.open_db(database.URL, db.SYSTEM) as conn:
             tables = [
                 row[0]
                 for row in conn.execute(
@@ -64,12 +75,17 @@ def schema():
         )
         with psycopg.connect(database.URL, autocommit=True) as cleaner:
             cleaner.execute("SET lock_timeout = '10s'")
-            yield lambda: cleaner.execute(empty)
+            owner = (
+                "INSERT INTO users (email, hashed_password, is_superuser, is_verified) "
+                "VALUES ('owner@localhost', '!', true, true);"
+            )
+            yield lambda: cleaner.execute(empty + owner)
     finally:
-        for conn in Reused.idle:
+        for conn in [c for idle in Reused.idle.values() for c in idle]:
             psycopg.Connection.close(conn)
         Reused.idle.clear()
         drop_database(database.NAME)
+        drop_role(database.APP_ROLE)
 
 
 @pytest.fixture
@@ -78,26 +94,37 @@ def closing_connections():
     return True
 
 
+def assert_test_database(conninfo: str) -> None:
+    assert conninfo_to_dict(conninfo)["dbname"].startswith(database.PREFIX), "not a test database"
+
+
 @pytest.fixture(autouse=True)
 def own_database(schema, monkeypatch, request):
     """Every test starts with an empty database, and can reach no other one."""
     schema()
     monkeypatch.setenv("VIEWFLARE_DATABASE_URL", database.URL)
+    # Every app of the tests uses the same login, whatever its secret key.
+    monkeypatch.setattr(roles, "password_for", lambda _: database.APP_PASSWORD)
     connect = db.Connection.connect
     connect_reused = Reused.connect
 
     def only_test_databases(conninfo, **options):
-        assert conninfo.rsplit("/", 1)[-1].startswith(database.PREFIX), "not a test database"
-        if conninfo != database.URL or "closing_connections" in request.fixturenames:
+        assert_test_database(conninfo)
+        shared = conninfo in (database.URL, database.APP_URL)
+        if not shared or "closing_connections" in request.fixturenames:
             return connect(conninfo, **options)
-        return Reused.idle.pop() if Reused.idle else connect_reused(conninfo, **options)
+        if Reused.idle.get(conninfo):
+            return Reused.idle[conninfo].pop()
+        conn = connect_reused(conninfo, **options)
+        conn.conninfo = conninfo
+        return conn
 
     monkeypatch.setattr(db.Connection, "connect", only_test_databases)
 
     connect_async = psycopg.AsyncConnection.connect
 
     async def only_test_databases_async(conninfo, **options):  # accounts, through SQLAlchemy
-        assert conninfo.rsplit("/", 1)[-1].startswith(database.PREFIX), "not a test database"
+        assert_test_database(conninfo)
         return await connect_async(conninfo, **options)
 
     monkeypatch.setattr(psycopg.AsyncConnection, "connect", only_test_databases_async)
@@ -111,3 +138,4 @@ def empty_database():
     create_database(name)
     yield f"{database.SERVER}/{name}"
     drop_database(name)
+    drop_role(f"{name}_app")

@@ -82,7 +82,7 @@ def _video_channels(conn: Connection) -> list[dict]:
         "(SELECT count(*) FROM videos WHERE videos.account_id = accounts.id "
         "AND videos.removed_at IS NULL) AS video_count "
         "FROM accounts JOIN channels ON channels.id = accounts.channel_id "
-        "WHERE accounts.platform_id IS NOT NULL "
+        "WHERE accounts.user_id = viewflare_user_id() AND accounts.platform_id IS NOT NULL "
         "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
         "ORDER BY channels.created_at, channels.id, accounts.platform = 'youtube' DESC, "
         "accounts.id"
@@ -132,6 +132,7 @@ def list_videos(conn: Connection, query: VideoQuery, auto_refresh: dict) -> dict
     where = [
         f"videos.account_id IN ({','.join(['%s'] * len(account_ids)) or 'NULL'})",
         "videos.removed_at IS NULL",
+        "videos.user_id = viewflare_user_id()",
     ]
     params: list = list(account_ids)
     if query.video_id is not None:

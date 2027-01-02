@@ -18,6 +18,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from viewflare.platforms.errors import public_reason
+
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
@@ -98,7 +100,8 @@ def send(
                 code = error
         except Exception:
             reason = exc.reason
-        raise GoogleError(f"Google error {exc.code}: {reason or code}", exc.code, code) from None
+        shown = public_reason(reason or code)
+        raise GoogleError(f"Google error {exc.code}: {shown}", exc.code, code) from None
     except (URLError, OSError, http.client.HTTPException) as exc:
         raise GoogleError(f"Can't reach Google ({type(exc).__name__}).") from None
 

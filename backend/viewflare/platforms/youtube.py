@@ -11,6 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from viewflare.platforms.errors import public_reason
 from viewflare.platforms.links import YOUTUBE_HANDLE, YOUTUBE_ID, YouTubeRef
 
 API_URL = "https://www.googleapis.com/youtube/v3/channels"
@@ -52,7 +53,9 @@ def get_json(url: str, api_key: str) -> dict:
             reason = json.load(exc)["error"]["message"]
         except Exception:
             reason = exc.reason
-        raise YouTubeError(f"YouTube API error {exc.code}: {reason}", exc.code) from None
+        raise YouTubeError(
+            f"YouTube API error {exc.code}: {public_reason(reason)}", exc.code
+        ) from None
     except (URLError, OSError, http.client.HTTPException) as exc:
         raise YouTubeError(f"Can't reach the YouTube API ({type(exc).__name__}).") from None
     except ValueError:

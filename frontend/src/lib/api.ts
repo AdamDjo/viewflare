@@ -605,6 +605,8 @@ export type ConnectionSource = 'env' | 'app' | null
 
 /** State of Google and the mailbox. Secrets never come back: only whether one is set. */
 export type Connections = {
+  /** False for a guest: the server's Google, YouTube and mailbox settings are the owner's. */
+  server: boolean
   google: {
     state: ConnectionState
     source: ConnectionSource
@@ -776,7 +778,9 @@ export type Session = {
 
 export type Invitation = { id: number; created_at: string; expires_at: string }
 
-export type InvitationList = { enabled: boolean; invitations: Invitation[] }
+export type InvitationList = { invitations: Invitation[] }
+
+export type Person = { id: number; email: string; name: string | null }
 
 const SIGNED_OUT = 'viewflare:signed-out'
 
@@ -834,6 +838,8 @@ export const api = {
   signOut: () => sendJson<null>('POST', '/auth/sign-out', {}),
   invitations: (signal?: AbortSignal) => getJson<InvitationList>('/invitations', signal),
   /** The link is only given here, once. */
+  people: (signal?: AbortSignal) => getJson<{ people: Person[] }>('/people', signal),
+  removePerson: (id: number) => sendJson<{ removed: true }>('DELETE', `/people/${id}`, {}),
   createInvitation: () => sendJson<{ link: string }>('POST', '/invitations', {}),
   revokeInvitation: (id: number) => sendJson<{ revoked: true }>('DELETE', `/invitations/${id}`, {}),
   health: (signal?: AbortSignal) => getJson<Health>('/health', signal),

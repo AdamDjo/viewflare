@@ -125,7 +125,9 @@ def send(webhook_url: str, text: str, opener: Opener | None = None) -> None:
 
 def last_run(conn: Connection) -> dict | None:
     row = conn.execute(
-        "SELECT started_at, finished_at, ok, message FROM job_runs WHERE job = %s", (JOB,)
+        "SELECT started_at, finished_at, ok, message FROM job_runs WHERE user_id = "
+        "viewflare_user_id() AND job = %s",
+        (JOB,),
     ).fetchone()
     if row is None:
         return None
@@ -134,4 +136,4 @@ def last_run(conn: Connection) -> dict | None:
 
 def forget_last_run(conn: Connection) -> None:
     """Drop the record of the last send and its error. Runs in the caller's transaction."""
-    conn.execute("DELETE FROM job_runs WHERE job = %s", (JOB,))
+    conn.execute("DELETE FROM job_runs WHERE user_id = viewflare_user_id() AND job = %s", (JOB,))

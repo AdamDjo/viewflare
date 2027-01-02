@@ -128,7 +128,8 @@ def enabled_for_many(conn: Connection, channel_ids: list[int]) -> dict[int, dict
     states = {channel_id: dict.fromkeys(REGISTRY, True) for channel_id in channel_ids}
     marks = ",".join(["%s"] * len(channel_ids)) or "NULL"
     for row in conn.execute(
-        f"SELECT channel_id, feature, enabled FROM channel_features WHERE channel_id IN ({marks})",
+        f"SELECT channel_id, feature, enabled FROM channel_features "
+        f"WHERE user_id = viewflare_user_id() AND channel_id IN ({marks})",
         channel_ids,
     ):
         if row["feature"] in REGISTRY:  # a key dropped from the registry is ignored
@@ -147,7 +148,9 @@ def disabled_channels(conn: Connection, key: str) -> set[int]:
     return {
         row["channel_id"]
         for row in conn.execute(
-            "SELECT channel_id FROM channel_features WHERE feature = %s AND NOT enabled", (key,)
+            "SELECT channel_id FROM channel_features "
+            "WHERE user_id = viewflare_user_id() AND feature = %s AND NOT enabled",
+            (key,),
         )
     }
 

@@ -12,7 +12,6 @@ from viewflare.app import create_app
 from viewflare.content.history import DAY, HOUR
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import connect
 from viewflare.inbox import comments
 from viewflare.jobs import discord
 from viewflare.platforms import youtube
@@ -88,7 +87,7 @@ def add_channel(conn, name: str) -> int:
 @pytest.fixture
 def app(tmp_path):
     with client_for(tmp_path) as client:
-        conn = connect(database.URL)
+        conn = database.connect()
         with conn.transaction():
             lore = add_channel(conn, "Lore")
             raid = add_channel(conn, "Raid")

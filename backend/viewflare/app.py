@@ -33,8 +33,9 @@ from viewflare.api import (
 )
 from viewflare.api.deps import Context
 from viewflare.channels import records
+from viewflare.core import roles
 from viewflare.core.config import Settings, load_settings
-from viewflare.core.db import init_db, open_db
+from viewflare.core.db import SYSTEM, init_db, open_db
 from viewflare.core.vault import VaultError, load_or_create_key
 from viewflare.jobs import scheduler
 
@@ -55,10 +56,16 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
             raise SystemExit(f"ViewFlare cannot start: {exc}") from None
         settings = dataclasses.replace(settings, secret_key=key)
 
+    # The configured login owns the schema and only runs the migrations: everything else
+    # connects as the app's own login, which row level security holds.
+    owner_url, password = settings.database_url, roles.password_for(settings.secret_key)
+    settings = dataclasses.replace(settings, database_url=roles.app_url(owner_url, password))
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        init_db(settings.database_url, dev_mode=settings.dev_mode)
-        with open_db(settings.database_url) as conn:
+        init_db(owner_url, dev_mode=settings.dev_mode, app_password=password)
+        with open_db(settings.database_url, SYSTEM) as conn:
+            roles.require_confined(conn)
             users.owner(conn)
         refresher = None
         if settings.auto_refresh:

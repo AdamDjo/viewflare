@@ -222,7 +222,7 @@ def _channels(conn: Connection) -> list[dict]:
     channels = []
     for row in conn.execute(
         f"SELECT id, name, {switch.avatar_sql(conn)}, email_alias, emails_unread FROM channels "
-        "WHERE archived_at IS NULL ORDER BY created_at, id"
+        "WHERE user_id = viewflare_user_id() AND archived_at IS NULL ORDER BY created_at, id"
     ):
         alias = (row["email_alias"] or "").strip().lower()
         state = "off" if row["id"] in off else "ok" if alias else "no_address"
@@ -337,14 +337,15 @@ def sync_all(conn: Connection, settings: Settings, client_class=None) -> bool:
         row["id"]: row["email_alias"].strip().lower()
         for row in conn.execute(
             "SELECT id, email_alias FROM channels "
-            "WHERE archived_at IS NULL AND trim(coalesce(email_alias, '')) != ''"
+            "WHERE user_id = viewflare_user_id() AND archived_at IS NULL "
+            "AND trim(coalesce(email_alias, '')) != ''"
         )
         if row["id"] not in off
     }
     with transaction(conn):  # a channel whose alias was removed must not keep showing an old count
         conn.execute(
             "UPDATE channels SET emails_unread = NULL, emails_checked_at = NULL "
-            "WHERE trim(coalesce(email_alias, '')) = ''"
+            "WHERE user_id = viewflare_user_id() AND trim(coalesce(email_alias, '')) = ''"
         )
     if not channels:
         return False
@@ -360,14 +361,16 @@ def sync_all(conn: Connection, settings: Settings, client_class=None) -> bool:
 
 def last_run(conn: Connection) -> dict | None:
     row = conn.execute(
-        "SELECT started_at, finished_at, ok, message FROM job_runs WHERE job = %s", (JOB,)
+        "SELECT started_at, finished_at, ok, message FROM job_runs WHERE user_id = "
+        "viewflare_user_id() AND job = %s",
+        (JOB,),
     ).fetchone()
     return None if row is None else dict(row)
 
 
 def forget_last_run(conn: Connection) -> None:
     """Read the mailbox again soon, and drop an old error. Runs in the caller's transaction."""
-    conn.execute("DELETE FROM job_runs WHERE job = %s", (JOB,))
+    conn.execute("DELETE FROM job_runs WHERE user_id = viewflare_user_id() AND job = %s", (JOB,))
 
 
 def is_due(conn: Connection, now: datetime | None = None) -> bool:
@@ -387,7 +390,7 @@ def run_once(conn: Connection, settings: Settings) -> None:
     with transaction(conn):
         conn.execute(
             "INSERT INTO job_runs (job, started_at) VALUES (%s, %s) "
-            "ON CONFLICT (job) DO UPDATE SET started_at = excluded.started_at, "
+            "ON CONFLICT (user_id, job) DO UPDATE SET started_at = excluded.started_at, "
             "finished_at = NULL, ok = NULL, message = NULL",
             (JOB, _iso(datetime.now(UTC))),
         )
@@ -401,6 +404,7 @@ def run_once(conn: Connection, settings: Settings) -> None:
         ok, message = False, f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
     with transaction(conn):
         conn.execute(
-            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE job = %s",
+            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE user_id = "
+            "viewflare_user_id() AND job = %s",
             (_iso(datetime.now(UTC)), ok, message, JOB),
         )

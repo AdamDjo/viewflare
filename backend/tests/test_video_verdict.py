@@ -9,7 +9,6 @@ from viewflare.analytics import video_verdict as verdict
 from viewflare.app import create_app
 from viewflare.content.history import DAY, HOUR
 from viewflare.core.config import Settings
-from viewflare.core.db import connect
 
 LONG = verdict.Video(
     id=1,
@@ -113,7 +112,7 @@ def client(tmp_path):
     with TestClient(
         create_app(Settings(database_url=path, data_dir=tmp_path)), base_url="http://localhost"
     ) as client:
-        conn = connect(path)
+        conn = database.connect()
         with conn.transaction():
             channel = conn.execute(
                 "INSERT INTO channels (name) VALUES ('Lore') RETURNING id"
@@ -176,7 +175,7 @@ def test_the_table_gets_the_share_watched_and_sorts_on_it(client):
 def test_reach_of_one_video_by_source(client, tmp_path):
     video = listed(client, "q=long1")["videos"][0]["id"]
     assert client.get(f"/api/videos/{video}/reach").json()["long"]["sources"] == []
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         conn.execute(
             "INSERT INTO google_connections (account_id, refresh_token, scope) VALUES (1, 'x', 'x')"
@@ -193,7 +192,7 @@ def test_reach_of_one_video_by_source(client, tmp_path):
 
 def test_comments_and_changes_of_one_video(client, tmp_path):
     videos = {v["title"]: v["id"] for v in listed(client)["videos"]}
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         for name in ("long1", "slow"):
             conn.execute(
@@ -242,7 +241,7 @@ def test_a_verdict_carries_its_number_and_an_honest_next_step(figures, number, s
 
 @pytest.mark.parametrize("order", ["desc", "asc"])
 def test_sorting_on_new_subscribers_puts_unknown_last(client, tmp_path, order):
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         conn.execute("UPDATE video_studio_stats SET subscribers_gained = 3")
     conn.close()
@@ -251,7 +250,7 @@ def test_sorting_on_new_subscribers_puts_unknown_last(client, tmp_path, order):
 
 def test_no_24h_column_while_no_listed_video_has_the_figure(client, tmp_path):
     assert listed(client)["has_24h"] is False
-    conn = connect(database.URL)
+    conn = database.connect()
     with conn.transaction():
         conn.execute("UPDATE videos SET views_24h = 3 WHERE platform_id = 'long1'")
     conn.close()

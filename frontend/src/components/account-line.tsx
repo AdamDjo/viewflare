@@ -46,7 +46,9 @@ export function AccountLine({ account, channel }: { account: Account; channel: C
     setError(null)
     try {
       // Google needs its keys first: the assistant takes the user through them.
-      if ((await api.connections()).google.state === 'not_set_up') {
+      // A guest cannot set keys up: the request below says what is missing.
+      const { server, google } = await api.connections()
+      if (server && google.state === 'not_set_up') {
         setOpening(false)
         openSetupAssistant()
         return

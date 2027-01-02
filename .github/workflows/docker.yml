@@ -76,6 +76,9 @@ jobs:
         run: |
           test "$(docker compose exec -T viewflare id -u)" != 0
           test "$(docker compose exec -T viewflare stat -c %u /proc/1)" != 0
+          # The app's own database role is one that row level security holds.
+          role="SELECT rolsuper::int + rolbypassrls::int + rolcreaterole::int FROM pg_roles WHERE rolname = 'viewflare_app'"
+          test "$(docker compose exec -T db psql -U viewflare -d viewflare -Atc "$role")" = 0
 
       - name: Data and key survive down and up, clean stop
         run: |
