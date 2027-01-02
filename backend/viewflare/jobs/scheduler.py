@@ -1,4 +1,5 @@
-"""The automatic refresh: while ViewFlare runs, video stats are fetched every hour.
+"""The background job: while ViewFlare runs, what is due to be erased is erased, and video
+stats are fetched every hour.
 
 It works user by user, each with a connection of their own that only sees their data.
 
@@ -15,10 +16,11 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from viewflare.accounts import erasure
 from viewflare.analytics import studio, traffic
-from viewflare.channels import connections, instagram, tiktok
+from viewflare.channels import connections, instagram, revocations, tiktok
 from viewflare.content import videos
-from viewflare.core import switch
+from viewflare.core import erasures, switch
 from viewflare.core.config import Settings
 from viewflare.core.db import SYSTEM, Connection, open_db, transaction
 from viewflare.inbox import comments, emails
@@ -250,8 +252,25 @@ class AutoRefresh:
         self._thread.join(timeout=5)
 
     def tick(self) -> None:
-        """For each user, refresh what is due."""
+        """Erase what is due, then refresh what is due for each user."""
+        self._erase_what_is_due()
         self._for_each_user(self._refresh)
+
+    def _erase_what_is_due(self) -> None:
+        if self.settings is not None:
+            try:
+                self.erase()
+            except Exception:  # tried again at the next tick
+                log.exception("The erasures due could not run")
+
+    def erase(self, now: datetime | None = None) -> None:
+        """What has a date: removed guests after 7 days, and the sign-ins still to revoke.
+        It runs even with the automatic refresh off."""
+        now = now or datetime.now(UTC)
+        erasure.erase_removed_guests(self.settings, now)
+        with open_db(self.database_url, SYSTEM) as conn:
+            revocations.attempt(conn, self.settings, now=now)
+            erasures.prune(conn, now)
 
     def _for_each_user(self, work: Callable[[Connection], None]) -> None:
         """Run `work` for every user, the owner first, each on a connection of their own.
@@ -295,6 +314,9 @@ class AutoRefresh:
         while not self._stop.wait(delay):
             delay = TICK_SECONDS
             try:
-                self.tick()
+                if self.settings is None or self.settings.auto_refresh:
+                    self.tick()
+                else:
+                    self._erase_what_is_due()
             except Exception:  # a locked or unreadable database: try again at the next tick
                 log.exception("Automatic refresh could not run")

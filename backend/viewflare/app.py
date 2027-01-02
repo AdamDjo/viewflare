@@ -18,6 +18,7 @@ from viewflare.accounts import users
 from viewflare.accounts.sessions import Sessions
 from viewflare.api import (
     access,
+    account,
     analytics,
     app_settings,
     auth,
@@ -67,18 +68,14 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         with open_db(settings.database_url, SYSTEM) as conn:
             roles.require_confined(conn)
             users.owner(conn)
-        refresher = None
-        if settings.auto_refresh:
-            # Always started: Google and the mailbox can be set up in Settings later on.
-            refresher = scheduler.AutoRefresh(
-                settings.database_url, settings.youtube_api_key, settings
-            )
-            refresher.start()
+        # Always started: erasures run by date even with the automatic refresh off, and
+        # Google and the mailbox can be set up in Settings later on.
+        refresher = scheduler.AutoRefresh(settings.database_url, settings.youtube_api_key, settings)
+        refresher.start()
         try:
             yield
         finally:
-            if refresher:
-                refresher.stop()
+            refresher.stop()
 
     app = FastAPI(
         title="ViewFlare",
@@ -113,6 +110,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     ctx = Context(settings)
     app.include_router(system.health_router())
     app.include_router(auth.router(ctx, sessions))
+    app.include_router(account.router(ctx, sessions))
     for area in (
         tiktok,
         channels,

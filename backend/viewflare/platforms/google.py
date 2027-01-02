@@ -197,10 +197,15 @@ def refresh(client_id: str, client_secret: str, refresh_token: str) -> Tokens:
     )
 
 
+def revoke_or_raise(token: str) -> None:
+    """Tell Google to forget a token. Raises GoogleError when it did not."""
+    send("POST", REVOKE_URL, form={"token": token})
+
+
 def revoke(token: str) -> None:
     """Tell Google to forget a token. Best effort: a failure is not an error."""
     with contextlib.suppress(GoogleError):
-        send("POST", REVOKE_URL, form={"token": token})
+        revoke_or_raise(token)
 
 
 def has_required_scopes(granted: str) -> bool:

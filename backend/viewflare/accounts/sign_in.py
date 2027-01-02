@@ -60,7 +60,17 @@ def sign_in(
                 if user.is_superuser or not invitation_hash:
                     raise Refused("refused")
                 await _use_invitation(session)
-                user.is_active = True
+                # The row may have been erased since it was read: then nothing comes back.
+                opened = await session.execute(
+                    text(
+                        "UPDATE users SET is_active = true, removed_at = NULL "
+                        "WHERE id = :id RETURNING id"
+                    ),
+                    {"id": user.id},
+                )
+                if opened.scalar_one_or_none() is None:
+                    raise Refused("refused")
+                await session.refresh(user, ["is_active"])
             if name:
                 user.name = name
             strategy = sessions.strategy(session)

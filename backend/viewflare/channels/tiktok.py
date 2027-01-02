@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 from psycopg import IntegrityError
 
+from viewflare.channels import revocations
 from viewflare.content import history
 from viewflare.content.videos import REMOVED_KEPT_DAYS
 from viewflare.core import features, switch
@@ -283,7 +284,9 @@ def _store_connection(
 
 
 def disconnect(conn: Connection, settings: Settings, account_id: int) -> None:
-    """Forget the tokens, and ask TikTok to forget them too. The videos and history stay."""
+    """Forget the tokens, and ask TikTok to forget them too. The videos and history stay:
+    TikTok gives only public figures."""
+    pending = []
     with transaction(conn):
         row = conn.execute(
             "DELETE FROM tiktok_connections WHERE user_id = viewflare_user_id() "
@@ -291,25 +294,22 @@ def disconnect(conn: Connection, settings: Settings, account_id: int) -> None:
             "RETURNING open_id, access_token, refresh_token, access_expires_at",
             (account_id,),
         ).fetchone()
-    if row is None or not configured(settings):
-        return
-    # TikTok could drop the sign-in another user has of the same account.
-    query = "SELECT 1 FROM tiktok_connections WHERE user_id = viewflare_user_id() AND open_id = %s"
-    if another_user_has(conn, query, (row["open_id"],)):
-        return
-    vault = Vault(settings.secret_key)
-    try:
-        if row["access_expires_at"] > _now():
-            token = vault.decrypt(row["access_token"])
-        else:  # TikTok only revokes with a live access token: get one first
-            token = tiktok_api.refresh(
-                settings.tiktok_client_key,
-                settings.tiktok_client_secret,
-                vault.decrypt(row["refresh_token"]),
-            ).access_token
-    except (VaultError, TikTokError):
-        return
-    tiktok_api.revoke(settings.tiktok_client_key, settings.tiktok_client_secret, token)
+        if row is not None and settings.secret_key:
+            pending.append(queue_revocation(conn, settings.secret_key, row))
+    revocations.attempt(conn, settings, pending)
+
+
+def queue_revocation(conn: Connection, secret_key: str, row: Row) -> str:
+    """Remember to revoke the sign-in of a `tiktok_connections` row."""
+    return revocations.queue(
+        conn,
+        secret_key,
+        "tiktok",
+        row["open_id"],
+        row["refresh_token"],
+        row["access_token"],
+        row["access_expires_at"],
+    )
 
 
 def states(conn: Connection) -> dict[int, dict]:
@@ -451,6 +451,18 @@ def _renew(conn: Connection, settings: Settings, row: Row) -> str:
             ),
         ).rowcount
     if not saved:
+        # Disconnected or erased meanwhile: these new tokens must not stay alive at TikTok.
+        with transaction(conn):
+            pending = revocations.queue(
+                conn,
+                settings.secret_key,
+                "tiktok",
+                tokens.open_id,
+                vault.encrypt(tokens.refresh_token),
+                vault.encrypt(tokens.access_token),
+                now + tokens.expires_in,
+            )
+        revocations.attempt(conn, settings, [pending])
         raise _Gone
     return tokens.access_token
 

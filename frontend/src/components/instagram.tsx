@@ -36,7 +36,7 @@ export function InstagramMenuItems({ channel, act, onConnect }: { channel: Chann
       {connected.map((account) => (
         <DropdownMenuItem
           key={account.id}
-          onSelect={() => act(() => api.disconnectInstagram(account.id), `Instagram disconnected from ${channel.name}.`)}
+          onSelect={() => act(() => api.disconnectInstagram(account.id), `Instagram disconnected from ${channel.name}. Private figures erased.`)}
         >
           <Unplug aria-hidden="true" />
           Disconnect Instagram{connected.length > 1 && ` ${account.handle}`}

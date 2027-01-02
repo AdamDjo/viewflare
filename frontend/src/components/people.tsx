@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { api, toApiError, type Invitation, type Person } from '@/lib/api'
 import { SignedInUser } from '@/lib/session'
 import { useRequest } from '@/lib/use-request'
+import { useReturnFocus } from '@/lib/use-return-focus'
 
 const day = (moment: string) => new Date(moment).toLocaleDateString('en', { day: 'numeric', month: 'short' })
 
@@ -23,7 +24,10 @@ function Invitations({ say }: { say: (text: string) => void }) {
   const [failure, setFailure] = useState<string | null>(null)
   const people = useRequest(useCallback((signal: AbortSignal) => api.people(signal), []))
 
+  const [removing, setRemoving] = useState<Person | null>(null)
+
   async function remove(id: number) {
+    setRemoving(null)
     setFailure(null)
     try {
       await api.removePerson(id)
@@ -69,7 +73,7 @@ function Invitations({ say }: { say: (text: string) => void }) {
       {people.state.status === 'success' && people.state.data.people.length > 0 && (
         <ul aria-label="People with access" className="frame flex flex-col divide-y divide-border px-4">
           {people.state.data.people.map((person) => (
-            <PersonRow key={person.id} person={person} onRemove={() => void remove(person.id)} />
+            <PersonRow key={person.id} person={person} onRemove={() => setRemoving(person)} />
           ))}
         </ul>
       )}
@@ -96,6 +100,9 @@ function Invitations({ say }: { say: (text: string) => void }) {
           {failure}
         </p>
       )}
+      {removing && (
+        <RemoveDialog person={removing} onRemove={() => void remove(removing.id)} onClose={() => setRemoving(null)} />
+      )}
       {creating && (
         <InviteDialog
           say={say}
@@ -112,6 +119,9 @@ function Invitations({ say }: { say: (text: string) => void }) {
 
 function PersonRow({ person, onRemove }: { person: Person; onRemove: () => void }) {
   const label = person.name ?? person.email
+  if (person.erased_at) {
+    return <Row title={label} detail={`Removed. Data erased on ${day(person.erased_at)}`} />
+  }
   return (
     <Row title={label} detail={person.name ? person.email : 'Has access'} menu={`Actions for ${label}`}>
       <DropdownMenuItem onSelect={onRemove}>
@@ -119,6 +129,31 @@ function PersonRow({ person, onRemove }: { person: Person; onRemove: () => void 
         Remove access
       </DropdownMenuItem>
     </Row>
+  )
+}
+
+function RemoveDialog({ person, onRemove, onClose }: { person: Person; onRemove: () => void; onClose: () => void }) {
+  // The day the server will erase their data: 7 days from the removal.
+  const [erased] = useState(() => day(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()))
+  const restoreFocus = useReturnFocus()
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent onCloseAutoFocus={restoreFocus}>
+        <DialogHeader title={`Remove ${person.name ?? person.email}?`} help={`Their data is erased on ${erased}.`} />
+        <DialogBody>
+          <p className="text-sm">A new invitation used before then keeps it.</p>
+          <DialogFooter>
+            <Button variant="destructive" onClick={onRemove}>
+              <Trash2 aria-hidden="true" />
+              Remove access
+            </Button>
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+          </DialogFooter>
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -134,22 +169,24 @@ function InvitationRow({ invitation, onRevoke }: { invitation: Invitation; onRev
   )
 }
 
-function Row({ title, detail, menu, children }: { title: string; detail: string; menu: string; children: ReactNode }) {
+function Row({ title, detail, menu, children }: { title: string; detail: string; menu?: string; children?: ReactNode }) {
   return (
     <li className="flex min-h-12 items-center gap-3 py-2">
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate font-medium">{title}</span>
         <span className="truncate text-sm text-muted-foreground">{detail}</span>
       </span>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon">
-            <MoreHorizontal aria-hidden="true" />
-            <span className="sr-only">{menu}</span>
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">{children}</DropdownMenuContent>
-      </DropdownMenu>
+      {menu && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon">
+              <MoreHorizontal aria-hidden="true" />
+              <span className="sr-only">{menu}</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">{children}</DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </li>
   )
 }

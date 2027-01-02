@@ -176,7 +176,7 @@ function GoogleMenuItems({ channel, act }: { channel: Channel; act: Act }) {
       </DropdownMenuItem>
       {connected && (
         <DropdownMenuItem
-          onSelect={() => act(() => api.disconnectGoogle(channel.id), `Google disconnected from ${channel.name}.`)}
+          onSelect={() => act(() => api.disconnectGoogle(channel.id), `Google disconnected from ${channel.name}. Private figures erased.`)}
         >
           <Unplug aria-hidden="true" />
           Disconnect Google

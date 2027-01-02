@@ -247,6 +247,8 @@ def _sync_formats(conn: Connection, token: str, account_id: int, end: str) -> No
         return  # released today: Google has nothing yet
     formats = fetch_formats(token, [v["platform_id"] for v in videos], start, end)
     with transaction(conn):
+        if not studio.still_connected(conn, account_id):
+            return
         conn.executemany(
             "UPDATE videos SET format = %s WHERE account_id = %s AND platform_id = %s",
             [(found, account_id, video) for video, found in formats.items()],

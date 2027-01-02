@@ -41,6 +41,9 @@ OPEN_TABLES = {
 }
 # Belongs to the server, not to a user: everyone signed in reads it, only the owner writes it.
 SHARED_TABLES = {"server_settings"}
+# Held by the server for nobody in particular: a user can add a row and never read one.
+# See tests/test_account.py.
+SERVER_TABLES = {"erasure_log", "pending_revocations"}
 # Each user's marker, and the numbers only their figures hold.
 MARKS = {"owner": ("alpha", "1111111"), "guest": ("bravo", "2222222")}
 
@@ -87,7 +90,7 @@ def admin() -> psycopg.Connection:
 def personal_tables() -> list[str]:
     with admin() as conn:
         rows = conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-        return sorted({row[0] for row in rows} - OPEN_TABLES - SHARED_TABLES)
+        return sorted({row[0] for row in rows} - OPEN_TABLES - SHARED_TABLES - SERVER_TABLES)
 
 
 def seed(user_id: int, who: str) -> dict:
@@ -402,6 +405,12 @@ OWN = {
         "POST /api/videos/refresh": {},
         "GET /api/emails": {},
         "GET /api/inbox-counts": {},
+        "GET /api/account": {},
+        "PUT /api/account/news": {"json": {"on": True}},
+        "POST /api/account/export": {},
+        # Erases the one who calls: after every route that needs their data.
+        "POST /api/account/delete": {"json": {"confirm": "delete"}},
+        "POST /api/account/sign-out-everywhere": {},
         # Last: it ends the session the walk is using.
         "POST /api/auth/sign-out": {},
     }.items()
@@ -719,8 +728,8 @@ def test_removing_a_shared_channel_keeps_the_other_users(two_users):
 
 def test_disconnecting_never_revokes_what_another_user_may_use(two_users, monkeypatch):
     revoked = []
-    monkeypatch.setattr(google, "revoke", lambda token: revoked.append("google"))
-    monkeypatch.setattr(tiktok_api, "revoke", lambda *args: revoked.append("tiktok"))
+    monkeypatch.setattr(google, "revoke_or_raise", lambda token: revoked.append("google"))
+    monkeypatch.setattr(tiktok_api, "revoke_or_raise", lambda *args: revoked.append("tiktok"))
     vault = Vault(two_users["owner"][0].app.state.settings.secret_key)
     with admin() as conn:  # tokens that can be read, and need no renewal before a revocation
         conn.execute("UPDATE google_connections SET refresh_token = %s", (vault.encrypt("t"),))

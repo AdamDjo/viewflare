@@ -368,7 +368,8 @@ def test_the_owner_removes_a_guest_and_can_invite_them_again(settings, google):
     removed = owner.delete(f"/api/people/{person['id']}")
     assert removed.status_code == 200
 
-    assert owner.get("/api/people").json()["people"] == []
+    (closed,) = owner.get("/api/people").json()["people"]
+    assert closed["erased_at"] is not None
     twice = owner.delete(f"/api/people/{person['id']}")
     assert twice.status_code == 404
     assert rows("SELECT 1 FROM sessions WHERE user_id = %s", person["id"]) == []
