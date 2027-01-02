@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlparse
 
 import database
 import pytest
-from test_studio import FakeGoogle, rows, seed, settings_for, sign_in
+from test_studio import FakeGoogle, rows, seed, settings_for, sign_in, worker_tick
 
 from viewflare.app import create_app
 from viewflare.content import releases, schedule, videos
@@ -94,7 +94,7 @@ def uploads(monkeypatch):
 
 @pytest.fixture
 def connected(tmp_path, uploads):
-    """A connected channel: (client, channel_id). The sign-in reads the schedule once."""
+    """A connected channel: (client, channel_id). The first worker turn reads the schedule."""
     from fastapi.testclient import TestClient
 
     with TestClient(
@@ -102,6 +102,7 @@ def connected(tmp_path, uploads):
     ) as client:
         channel, _ = seed(tmp_path)
         sign_in(client, channel)
+        worker_tick(tmp_path)
         yield client, channel
 
 

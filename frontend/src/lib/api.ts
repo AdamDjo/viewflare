@@ -10,6 +10,10 @@ export type Platform = 'youtube' | 'tiktok' | 'instagram'
 /** An account linked by platform ID; `platform_id` is null until that platform is connected. */
 export type GoogleState = {
   connected: boolean
+  sync_pending?: boolean
+  sync_error?: string | null
+  reporting_pending?: boolean
+  reporting_error?: string | null
   /** Google no longer accepts the connection: connect again. */
   needs_reconnect?: boolean
   /** Access was withdrawn at Google: the private figures are erased on this date. */

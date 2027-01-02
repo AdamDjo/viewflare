@@ -1,6 +1,16 @@
 import database
 import pytest
-from test_studio import CHANNEL, SOURCE_URL, client, fake_google, rows, seed, settings_for, sign_in
+from test_studio import (
+    CHANNEL,
+    SOURCE_URL,
+    client,
+    fake_google,
+    rows,
+    seed,
+    settings_for,
+    sign_in,
+    worker_tick,
+)
 
 from viewflare.analytics import studio, traffic
 from viewflare.platforms import google
@@ -75,6 +85,7 @@ def test_the_job_is_created_once_and_rows_are_summed(client, fake_google, tmp_pa
     channel, _ = seed(tmp_path)
     offer(fake_google, DAYS)
     sign_in(client, channel)
+    worker_tick(tmp_path)
 
     assert [job["reportTypeId"] for job in fake_google.jobs] == [
         google.REACH_REPORT,
@@ -97,6 +108,7 @@ def test_the_same_or_a_corrected_report_never_counts_twice(client, fake_google, 
     channel, _ = seed(tmp_path)
     offer(fake_google, DAYS)
     sign_in(client, channel)
+    worker_tick(tmp_path)
     before = stored(tmp_path)
     sync(tmp_path)
     assert stored(tmp_path) == before
@@ -114,6 +126,7 @@ def test_shorts_are_apart_and_an_unknown_code_stays_visible(client, fake_google,
     channel, _ = seed(tmp_path)
     offer(fake_google, DAYS + f"20261201,{CHANNEL},gone,7,101,50,0.2\n")
     sign_in(client, channel)
+    worker_tick(tmp_path)
     set_formats(tmp_path)
 
     found = read(tmp_path, channel_id=channel)
@@ -158,16 +171,25 @@ def test_a_failing_report_by_source_keeps_the_overall_figures(
     for name, value in broken.items():
         setattr(fake_google, name, value)
     sign_in(client, channel)
+    worker_tick(tmp_path)
 
     assert rows(tmp_path, "SELECT count(*) AS n FROM video_reach_days")[0]["n"] == 3
     connection = rows(tmp_path, "SELECT studio_error, studio_synced_at FROM google_connections")[0]
     assert connection["studio_error"] is None and connection["studio_synced_at"]
     (job,) = rows(tmp_path, "SELECT * FROM reach_source_jobs")
-    assert job["error"] and job["reach_after"] is None and stored(tmp_path) == []
+    assert job["reach_after"] is None and stored(tmp_path) == []
+    if "source_error" in broken:
+        state = client.get("/api/channels").json()[0]["accounts"][0]["google"]
+        assert state["reporting_pending"] and not state["sync_pending"]
+        with database.connect() as conn:
+            conn.execute("UPDATE reporting_usage SET retry_at = now() - interval '1 second'")
+            conn.execute("UPDATE google_connections SET reporting_again_at = now()")
+    else:
+        assert job["error"]
 
     fake_google.source_error = None
     offer(fake_google, DAYS)
-    sync(tmp_path)
+    worker_tick(tmp_path) if "source_error" in broken else sync(tmp_path)
     assert stored(tmp_path)
     assert rows(tmp_path, "SELECT error FROM reach_source_jobs")[0]["error"] is None
 
@@ -175,13 +197,14 @@ def test_a_failing_report_by_source_keeps_the_overall_figures(
 def test_many_waiting_reports_are_read_over_several_syncs(
     client, fake_google, tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(studio, "MAX_SOURCE_REPORTS_PER_SYNC", 1)
+    monkeypatch.setattr(studio, "MAX_REPORTS_PER_SYNC", 1)
     channel, _ = seed(tmp_path)
     fake_google.source_csv = DAYS
     fake_google.source_reports = [
         {"createTime": f"2026-12-0{day}T00:00:00Z", "downloadUrl": SOURCE_URL} for day in (4, 3)
     ]
     sign_in(client, channel)
+    worker_tick(tmp_path)
     marker = rows(tmp_path, "SELECT reach_after FROM reach_source_jobs")[0]["reach_after"]
     assert marker == "2026-12-03T00:00:00Z"  # the oldest first
 
@@ -190,6 +213,7 @@ def test_disconnecting_removes_the_figures_by_source(client, fake_google, tmp_pa
     channel, _ = seed(tmp_path)
     offer(fake_google, DAYS)
     sign_in(client, channel)
+    worker_tick(tmp_path)
     response = client.delete(f"/api/channels/{channel}/google")
     assert response.status_code == 200
     for table in ("reach_source_jobs", "video_reach_source_days"):

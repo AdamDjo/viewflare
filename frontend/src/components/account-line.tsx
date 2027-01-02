@@ -101,6 +101,14 @@ export function AccountLine({ account, channel }: { account: Account; channel: C
           <span className="text-muted-foreground">
             {/* On a phone it takes its own line, where a leading dot reads as a stray mark. */}
             <span className="max-sm:hidden">· </span>Google connected
+            {account.google.sync_pending
+              ? account.google.sync_error
+                ? ' · Import delayed. Retrying automatically.'
+                : ' · Importing videos and stats…'
+              : account.google.error
+                ? ' · Studio stats unavailable. Try refreshing videos later.'
+                : account.google.reporting_pending && ' · More reports will load automatically.'}
+            {account.google.reporting_error && <span className="block text-destructive">{account.google.reporting_error}</span>}
           </span>
         ))}
       {isArchived && <span className="text-muted-foreground"><span className="max-sm:hidden">· </span>Archived</span>}

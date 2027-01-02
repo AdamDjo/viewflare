@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import contextlib
-
 from fastapi import APIRouter, Depends
 from fastapi.responses import RedirectResponse
 
-from viewflare.analytics import money, studio
+from viewflare.analytics import studio
 from viewflare.api.deps import Context, SignedIn, bad_request
 from viewflare.channels import records
-from viewflare.content import schedule
 from viewflare.core import limits, switch
 from viewflare.core.db import update_lock
 
@@ -81,21 +78,16 @@ def router(ctx: Context) -> APIRouter:
                 # is still in Testing: say so, as the second is the common one at setup.
                 outcome = "blocked" if error == "access_denied" else "denied"
             else:
-                try:
-                    outcome, added_to = studio.finish_connect(conn, ctx.current(conn), state, code)
-                    # Connected all the same if this fails; the next refresh retries.
-                    with contextlib.suppress(Exception), update_lock(conn, wait=2) as taken:
-                        if not taken:
-                            pass  # an update is running: the next one reads this connection
-                        elif revenue is None:
-                            studio.sync_all(conn, ctx.current(conn), force=True)
-                            schedule.sync_all(conn, ctx.current(conn))
-                        else:
-                            money.sync_all(
-                                conn, ctx.current(conn), force=True, account_id=revenue["id"]
+                with update_lock(conn, wait=5) as taken:
+                    if not taken:
+                        outcome = "busy"
+                    else:
+                        try:
+                            outcome, added_to = studio.finish_connect(
+                                conn, ctx.current(conn), state, code
                             )
-                except studio.StudioError as exc:
-                    outcome = exc.code
+                        except studio.StudioError as exc:
+                            outcome = exc.code
         if revenue is not None:  # back to where it was asked from
             return RedirectResponse(
                 f"/#/channels/{revenue['channel_id']}?tab=money&revenue={outcome}",

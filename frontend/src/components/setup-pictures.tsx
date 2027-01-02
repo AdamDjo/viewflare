@@ -74,18 +74,6 @@ function MockButton({ children, mark }: { children: ReactNode; mark?: number }) 
   )
 }
 
-export function ConsentPicture() {
-  return (
-    <MockWindow
-      title="Google Auth Platform > Audience"
-      caption="1. Publishing status says Testing. 2. Click Publish app, then confirm."
-    >
-      <MockField label="Publishing status" value="Testing" mark={1} />
-      <MockButton mark={2}>Publish app</MockButton>
-    </MockWindow>
-  )
-}
-
 export function ClientPicture({ redirectUri }: { redirectUri: string }) {
   return (
     <MockWindow

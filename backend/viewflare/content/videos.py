@@ -109,7 +109,7 @@ def comment_window(conn: Connection, account_id: int) -> list[Row]:
     ).fetchall()
 
 
-def _accounts(conn: Connection) -> list[Row]:
+def _accounts(conn: Connection, account_id: int | None = None) -> list[Row]:
     """The YouTube accounts whose videos are read."""
     if not switch.network_on(conn, "youtube"):
         return []
@@ -121,7 +121,8 @@ def _accounts(conn: Connection) -> list[Row]:
         "WHERE accounts.user_id = viewflare_user_id() AND accounts.platform = 'youtube' "
         "AND accounts.platform_id IS NOT NULL "
         "AND accounts.archived_at IS NULL AND channels.archived_at IS NULL "
-        "ORDER BY accounts.id"
+        "AND (%s::bigint IS NULL OR accounts.id = %s) ORDER BY accounts.id",
+        (account_id, account_id),
     ).fetchall()
     return [row for row in rows if row["channel_id"] not in no_stats]
 
@@ -408,6 +409,8 @@ def refresh_youtube_videos(
     budget: int = REFRESH_BUDGET,
     shared: youtube_reader.Reader | None = None,
     max_age: timedelta = DAILY,
+    *,
+    account_id: int | None = None,
 ) -> RefreshResult:
     """Read the videos of every active YouTube account and store their public stats.
 
@@ -429,7 +432,7 @@ def refresh_youtube_videos(
     with update_lock(conn) as taken:
         if not taken:
             raise RefreshRunning("Videos are already refreshing. Wait for it to finish.")
-        accounts = _accounts(conn)
+        accounts = _accounts(conn, account_id)
         if accounts and limits.paused(conn):
             result.paused = True
             return result

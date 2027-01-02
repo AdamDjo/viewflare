@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlparse
 
 import database
 import pytest
-from test_studio import SCOPE, FakeGoogle, client, seed, settings_for, sign_in
+from test_studio import SCOPE, FakeGoogle, client, seed, settings_for, sign_in, worker_tick
 
 from viewflare.analytics import money, partner
 from viewflare.platforms import google
@@ -468,6 +468,10 @@ def test_granting_revenue_fetches_it_and_keeps_the_connection_state(client, db, 
     assert after["scope"] == ALL_SCOPES
     for kept in ("studio_synced_at", "reporting_job_id", "reach_after", "connected_at"):
         assert after[kept] == before[kept]
+    assert fake.revenue_queries == []
+    assert after["revenue_sync_at"] is not None
+    worker_tick(tmp_path)
+    assert connection(db)["revenue_sync_at"] is None
     assert fake.revenue_queries[0]["currency"] == ["USD"]
     assert {(r["format"], r["revenue"]) for r in db.rows("SELECT * FROM revenue_days")} == {
         ("video", 12.34),
@@ -540,6 +544,7 @@ def granted(client, db, fake, tmp_path):
     sign_in(client, channel)
     fake.scope = ALL_SCOPES
     revenue_sign_in(client, channel)
+    worker_tick(tmp_path)
     return channel
 
 

@@ -13,7 +13,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, ApiError, toApiError, type ConnectionSource, type Connections, type ConnectionState } from '@/lib/api'
-import { ClientPicture, ConsentPicture } from '@/components/setup-pictures'
+import { ClientPicture } from '@/components/setup-pictures'
 import { useNetworkOn } from '@/lib/networks'
 import { announceConnectionsChanged, onSetupSignal, openSetupAssistant } from '@/lib/setup-events'
 import { useRequest } from '@/lib/use-request'
@@ -64,6 +64,9 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
   const youtube = useNetworkOn()('youtube')
   const [failure, setFailure] = useState<string | null>(null)
 
+  const setup = state.status === 'success' && state.data.server && youtube ? state.data.setup : null
+  const unfinished = setup && setup.done < setup.total
+
   async function forget(which: Which) {
     setFailure(null)
     try {
@@ -98,9 +101,9 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
         <h2 id="connections-heading" tabIndex={-1} className="scroll-mt-20 font-heading text-2xl leading-none font-extrabold uppercase">
           Connections
         </h2>
-        {youtube && state.status === 'success' && state.data.server && (
-          <Button variant="outline" size="sm" onClick={openSetupAssistant}>
-            Setup assistant
+        {setup && (
+          <Button variant={unfinished ? 'default' : 'outline'} size="sm" onClick={openSetupAssistant}>
+            {unfinished ? `${setup.done ? 'Continue setup' : 'Get started'} · ${setup.done}/${setup.total}` : 'Setup assistant'}
           </Button>
         )}
       </div>
@@ -123,21 +126,21 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
                 name="YouTube key"
                 detail="Public details and stats of your videos"
                 info={state.data.youtube}
-                onOpen={() => setOpen('youtube')}
+                onOpen={state.data.youtube.state === 'not_set_up' ? openSetupAssistant : () => setOpen('youtube')}
                 onForget={() => forget('youtube')}
               />
               <ConnectionRow
                 name="Google"
                 detail="Studio metrics: click-through rate, watch time, subscribers"
                 info={state.data.google}
-                onOpen={() => setOpen('google')}
+                onOpen={state.data.google.state === 'not_set_up' ? openSetupAssistant : () => setOpen('google')}
                 onForget={() => forget('google')}
               />
               </>
             )}
             {state.data.server && (
               <ConnectionRow
-                name="Mailbox"
+                name="Mailbox (optional)"
                 detail={
                   state.data.mailbox.state === 'not_set_up'
                     ? 'Unread emails per channel'
@@ -149,7 +152,7 @@ export function ConnectionsSection({ notify }: { notify: (text: string) => void 
               />
             )}
             <ConnectionRow
-              name="Discord"
+              name="Discord (optional)"
               detail={
                 state.data.discord.state === 'not_set_up'
                   ? 'Morning summary in your Discord server'
@@ -249,7 +252,7 @@ function ConnectionRow({
         {info.error && <p className="text-sm text-destructive">{info.error}</p>}
       </div>
       {info.state === 'not_set_up' ? (
-        <Button onClick={onOpen}>Set up</Button>
+        <Button variant="outline" size="sm" onClick={onOpen}>Set up</Button>
       ) : (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -326,14 +329,9 @@ export function ErrorLine({ message }: { message: string | null }) {
 }
 
 const GOOGLE_LINKS = {
-  apis: [
-    ['YouTube Analytics API', 'https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com'],
-    ['YouTube Reporting API', 'https://console.cloud.google.com/apis/library/youtubereporting.googleapis.com'],
-  ],
   branding: 'https://console.cloud.google.com/auth/branding',
   consent: 'https://console.cloud.google.com/auth/audience',
   clients: 'https://console.cloud.google.com/auth/clients',
-  credentials: 'https://console.cloud.google.com/apis/credentials',
 } as const
 
 export function ExternalLinkText({ href, children }: { href: string; children: React.ReactNode }) {
@@ -372,6 +370,7 @@ export function CopyButton({ text }: { text: string }) {
 const MAX_FILE_BYTES = 16 * 1024
 
 export function GoogleSetup({ data, onSaved }: { data: Connections; onSaved: () => void }) {
+  const [step, setStep] = useState(0)
   const google = data.google
   const readOnly = google.source === 'env'
   const [clientId, setClientId] = useState(google.client_id)
@@ -424,112 +423,122 @@ export function GoogleSetup({ data, onSaved }: { data: Connections; onSaved: () 
             </p>
           ) : (
             <>
-              <p className="text-sm font-medium">
-                Do this once for your whole Google project, not once per channel. Afterwards, each channel uses
-                "Connect Google" in its own "…" menu.
-              </p>
-              <ol className="flex list-decimal flex-col gap-3 pl-5 text-sm marker:font-medium">
-                <li>
-                  In Google Cloud, create or pick a project and turn on{' '}
-                  <ExternalLinkText href={GOOGLE_LINKS.apis[0][1]}>{GOOGLE_LINKS.apis[0][0]}</ExternalLinkText> and{' '}
-                  <ExternalLinkText href={GOOGLE_LINKS.apis[1][1]}>{GOOGLE_LINKS.apis[1][0]}</ExternalLinkText>.
-                </li>
-                <li>
-                  In <ExternalLinkText href={GOOGLE_LINKS.branding}>Google Auth Platform</ExternalLinkText>, click Get
-                  started and fill the short form (App Information, Audience, Contact Information, Finish). Pick{' '}
-                  <strong>External</strong> as the audience: Internal only exists for Google Workspace organizations.
-                </li>
-                <li>
-                  <strong>Do not skip this one.</strong> Open{' '}
-                  <ExternalLinkText href={GOOGLE_LINKS.consent}>Audience</ExternalLinkText> and click{' '}
-                  <strong>Publish app</strong>, so the status says "In production". While it says "Testing", Google
-                  blocks the sign-in ("Access blocked", error 403), and it drops the connection after 7 days.
-                  <span className="mt-2 block max-w-sm">
-                    <ConsentPicture />
-                  </span>
-                  <span className="mt-2 block text-muted-foreground">
-                    When you connect a channel, Google then shows "Google hasn't verified this app". This is expected
-                    for your own project: click <strong>Advanced</strong>, then <strong>Go to</strong> your project
-                    name.
-                  </span>
-                </li>
-                <li>
-                  Open <ExternalLinkText href={GOOGLE_LINKS.clients}>Clients</ExternalLinkText>, click Create client,
-                  choose "Web application", and add this redirect address:
-                  <span className="mt-2 flex items-center gap-2">
-                    <code className="min-w-0 flex-1 overflow-x-auto rounded-md border border-border bg-muted px-2 py-1.5 text-xs whitespace-nowrap">
-                      {google.redirect_uri}
-                    </code>
-                    <CopyButton text={google.redirect_uri} />
-                  </span>
-                  <span className="mt-3 block max-w-sm">
-                    <ClientPicture redirectUri={google.redirect_uri} />
-                  </span>
-                </li>
-                <li>Download the JSON file Google offers, and drop it here.</li>
-              </ol>
-
-              <label
-                htmlFor="google-file"
-                onDragOver={(event) => {
-                  event.preventDefault()
-                  setDragging(true)
-                }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={drop}
-                className={cn(
-                  'flex cursor-pointer flex-col items-center gap-1 rounded-md border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground',
-                  'focus-within:ring-2 focus-within:ring-ring hover:bg-muted',
-                  dragging && 'bg-muted',
+              <div className="flex flex-col gap-3 text-sm">
+                <h3 className="font-semibold">
+                  {step + 1} / 4 · {['Choose a project', 'Choose who can connect', 'Set the return address', 'Save your Google client'][step]}
+                </h3>
+                {step === 0 && (
+                  <>
+                    <p>Already have a Google web client? You can reuse it for all your channels.</p>
+                    <Button className="self-start" onClick={() => setStep(2)}>Use an existing project</Button>
+                    <p>For a new project, open <ExternalLinkText href={GOOGLE_LINKS.branding}>Google Auth Platform</ExternalLinkText>,
+                      choose Get started and select External.</p>
+                  </>
                 )}
-              >
-                {saving ? (
-                  <LoaderCircle className="size-5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <FileJson className="size-5" aria-hidden="true" />
+                {step === 1 && (
+                  <p>Open <ExternalLinkText href={GOOGLE_LINKS.consent}>Audience</ExternalLinkText>.
+                    In Testing, add each Google address under Test users, including your own.
+                    A ViewFlare invitation alone won’t grant YouTube access.</p>
                 )}
-                <span>Drop client_secret_….json here, or click to choose it</span>
-                <input
-                  ref={fileRef}
-                  id="google-file"
-                  type="file"
-                  accept=".json,application/json"
-                  className="sr-only"
-                  onChange={(event) => {
-                    void takeFile(event.target.files?.[0])
-                    event.target.value = ''
-                  }}
-                />
-              </label>
-
-              <details className="text-sm" open={error?.field === 'client_id'}>
-                <summary className="cursor-pointer font-medium">Or paste the two values</summary>
-                <form onSubmit={submit} className="mt-3 flex flex-col gap-4" noValidate>
-                  <TextField
-                    label="Client ID"
-                    name="client_id"
-                    autoComplete="off"
-                    value={clientId}
-                    onChange={(event) => setClientId(event.target.value)}
-                    error={error?.field === 'client_id' ? error.message : undefined}
-                  />
-                  <TextField
-                    label="Client secret"
-                    name="client_secret"
-                    type="password"
-                    autoComplete="off"
-                    placeholder={google.secret_set ? 'Saved. Type a new one to replace it.' : undefined}
-                    value={secret}
-                    onChange={(event) => setSecret(event.target.value)}
-                  />
-                  <div>
-                    <Button type="submit" disabled={saving || !clientId || !secret}>
-                      Save
+                {step === 2 && (
+                  <>
+                    <p>Open <ExternalLinkText href={GOOGLE_LINKS.clients}>Clients</ExternalLinkText> and select or create a Web application.
+                      Add this address under <strong>Authorized redirect URIs</strong> and save. Keep existing addresses.</p>
+                    <div className="flex items-center gap-2">
+                      <code className="min-w-0 flex-1 break-all rounded-md border border-border bg-muted px-2 py-1.5 text-xs">
+                        {google.redirect_uri}
+                      </code>
+                      <CopyButton text={google.redirect_uri} />
+                    </div>
+                    <details>
+                      <summary className="cursor-pointer">Using a project in Testing?</summary>
+                      <p className="mt-2">Add each Google address under <ExternalLinkText href={GOOGLE_LINKS.consent}>Audience</ExternalLinkText> → Test users before connecting.</p>
+                    </details>
+                    <details>
+                      <summary className="cursor-pointer">Where do I paste it?</summary>
+                      <div className="mt-2 max-w-sm"><ClientPicture redirectUri={google.redirect_uri} /></div>
+                    </details>
+                  </>
+                )}
+                {step === 3 && (
+                  <p>Use the JSON downloaded when Google created your client secret.
+                    If you lost it, open <ExternalLinkText href={GOOGLE_LINKS.clients}>Clients</ExternalLinkText>,
+                    select your web client and choose Add secret if available. Download it immediately.</p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {step > 0 && <Button variant="outline" size="sm" onClick={() => setStep(step - 1)}>Back</Button>}
+                  {step < 3 && (
+                    <Button variant={step === 0 ? 'outline' : 'default'} size="sm" onClick={() => setStep(step + 1)}>
+                      {step === 0 ? 'Continue with a new project' : 'Next'}
                     </Button>
-                  </div>
-                </form>
-              </details>
-              <ErrorLine message={error && error.field !== 'client_id' ? error.message : null} />
+                  )}
+                </div>
+              </div>
+              {step === 3 && (
+                <>
+                  <label
+                    htmlFor="google-file"
+                    onDragOver={(event) => {
+                      event.preventDefault()
+                      setDragging(true)
+                    }}
+                    onDragLeave={() => setDragging(false)}
+                    onDrop={drop}
+                    className={cn(
+                      'flex cursor-pointer flex-col items-center gap-1 rounded-md border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground',
+                      'focus-within:ring-2 focus-within:ring-ring hover:bg-muted',
+                      dragging && 'bg-muted',
+                    )}
+                  >
+                    {saving ? (
+                      <LoaderCircle className="size-5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <FileJson className="size-5" aria-hidden="true" />
+                    )}
+                    <span>Drop client_secret_….json here, or click to choose it</span>
+                    <input
+                      ref={fileRef}
+                      id="google-file"
+                      type="file"
+                      accept=".json,application/json"
+                      className="sr-only"
+                      onChange={(event) => {
+                        void takeFile(event.target.files?.[0])
+                        event.target.value = ''
+                      }}
+                    />
+                  </label>
+
+                  <details className="text-sm" open={error?.field === 'client_id'}>
+                    <summary className="cursor-pointer font-medium">Or paste the two values</summary>
+                    <form onSubmit={submit} className="mt-3 flex flex-col gap-4" noValidate>
+                      <TextField
+                        label="Client ID"
+                        name="client_id"
+                        autoComplete="off"
+                        value={clientId}
+                        onChange={(event) => setClientId(event.target.value)}
+                        error={error?.field === 'client_id' ? error.message : undefined}
+                      />
+                      <TextField
+                        label="Client secret"
+                        name="client_secret"
+                        type="password"
+                        autoComplete="off"
+                        placeholder={google.secret_set ? 'Saved. Type a new one to replace it.' : undefined}
+                        value={secret}
+                        onChange={(event) => setSecret(event.target.value)}
+                      />
+                      <div>
+                        <Button type="submit" disabled={saving || !clientId || !secret}>
+                          Save
+                        </Button>
+                      </div>
+                    </form>
+                  </details>
+                  <ErrorLine message={error && error.field !== 'client_id' ? error.message : null} />
+                </>
+              )}
             </>
           )}
     </div>

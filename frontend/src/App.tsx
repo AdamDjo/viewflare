@@ -108,7 +108,7 @@ export default function App() {
       >
         Skip to content
       </a>
-      <SetupAssistant />
+      <SetupAssistant offerYouTube={route.id === 'overview' && channels?.length === 0 && networkList.status === 'success' && !off.has('youtube')} />
       <SidebarProvider>
         <AppSidebar current={route} channels={channels ?? []} channel={page} waiting={waiting} say={say} />
         <SidebarInset>

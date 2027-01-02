@@ -62,6 +62,7 @@ export function SignInPage({
     setFailure(null)
     try {
       const { url } = await api.startSignIn(invitation)
+      sessionStorage.removeItem('viewflare.youtube.later')
       window.location.assign(url)
     } catch (caught) {
       setFailure(toApiError(caught).message)
