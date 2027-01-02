@@ -5,11 +5,12 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
-from viewflare import google, studio
+from viewflare.analytics import studio
 from viewflare.app import create_app
-from viewflare.config import Settings, load_settings
-from viewflare.db import connect
-from viewflare.vault import Vault, VaultError
+from viewflare.core.config import Settings, load_settings
+from viewflare.core.db import connect
+from viewflare.core.vault import Vault, VaultError
+from viewflare.platforms import google
 
 KEY = Fernet.generate_key().decode()
 CHANNEL = "UC" + "a" * 22
@@ -506,7 +507,8 @@ def test_disconnect_revokes_and_deletes_what_google_gave(client, fake_google, tm
 
 
 def test_the_hourly_refresh_also_syncs_studio_metrics(client, fake_google, tmp_path, monkeypatch):
-    from viewflare import scheduler, videos
+    from viewflare.content import videos
+    from viewflare.jobs import scheduler
 
     channel, _ = seed(tmp_path)
     sign_in(client, channel)

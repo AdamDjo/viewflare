@@ -5,9 +5,12 @@ import imaplib
 import pytest
 from test_videos import add_channel
 
-from viewflare import emails, features, overview, scheduler
-from viewflare.config import Settings
-from viewflare.db import connect, init_db
+from viewflare.analytics import overview
+from viewflare.core import features
+from viewflare.core.config import Settings
+from viewflare.core.db import connect, init_db
+from viewflare.inbox import emails
+from viewflare.jobs import scheduler
 
 # Built at runtime so secret scanners do not mistake a test value for a real password.
 FAKE_PASSWORD = "x" * 12

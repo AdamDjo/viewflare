@@ -5,8 +5,11 @@ from datetime import date
 import pytest
 from test_videos import LORE, FakeYouTube, add_channel, make_client, video_item
 
-from viewflare import changes, features, scheduler, youtube
-from viewflare.db import connect
+from viewflare.content import changes
+from viewflare.core import features
+from viewflare.core.db import connect
+from viewflare.jobs import scheduler
+from viewflare.platforms import youtube
 
 
 @pytest.fixture

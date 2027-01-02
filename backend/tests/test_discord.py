@@ -9,10 +9,12 @@ import pytest
 from fastapi.testclient import TestClient
 from test_videos import add_channel
 
-from viewflare import discord, features, scheduler
 from viewflare.app import create_app
-from viewflare.config import Settings
-from viewflare.db import connect, init_db
+from viewflare.core import features
+from viewflare.core.config import Settings
+from viewflare.core.db import connect, init_db
+from viewflare.jobs import discord, scheduler
+from viewflare.platforms import discord_api
 
 # Built at runtime so secret scanners do not mistake it for a real webhook.
 TOKEN = "t" * 40
@@ -45,13 +47,13 @@ def webhook(monkeypatch):
             )
             return FakeResponse()
 
-    monkeypatch.setattr(discord, "urlopen", Fake.open)
+    monkeypatch.setattr(discord_api, "urlopen", Fake.open)
     return Fake
 
 
 @pytest.fixture(autouse=True)
 def no_cooldown(monkeypatch):
-    from viewflare import app as app_module
+    from viewflare.api import connections as app_module
 
     monkeypatch.setattr(app_module, "KEY_TEST_COOLDOWN_SECONDS", 0)
 
@@ -115,7 +117,7 @@ def channels(tmp_path):
     ],
 )
 def test_discord_webhooks_are_rebuilt_from_their_checked_parts(url, host):
-    assert discord.clean_webhook(url) == f"https://{host}/api/webhooks/123456789/{TOKEN}"
+    assert discord_api.clean_webhook(url) == f"https://{host}/api/webhooks/123456789/{TOKEN}"
 
 
 @pytest.mark.parametrize(
@@ -139,13 +141,13 @@ def test_discord_webhooks_are_rebuilt_from_their_checked_parts(url, host):
     ],
 )
 def test_anything_but_a_discord_webhook_is_refused(url):
-    with pytest.raises(discord.SetupError):
-        discord.clean_webhook(url)
+    with pytest.raises(discord_api.SetupError):
+        discord_api.clean_webhook(url)
 
 
 @pytest.mark.parametrize("text", ["8:00", "24:00", "07:60", "noon", ""])
 def test_a_time_must_be_hh_mm(text):
-    with pytest.raises(discord.SetupError):
+    with pytest.raises(discord_api.SetupError):
         discord.clean_time(text)
 
 
@@ -183,7 +185,7 @@ def test_a_channel_with_the_summary_off_is_left_out(channels):
 def test_titles_cannot_format_or_ping(channels, webhook):
     conn, lore, _ = channels
     add_video(conn, lore, "v1", "**Bold** [link](https://x.example) @everyone", 10)
-    discord.send(WEBHOOK, discord.preview(conn, NOW)["text"])
+    discord_api.send(WEBHOOK, discord.preview(conn, NOW)["text"])
     body = webhook.sent[0]["body"]
     assert "\\*\\*Bold\\*\\* \\[link\\]\\(https" in body["content"]
     assert body["allowed_mentions"] == {"parse": []}
@@ -214,8 +216,8 @@ def test_a_long_summary_stays_within_discord_limit(channels):
 )
 def test_errors_never_show_the_webhook(webhook, error, message):
     webhook.fail = error
-    with pytest.raises(discord.DiscordError) as caught:
-        discord.send(WEBHOOK, "hi")
+    with pytest.raises(discord_api.DiscordError) as caught:
+        discord_api.send(WEBHOOK, "hi")
     assert message in str(caught.value)
     assert TOKEN not in str(caught.value)
     assert caught.value.__cause__ is None and caught.value.__suppress_context__
@@ -238,7 +240,7 @@ def test_due_once_a_day_from_the_set_time(channels):
     with conn:
         conn.execute(
             "INSERT INTO job_runs (job, started_at) VALUES (?, ?)",
-            (discord.JOB, iso(local(8, 1).astimezone(UTC))),
+            (discord_api.JOB, iso(local(8, 1).astimezone(UTC))),
         )
     assert not discord.is_due(conn, "08:00", local(9, 0))
     assert discord.is_due(conn, "08:00", local(8, 0, day=7))
@@ -248,19 +250,19 @@ def test_the_run_is_recorded(channels, webhook):
     conn, *_ = channels
     discord.run_once(conn, Settings(discord_webhook_url=WEBHOOK))
     assert webhook.sent[0]["url"] == WEBHOOK
-    run = discord.last_run(conn)
+    run = discord_api.last_run(conn)
     assert run["ok"] is True and run["message"] == "Summary sent to Discord."
 
     webhook.fail = HTTPError(WEBHOOK, 404, "Not Found", {}, None)
     discord.run_once(conn, Settings(discord_webhook_url=WEBHOOK))
-    run = discord.last_run(conn)
+    run = discord_api.last_run(conn)
     assert run["ok"] is False and TOKEN not in run["message"]
 
 
 def test_nothing_is_sent_without_a_webhook(channels, webhook):
     conn, *_ = channels
     discord.run_once(conn, Settings())
-    assert webhook.sent == [] and discord.last_run(conn) is None
+    assert webhook.sent == [] and discord_api.last_run(conn) is None
 
 
 def test_the_scheduler_sends_at_the_set_time(tmp_path, webhook, monkeypatch):
@@ -381,7 +383,7 @@ def test_a_failed_send_is_tried_again_later_the_same_day(channels):
     with conn:
         conn.execute(
             "INSERT INTO job_runs (job, started_at, finished_at, ok) VALUES (?, ?, ?, 0)",
-            (discord.JOB, iso(local(8, 0).astimezone(UTC)), iso(local(8, 0).astimezone(UTC))),
+            (discord_api.JOB, iso(local(8, 0).astimezone(UTC)), iso(local(8, 0).astimezone(UTC))),
         )
     assert not discord.is_due(conn, "08:00", local(8, 5))
     assert discord.is_due(conn, "08:00", local(8, 15))
@@ -389,8 +391,8 @@ def test_a_failed_send_is_tried_again_later_the_same_day(channels):
 
 def test_a_bad_env_webhook_never_shows_up_in_errors(tmp_path, webhook):
     bad = f"discord.com/api/webhooks/1/{TOKEN}"  # no https://
-    with pytest.raises(discord.DiscordError) as caught:
-        discord.send(bad, "hi")
+    with pytest.raises(discord_api.DiscordError) as caught:
+        discord_api.send(bad, "hi")
     assert TOKEN not in str(caught.value)
     assert webhook.sent == []
     with make_client(tmp_path, discord_webhook_url=bad) as client:

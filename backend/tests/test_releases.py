@@ -7,9 +7,10 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from test_studio import FakeGoogle, rows, seed, settings_for, sign_in
 
-from viewflare import google, releases, schedule, videos
 from viewflare.app import create_app
-from viewflare.db import connect
+from viewflare.content import releases, schedule, videos
+from viewflare.core.db import connect
+from viewflare.platforms import google
 
 SECRET = "Unreleased finale"
 
@@ -342,7 +343,7 @@ def test_disconnecting_forgets_the_scheduled_videos(connected, tmp_path, uploads
 @pytest.fixture
 def library(tmp_path):
     """Three channels, and `add(channel, when, network)` to publish for one of them."""
-    from viewflare.db import init_db
+    from viewflare.core.db import init_db
 
     init_db(tmp_path / "viewflare.db")
     conn = connect(tmp_path / "viewflare.db")

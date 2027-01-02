@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from viewflare.db import init_db, open_db, transaction
+from viewflare.core.db import init_db, open_db, transaction
 
 
 @pytest.fixture

@@ -7,9 +7,12 @@ import test_studio
 from test_launches import five_peers, launch, new
 from test_overview import NOW, make_video
 
-from viewflare import discord, features, google, launch_history, launches, overview, scheduler
-from viewflare.db import connect
-from viewflare.history import DAY, HOUR
+from viewflare.analytics import launch_history, launches, overview
+from viewflare.content.history import DAY, HOUR
+from viewflare.core import features
+from viewflare.core.db import connect
+from viewflare.jobs import discord, scheduler
+from viewflare.platforms import google
 
 # The Studio tests' fake Google and app, shared as fixtures.
 client = test_studio.client

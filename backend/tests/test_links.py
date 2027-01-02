@@ -1,6 +1,6 @@
 import pytest
 
-from viewflare.links import (
+from viewflare.platforms.links import (
     YOUTUBE_HANDLE,
     YOUTUBE_ID,
     YOUTUBE_USERNAME,

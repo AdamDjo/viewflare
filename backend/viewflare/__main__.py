@@ -12,7 +12,7 @@ from uvicorn._subprocess import get_subprocess
 from uvicorn.supervisors.basereload import BaseReload
 
 from viewflare.app import create_app
-from viewflare.config import load_settings
+from viewflare.core.config import load_settings
 
 DEV_DB_PATH = "data/dev.db"
 

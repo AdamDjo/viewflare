@@ -6,9 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 from test_emails import FAKE_PASSWORD, SETTINGS, FakeImap, message, setup_channels, unread
 
-from viewflare import comments, emails, features
 from viewflare.app import create_app
-from viewflare.config import Settings
+from viewflare.core import features
+from viewflare.core.config import Settings
+from viewflare.inbox import comments, emails
 
 
 @pytest.fixture(autouse=True)

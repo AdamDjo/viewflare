@@ -6,11 +6,15 @@ import pytest
 from fastapi.testclient import TestClient
 from test_videos import FakeYouTube, video_item
 
-from viewflare import comments, discord, features, growth, overview, switch, youtube
+from viewflare.analytics import growth, overview
 from viewflare.app import create_app
-from viewflare.config import Settings
-from viewflare.db import connect
-from viewflare.history import DAY, HOUR
+from viewflare.content.history import DAY, HOUR
+from viewflare.core import features, switch
+from viewflare.core.config import Settings
+from viewflare.core.db import connect
+from viewflare.inbox import comments
+from viewflare.jobs import discord
+from viewflare.platforms import youtube
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 

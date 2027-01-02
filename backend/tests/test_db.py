@@ -2,8 +2,8 @@ import sqlite3
 
 import pytest
 
-from viewflare import db
-from viewflare.db import MIGRATIONS, Migration, applied_names, connect, init_db, migrate
+from viewflare.core import db
+from viewflare.core.db import MIGRATIONS, Migration, applied_names, connect, init_db, migrate
 
 
 def table_names(conn: sqlite3.Connection) -> set[str]:
@@ -200,7 +200,7 @@ def test_dev_mode_logs_other_branches_migrations_and_applies_its_own(tmp_path, c
     conn.commit()
     extra = [*MIGRATIONS, Migration("20991231_2359_extra", "CREATE TABLE extra (id INTEGER);")]
 
-    with caplog.at_level("WARNING", logger="viewflare.db"):
+    with caplog.at_level("WARNING", logger="viewflare.core.db"):
         assert migrate(conn, extra, dev_mode=True) == ["20991231_2359_extra"]
 
     assert "29990101_0000_other_branch" in caplog.text

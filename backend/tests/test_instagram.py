@@ -10,11 +10,13 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from test_switch import NOW, add_channel, iso
 
-from viewflare import instagram, instagram_api, scheduler
 from viewflare.app import create_app
-from viewflare.config import Settings
-from viewflare.db import connect
-from viewflare.instagram_api import InstagramError
+from viewflare.channels import instagram
+from viewflare.core.config import Settings
+from viewflare.core.db import connect
+from viewflare.jobs import scheduler
+from viewflare.platforms import instagram_api
+from viewflare.platforms.instagram_api import InstagramError
 
 TOKEN = "IGAAtest-token"
 

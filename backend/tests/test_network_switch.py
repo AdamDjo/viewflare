@@ -8,12 +8,14 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from test_switch import NOW, add_channel, iso
 
-from viewflare import discord, google, instagram_api, scheduler, tiktok_api, verdict, youtube
+from viewflare.analytics import verdict
 from viewflare.app import create_app
-from viewflare.config import Settings
-from viewflare.db import connect
-from viewflare.history import DAY, HOUR
-from viewflare.vault import Vault
+from viewflare.content.history import DAY, HOUR
+from viewflare.core.config import Settings
+from viewflare.core.db import connect
+from viewflare.core.vault import Vault
+from viewflare.jobs import discord, scheduler
+from viewflare.platforms import google, instagram_api, tiktok_api, youtube
 
 NETWORKS = ("youtube", "instagram", "tiktok")
 SECRET_KEY = Fernet.generate_key().decode()

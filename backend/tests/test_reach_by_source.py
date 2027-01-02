@@ -1,8 +1,9 @@
 import pytest
 from test_studio import CHANNEL, SOURCE_URL, client, fake_google, rows, seed, settings_for, sign_in
 
-from viewflare import google, studio, traffic
-from viewflare.db import connect
+from viewflare.analytics import studio, traffic
+from viewflare.core.db import connect
+from viewflare.platforms import google
 
 __all__ = ["client", "fake_google"]  # fixtures shared with the Studio tests
 

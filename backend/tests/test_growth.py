@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import pytest
 from test_studio import client
 
-from viewflare.db import connect
+from viewflare.core.db import connect
 
 __all__ = ["client"]  # a fixture shared with the Studio tests
 

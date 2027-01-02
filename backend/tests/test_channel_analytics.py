@@ -2,8 +2,10 @@ from datetime import UTC, datetime, timedelta
 
 import test_studio
 
-from viewflare import channel_analytics, google, history
-from viewflare.db import connect
+from viewflare.analytics import channel_analytics
+from viewflare.content import history
+from viewflare.core.db import connect
+from viewflare.platforms import google
 
 # The Studio tests' fake Google and app, shared as fixtures.
 client = test_studio.client

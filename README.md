@@ -66,8 +66,20 @@ On a new machine, run `docker compose create --build` before these commands. To 
 ## Project layout
 
 - `backend/`: the Python app (FastAPI and SQLite) in `backend/viewflare/`, its tests in `backend/tests/`.
+  - `app.py` builds the app and `__main__.py` starts it.
+  - `api/`: the routes, one file per area.
+  - `core/`: settings, database, encryption, switches.
+  - `platforms/`: clients for YouTube, Google, Instagram, TikTok and the Discord webhook.
+  - `channels/`: channels, their accounts and how those are connected.
+  - `content/`: videos and posts, their history, changes and releases.
+  - `analytics/`: growth, money, traffic, retention, verdicts.
+  - `inbox/`: emails and comments.
+  - `jobs/`: automatic updates and the daily Discord summary.
+  - `migrations/`: the database changes, one file each.
 - `frontend/`: the web interface (React, TypeScript, Vite, Tailwind, shadcn/ui).
 - `pyproject.toml`: Python dependencies and tool settings, at the root so every command runs from here.
+
+Imports go one way, and `backend/tests/test_layout.py` checks it: `core/` imports no other folder (it only loads `migrations/`), `platforms/` imports only `core/`, only `api/`, `jobs/` and `app.py` may import `jobs/`, only `api/` and `app.py` may import `api/`, and there is no circular import.
 
 ## Quick start
 

@@ -5,8 +5,9 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 import test_studio
 
-from viewflare import google, retention
-from viewflare.db import connect
+from viewflare.analytics import retention
+from viewflare.core.db import connect
+from viewflare.platforms import google
 
 # The Studio tests' fake Google, app and helpers.
 client = test_studio.client

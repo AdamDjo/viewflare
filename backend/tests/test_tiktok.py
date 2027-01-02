@@ -14,12 +14,14 @@ from fastapi.testclient import TestClient
 from test_instagram import existing_pages
 from test_switch import NOW, add_channel, iso
 
-from viewflare import scheduler, tiktok, tiktok_api
 from viewflare.app import create_app
-from viewflare.config import Settings, load_settings
-from viewflare.db import connect
-from viewflare.tiktok_api import TikTokError
-from viewflare.vault import Vault
+from viewflare.channels import tiktok
+from viewflare.core.config import Settings, load_settings
+from viewflare.core.db import connect
+from viewflare.core.vault import Vault
+from viewflare.jobs import scheduler
+from viewflare.platforms import tiktok_api
+from viewflare.platforms.tiktok_api import TikTokError
 
 SECRET = "app-secret-value"
 
