@@ -2,7 +2,9 @@
 to, questions first. Read-only: ViewFlare only fetches and links to YouTube, it never replies.
 
 Quota: one unit per video (the newest page of comment threads). Only the newest videos
-that have comments are looked at, so a channel costs at most RECENT_VIDEOS units a run.
+that have comments are looked at (`videos.COMMENTED_VIDEOS`), and each is read again only when
+its comment count changed, or once a day: a comment deleted while another was added leaves the
+count as it was.
 """
 
 from __future__ import annotations
@@ -10,14 +12,12 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 
-from viewflare.content import videos
+from viewflare.content import videos, youtube_reader
 from viewflare.core import features, switch
 from viewflare.core.db import Connection, Row, lock, transaction
 from viewflare.platforms import youtube
 
 FEATURE = "comments_to_answer"
-# The newest videos whose comments are read; older ones are mostly settled.
-RECENT_VIDEOS = 10
 
 # A comment is a question if it holds a question mark, or opens with a question word.
 _QUESTION_MARKS = ("?", "？", "¿", "؟")
@@ -63,10 +63,11 @@ def _store(
     conn: Connection,
     account_id: int,
     fetched: dict[str, list[youtube.CommentThread]],
-    window: list[str],
+    window: list[Row],
 ) -> None:
-    """Replace the stored comments of the fetched videos, and drop those of videos that left
-    the window. One transaction. Nothing is stored if YouTube was disconnected meanwhile."""
+    """Replace the stored comments of the fetched videos, note the count each had, and drop
+    those of videos that left the window. One transaction. Nothing is stored if YouTube was
+    disconnected meanwhile."""
     with transaction(conn):
         lock(conn, f"comments:{account_id}")  # a manual and a scheduled sync may overlap
         if not conn.execute(
@@ -98,71 +99,81 @@ def _store(
                     for t in threads
                 ],
             )
-        marks = ",".join(["%s"] * len(window)) or "NULL"
-        conn.execute(
-            "DELETE FROM comments_to_answer WHERE account_id = %s "
-            f"AND video_platform_id NOT IN ({marks})",
-            [account_id, *window],
+        followed = [video["platform_id"] for video in window]
+        if followed:  # with no comment anywhere, what is stored stays
+            conn.execute(
+                "DELETE FROM comments_to_answer WHERE account_id = %s "
+                "AND video_platform_id <> ALL(%s::text[])",
+                (account_id, followed),
+            )
+            # Their comments are gone: back in the window, they are read again.
+            conn.execute(
+                "UPDATE videos SET comments_read = NULL, comments_read_at = NULL "
+                "WHERE account_id = %s AND platform_id <> ALL(%s::text[]) "
+                "AND comments_read IS NOT NULL",
+                (account_id, followed),
+            )
+        conn.executemany(
+            "UPDATE videos SET comments_read = %s, comments_read_at = date_trunc('second', now()) "
+            "WHERE account_id = %s AND platform_id = %s",
+            [
+                (video["comments"], account_id, video["platform_id"])
+                for video in window
+                if video["platform_id"] in fetched
+            ],
         )
 
 
-def sync_account(conn: Connection, account: Row, api_key: str, budget: int) -> None:
+def _changed(video: Row, now: datetime) -> bool:
+    """Whether the comments of a video may differ from the last reading of them."""
+    if video["comments"] != video["comments_read"]:
+        return True
+    return now - datetime.fromisoformat(video["comments_read_at"]) >= videos.DAILY
+
+
+def sync_account(conn: Connection, account: Row, reader: youtube_reader.Reader) -> None:
     """Fetch and store the comments to answer of one YouTube account.
 
-    Raises youtube.YouTubeError (QuotaExceeded included) when the fetch fails; the error is
-    kept on the account and the comments already stored stay.
+    Raises youtube.YouTubeError (QuotaExceeded included) when a fetch fails; the error is
+    kept on the account, what was fetched is stored and the other comments stay.
     """
-
-    def spend(units: int) -> None:
-        if videos.quota_used(conn) + units > budget:
-            raise videos.QuotaExceeded(
-                "Today's YouTube quota is used up. Comments refresh again after midnight "
-                "Pacific time."
-            )
-        videos.record_usage(conn, units)
-
-    # Videos with no comments (or comments turned off: NULL) cost nothing.
-    window = [
-        row["platform_id"]
-        for row in conn.execute(
-            "SELECT platform_id FROM videos WHERE account_id = %s AND removed_at IS NULL "
-            "AND comments > 0 ORDER BY published_at DESC, id LIMIT %s",
-            (account["id"], RECENT_VIDEOS),
-        )
-    ]
+    window = videos.comment_window(conn, account["id"])
+    now = datetime.now(UTC)
+    due = [video["platform_id"] for video in window if _changed(video, now)]
     fetched: dict[str, list[youtube.CommentThread]] = {}
-    try:
-        for video_id in window:
-            threads = youtube.fetch_comment_threads(video_id, api_key, spend)
-            fetched[video_id] = [t for t in threads if needs_answer(t, account["platform_id"])]
-    except (youtube.YouTubeError, KeyError, TypeError, ValueError) as exc:
-        message = (
-            str(exc)
-            if isinstance(exc, youtube.YouTubeError)
-            else "YouTube sent a reply ViewFlare does not understand."
-        )
-        with transaction(conn):
-            conn.execute(
-                "UPDATE accounts SET comments_error = %s WHERE id = %s AND NOT comments_stopped",
-                (message, account["id"]),
-            )
-        raise youtube.YouTubeError(message) from exc
+    message = None
+    for video_id in due:
+        videos.charge(conn, 1)
+        try:
+            threads = reader.comment_threads(video_id)
+        except youtube.YouTubeError as exc:
+            message = str(exc)
+            break
+        fetched[video_id] = [t for t in threads if needs_answer(t, account["platform_id"])]
     _store(conn, account["id"], fetched, window)
     with transaction(conn):
         conn.execute(
-            "UPDATE accounts SET comments_synced_at = %s, comments_error = NULL "
-            "WHERE id = %s AND NOT comments_stopped",
-            (datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), account["id"]),
+            "UPDATE accounts SET comments_synced_at = coalesce(%s, comments_synced_at), "
+            "comments_error = %s WHERE id = %s AND NOT comments_stopped",
+            (None if message else now.strftime("%Y-%m-%dT%H:%M:%SZ"), message, account["id"]),
         )
+    if message:
+        raise youtube.YouTubeError(message)
 
 
-def sync_all(conn: Connection, api_key: str, budget: int = videos.REFRESH_BUDGET) -> list[str]:
+def sync_all(
+    conn: Connection,
+    api_key: str,
+    budget: int = videos.REFRESH_BUDGET,
+    shared: youtube_reader.Reader | None = None,
+) -> list[str]:
     """Refresh the comments of every active YouTube account whose channel has the feature on.
 
     Returns the error of each account that failed; the others go on.
     """
     if not switch.network_on(conn, "youtube"):
         return []
+    reader = shared or videos.reader(conn, api_key, budget)
     off = features.disabled_channels(conn, FEATURE)
     accounts = conn.execute(
         "SELECT accounts.id, accounts.channel_id, accounts.platform_id FROM accounts "
@@ -177,7 +188,7 @@ def sync_all(conn: Connection, api_key: str, budget: int = videos.REFRESH_BUDGET
         if account["channel_id"] in off:
             continue
         try:
-            sync_account(conn, account, api_key, budget)
+            sync_account(conn, account, reader)
         except youtube.YouTubeError as exc:
             errors.append(str(exc))
     return errors

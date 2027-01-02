@@ -558,7 +558,11 @@ def _erase_figures(conn: Connection, account_id: int) -> None:
         "comments_error = NULL WHERE id = %s",
         (account_id,),
     )
-    conn.execute("UPDATE videos SET format = NULL WHERE account_id = %s", (account_id,))
+    conn.execute(
+        "UPDATE videos SET format = NULL, comments_read = NULL, comments_read_at = NULL "
+        "WHERE account_id = %s",
+        (account_id,),
+    )
     for table in (
         "revenue_access",
         "revenue_days",

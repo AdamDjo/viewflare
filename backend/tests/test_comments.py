@@ -158,7 +158,8 @@ def test_a_reply_from_the_owner_removes_the_comment_at_the_next_fetch(tmp_path, 
         add_channel(tmp_path, "Lore", LORE)
         refresh(tmp_path)
         fake.threads["lore1"] = [thread("q1", "How do I get the mount?", replies=[LORE])]
-        sync(tmp_path)
+        fake.uploads[LORE][0]["statistics"]["commentCount"] = "6"  # the reply counts
+        refresh(tmp_path)
         body = client.get("/api/comments").json()
     assert [c["id"] for c in body["channels"][0]["comments"]] == ["old"]  # lore3 stays
 
@@ -195,7 +196,8 @@ def test_a_failed_fetch_keeps_the_stored_comments_and_says_why(tmp_path, fake):
         add_channel(tmp_path, "Lore", LORE)
         refresh(tmp_path)
         fake.threads["lore1"] = youtube.YouTubeError("YouTube API error 500: Backend Error", 500)
-        errors = sync(tmp_path)
+        fake.uploads[LORE][0]["statistics"]["commentCount"] = "6"
+        errors = refresh(tmp_path)
         body = client.get("/api/comments").json()
     assert errors == ["YouTube API error 500: Backend Error"]
     channel = body["channels"][0]

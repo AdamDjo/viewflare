@@ -164,6 +164,7 @@ def seed(user_id: int, who: str) -> dict:
         add("schedule_syncs", account_id=youtube, error=f"{mark} error")
         add("job_runs", job="videos", started_at=now, finished_at=now, message=f"{mark} job")
         add("update_turns", problem=f"{mark} problem", next_run_at=now, changed_at=now)
+        add("user_api_usage", platform="youtube", day="2026-12-01", units=number)
         add("app_settings", key="discord_webhook_url", value=f"{mark} webhook", updated_at=now)
         add("google_connections", account_id=youtube, refresh_token=mark, scope=mark)
         add(
@@ -692,12 +693,13 @@ def test_the_refresh_of_one_user_leaves_the_other_alone(two_users, monkeypatch):
     before = stored(owner_id)
     asked = []
 
-    def no_videos_left(platform_id, api_key, spend, subscribers):
-        asked.append(platform_id)
-        subscribers(7)
-        return []
+    def one_channel(channel_ids, api_key):
+        asked.extend(channel_ids)
+        return {i: youtube.ChannelStats("uploads", 7) for i in channel_ids}
 
-    monkeypatch.setattr(youtube, "fetch_videos", no_videos_left)
+    monkeypatch.setattr(youtube, "fetch_channels", one_channel)
+    monkeypatch.setattr(youtube, "fetch_uploads_page", lambda *_: ([], None))
+    monkeypatch.setattr(youtube, "fetch_videos", lambda *_: {})
     Worker(database.APP_URL, "a-key").tick()
 
     assert asked == [SHARED_YOUTUBE]

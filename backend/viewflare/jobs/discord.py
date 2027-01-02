@@ -136,14 +136,16 @@ def _growing(conn: Connection, channel_id: int, now: int) -> list[dict]:
     videos = []
     for row in conn.execute(
         "SELECT videos.platform_id, videos.title, videos.views_24h, videos.rising, "
-        "videos.synced_at FROM videos JOIN accounts ON accounts.id = videos.account_id "
+        "videos.published_at, videos.synced_at FROM videos "
+        "JOIN accounts ON accounts.id = videos.account_id "
         "WHERE accounts.channel_id = %s AND accounts.platform = 'youtube' "
         "AND accounts.archived_at IS NULL AND videos.removed_at IS NULL "
         "AND videos.views_24h > 0",
         (channel_id,),
     ):
         # Numbers not updated for hours say nothing about today.
-        if now - history.epoch(row["synced_at"]) > history.STALE_AFTER:
+        synced = history.epoch(row["synced_at"])
+        if now - synced > history.stale_after(history.epoch(row["published_at"]), synced):
             continue
         videos.append(
             {

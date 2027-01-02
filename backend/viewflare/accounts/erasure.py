@@ -30,6 +30,7 @@ OWNED_ROOTS = (
     "accounts",
     "job_runs",
     "update_turns",
+    "user_api_usage",
     "app_settings",
     "google_oauth_states",
     "tiktok_oauth_states",

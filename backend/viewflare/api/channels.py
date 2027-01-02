@@ -87,6 +87,7 @@ def router(ctx: Context) -> APIRouter:
             if not api_key:
                 raise bad_request("youtube_url", no_youtube_key(user), status=400)
             videos.record_usage(conn, 1)
+            videos.charge(conn, 1)
         try:
             found = youtube.fetch_channel(ref, api_key)
         except youtube.YouTubeError as exc:

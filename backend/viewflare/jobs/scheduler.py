@@ -23,7 +23,7 @@ from viewflare.analytics import (
     traffic,
 )
 from viewflare.channels import connections, instagram, tiktok
-from viewflare.content import schedule, videos
+from viewflare.content import schedule, videos, youtube_reader
 from viewflare.core import deadline, switch
 from viewflare.core.config import Settings
 from viewflare.core.db import Connection, transaction, update_lock
@@ -69,7 +69,8 @@ def last_run(conn: Connection) -> dict | None:
 
 def interval(conn: Connection) -> timedelta:
     """An hour; longer for libraries so large that hourly runs would outspend the daily quota."""
-    return max(INTERVAL, timedelta(days=1) * videos.refresh_cost(conn) / videos.REFRESH_BUDGET)
+    run, daily = videos.refresh_cost(conn)
+    return max(INTERVAL, timedelta(days=1) * run / max(run, videos.REFRESH_BUDGET - daily))
 
 
 def next_run_at(conn: Connection, now: datetime | None = None) -> datetime:
@@ -155,15 +156,21 @@ def next_due(conn: Connection, api_key: str, now: datetime) -> datetime | None:
 
 
 def due_jobs(
-    conn: Connection, base: Settings | None, api_key: str, now: datetime
+    conn: Connection,
+    base: Settings | None,
+    api_key: str,
+    now: datetime,
+    shared: youtube_reader.Reader | None = None,
 ) -> Iterator[Callable[[], object]]:
     """Every job of this user that is due, with what runs it. Asked one at a time: whether a
-    job is due is looked at after the ones before it ran."""
+    job is due is looked at after the ones before it ran. With a `shared` reader, the YouTube
+    refresh runs now, along with the other users'."""
     # Google and the mailbox may have been set up in Settings since the last round.
     settings = connections.effective(conn, base) if base else None
     api_key = (settings.youtube_api_key if settings else "") or api_key
-    if api_key and switch.network_on(conn, "youtube") and next_run_at(conn, now) <= now:
-        yield lambda: run_once(conn, api_key, settings)
+    youtube_on = api_key and switch.network_on(conn, "youtube")
+    if youtube_on and (shared or next_run_at(conn, now) <= now):
+        yield lambda: run_once(conn, api_key, settings, shared)
     if settings is None:
         return
     if instagram.is_due(conn, now):
@@ -217,12 +224,20 @@ def _unexpected(exc: Exception) -> str:
     return f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs."
 
 
-def _run_step(step: Step, conn: Connection, api_key: str, settings: Settings | None) -> list[str]:
+def _run_step(
+    step: Step,
+    conn: Connection,
+    api_key: str,
+    settings: Settings | None,
+    reader: youtube_reader.Reader,
+) -> list[str]:
     """The errors of one step. The schedule must survive anything, and say what happened."""
     if step.google and (settings is None or not settings.google_configured):
         return []
     try:
-        return step.module.sync_all(conn, settings if step.google else api_key)
+        if step.google:
+            return step.module.sync_all(conn, settings)
+        return step.module.sync_all(conn, api_key, shared=reader)
     except Exception as exc:
         if step.private:
             log.error("%s sync failed (%s)", step.name, type(exc).__name__)
@@ -231,25 +246,33 @@ def _run_step(step: Step, conn: Connection, api_key: str, settings: Settings | N
         return [_unexpected(exc)]
 
 
-def _refresh_videos(conn: Connection, api_key: str) -> tuple[bool, str]:
+def _refresh_videos(
+    conn: Connection, api_key: str, reader: youtube_reader.Reader
+) -> tuple[bool, str]:
     """The videos and their public stats: whether it worked, and the run's first sentence."""
     try:
-        return _outcome(videos.refresh_youtube_videos(conn, api_key))
+        return _outcome(videos.refresh_youtube_videos(conn, api_key, shared=reader))
     except Exception as exc:
         log.exception("Automatic refresh failed")
         return False, _unexpected(exc)
 
 
-def run_once(conn: Connection, api_key: str, settings: Settings | None = None) -> bool:
+def run_once(
+    conn: Connection,
+    api_key: str,
+    settings: Settings | None = None,
+    shared: youtube_reader.Reader | None = None,
+) -> bool:
     """Refresh now and record how it went. False when another refresh is already running."""
     with update_lock(conn) as taken:
         if not taken:
             return False
         _start_run(conn)
-        ok, message = _refresh_videos(conn, api_key)
+        reader = shared or videos.reader(conn, api_key)
+        ok, message = _refresh_videos(conn, api_key, reader)
         for step in STEPS:
             deadline.check()
-            errors = _run_step(step, conn, api_key, settings)
+            errors = _run_step(step, conn, api_key, settings, reader)
             if errors:
                 ok = False
                 message += f" {step.name} failed: {errors[0]}"

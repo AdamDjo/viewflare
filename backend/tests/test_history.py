@@ -90,6 +90,7 @@ def age_history(seconds: int) -> None:
     with connection.transaction():
         connection.execute("UPDATE video_snapshots SET taken_at = taken_at - %s", (seconds,))
     connection.close()
+    test_database.let_time_pass(f"{seconds} seconds")
 
 
 def refresh_a_day_ago(client) -> None:
@@ -149,7 +150,7 @@ def test_figures_about_now_are_hidden_when_the_last_refresh_is_old(tmp_path, fak
         with connection.transaction():
             connection.execute(
                 "UPDATE videos SET views_24h = 500, rising = true, synced_at = %s",
-                (iso(NOW - history.STALE_AFTER - HOUR),),
+                (iso(NOW - history.DAILY_STALE_AFTER - HOUR),),
             )
         connection.close()
         body = client.get("/api/videos").json()
@@ -180,6 +181,7 @@ def test_a_video_gone_for_a_month_is_deleted_with_its_history(tmp_path, fake_you
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
         client.post("/api/videos/refresh")
+        test_database.let_time_pass()
         fake_youtube.missing = {"two"}
         client.post("/api/videos/refresh")
         connection = test_database.connect()
@@ -188,6 +190,7 @@ def test_a_video_gone_for_a_month_is_deleted_with_its_history(tmp_path, fake_you
                 "UPDATE videos SET removed_at = %s WHERE removed_at IS NOT NULL",
                 (iso(NOW - (videos.REMOVED_KEPT_DAYS + 1) * DAY),),
             )
+        test_database.let_time_pass()
         client.post("/api/videos/refresh")
 
     assert snapshots(connection, "two") == []
@@ -326,7 +329,7 @@ def test_an_automatic_run_says_what_failed(database, fake_youtube):
 
 
 def test_an_unexpected_error_is_recorded_without_its_details(database, monkeypatch):
-    def broken(*args):
+    def broken(*args, **options):
         raise OSError("C:/secret/path")
 
     monkeypatch.setattr(videos, "refresh_youtube_videos", broken)
@@ -452,7 +455,7 @@ def test_the_page_says_why_automatic_refresh_is_off(tmp_path, fake_youtube, api_
 
 def test_a_huge_library_refreshes_less_often(database, monkeypatch):
     assert scheduler.interval(database) == timedelta(hours=1)
-    monkeypatch.setattr(videos, "refresh_cost", lambda conn: videos.REFRESH_BUDGET // 12)
+    monkeypatch.setattr(videos, "refresh_cost", lambda conn: (videos.REFRESH_BUDGET // 12, 0))
 
     assert scheduler.interval(database) == timedelta(hours=2)
 
@@ -460,7 +463,8 @@ def test_a_huge_library_refreshes_less_often(database, monkeypatch):
 def test_refresh_cost_matches_the_quota_spent(database):
     scheduler.run_once(database, "test-key")
 
-    assert videos.refresh_cost(database) == videos.quota_used(database) == 3
+    run, _ = videos.refresh_cost(database)
+    assert run == videos.quota_used(database) == 3
 
 
 def test_pages_can_read_while_a_refresh_writes(tmp_path, database):

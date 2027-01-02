@@ -32,3 +32,15 @@ def connect(user: int = OWNER) -> db.Connection:
     conn = db.connect(APP_URL)
     db.act_for(conn, user)
     return conn
+
+
+def let_time_pass(interval: str = "1 day") -> None:
+    """Move back when everything was last read from YouTube, as if `interval` had gone by
+    since: a later refresh then reads it again."""
+    with db.open_db(URL, db.SYSTEM) as conn:
+        for table, columns in (
+            ("accounts", ("videos_synced_at", "videos_listed_at")),
+            ("videos", ("synced_at", "comments_read_at")),
+        ):
+            moved = ", ".join(f"{column} = {column} - %(interval)s::interval" for column in columns)
+            conn.execute(f"UPDATE {table} SET {moved}", {"interval": interval})

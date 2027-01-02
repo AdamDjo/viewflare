@@ -48,20 +48,21 @@ class FakeYouTube:
         self.calls.append(endpoint)
 
         if endpoint == "channels":
-            channel = query["id"]
-            if channel in self.failing:
-                raise youtube.YouTubeError("YouTube API error 500: Backend Error")
-            if channel not in self.uploads:
-                return {"items": []}
-            playlist = "UU" + channel[2:]
             return {
                 "items": [
-                    {"id": channel, "contentDetails": {"relatedPlaylists": {"uploads": playlist}}}
+                    {
+                        "id": channel,
+                        "contentDetails": {"relatedPlaylists": {"uploads": "UU" + channel[2:]}},
+                    }
+                    for channel in query["id"].split(",")
+                    if channel in self.uploads
                 ]
             }
 
         if endpoint == "playlistItems":
             channel = "UC" + query["playlistId"][2:]
+            if channel in self.failing:
+                raise youtube.YouTubeError("YouTube API error 500: Backend Error")
             assert int(query["maxResults"]) <= 50
             start = int(query.get("pageToken", 0))
             items = self.uploads[channel][start : start + self.page_size]
@@ -134,17 +135,16 @@ def ids(body: dict) -> list[str]:
     return [video["platform_id"] for video in body["videos"]]
 
 
-def test_fetch_videos_reads_every_page_newest_first(fake_youtube):
+def test_the_uploads_list_is_read_page_by_page(fake_youtube):
     fake_youtube.page_size = 2
-    found = youtube.fetch_videos(LORE, "test-key")
+    first, token = youtube.fetch_uploads_page("UU" + LORE[2:], "test-key")
+    second, end = youtube.fetch_uploads_page("UU" + LORE[2:], "test-key", token)
 
-    assert [v.video_id for v in found] == ["lore3", "lore2", "lore1"]
-    # One call for the uploads playlist, then a playlist page and its stats per 2 videos.
-    assert fake_youtube.calls == ["channels", "playlistItems", "videos", "playlistItems", "videos"]
+    assert (first + second, end) == (["lore2", "lore1", "lore3"], None)
 
 
 def test_fetch_videos_keeps_hidden_counts_empty(fake_youtube):
-    by_id = {v.video_id: v for v in youtube.fetch_videos(LORE, "test-key")}
+    by_id = youtube.fetch_videos(["lore1", "lore2", "lore3"], "test-key")
 
     assert by_id["lore2"].views == 1500
     assert by_id["lore2"].likes == 90
@@ -156,13 +156,27 @@ def test_fetch_videos_keeps_hidden_counts_empty(fake_youtube):
 
 def test_fetch_videos_skips_private_videos(fake_youtube):
     fake_youtube.missing = {"lore1"}
-    assert [v.video_id for v in youtube.fetch_videos(LORE, "test-key")] == ["lore3", "lore2"]
+    assert list(youtube.fetch_videos(["lore3", "lore1"], "test-key")) == ["lore3"]
 
 
-def test_fetch_videos_of_a_vanished_channel(monkeypatch):
+def test_a_reply_without_the_uploads_list_keeps_the_videos(tmp_path, monkeypatch):
+    monkeypatch.setattr(youtube, "get_json", lambda url, api_key: {"items": [{"id": LORE}]})
+    with make_client(tmp_path) as client:
+        add_channel(tmp_path, "Lore", LORE)
+        body = client.post("/api/videos/refresh").json()
+
+    error = body["channels"][0]["accounts"][0]["videos_error"]
+    assert error == "YouTube did not say where this channel's videos are."
+
+
+def test_a_vanished_channel_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(youtube, "get_json", FakeYouTube({}))
-    with pytest.raises(youtube.YouTubeError, match="no longer exists"):
-        youtube.fetch_videos(LORE, "test-key")
+    with make_client(tmp_path) as client:
+        add_channel(tmp_path, "Lore", LORE)
+        body = client.post("/api/videos/refresh").json()
+
+    error = body["channels"][0]["accounts"][0]["videos_error"]
+    assert error == "This YouTube channel no longer exists."
 
 
 def test_videos_list_is_empty_and_free_before_a_refresh(tmp_path, fake_youtube):
@@ -202,15 +216,16 @@ def test_refresh_lists_videos_per_channel_newest_first(tmp_path, fake_youtube):
     assert first["url"] == "https://www.youtube.com/watch?v=lore2"
     assert lore["accounts"][0]["videos_synced_at"] is not None
     assert lore["accounts"][0]["videos_error"] is None
-    # Three units per small channel: uploads playlist, one page, its stats. Then one more
-    # for each of the two Lore videos that have comments.
-    assert listed["quota"]["used"] == 8
+    # One call for both channels, one uploads page each, one call for the four videos. Then
+    # one for each of the two Lore videos that have comments.
+    assert listed["quota"]["used"] == 6
 
 
 def test_refresh_updates_stats_and_drops_removed_videos(tmp_path, fake_youtube):
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
         client.post("/api/videos/refresh")
+        database.let_time_pass()
         fake_youtube.uploads[LORE][0]["statistics"]["viewCount"] = "2000"
         fake_youtube.missing = {"lore1"}
         body = client.post("/api/videos/refresh").json()
@@ -235,6 +250,7 @@ def test_one_failing_channel_keeps_its_videos_and_does_not_stop_others(tmp_path,
         add_channel(tmp_path, "Lore", LORE)
         add_channel(tmp_path, "Raid", RAID)
         client.post("/api/videos/refresh")
+        database.let_time_pass()
         fake_youtube.failing = {LORE}
         fake_youtube.uploads[RAID].append(video_item("raid2", "2026-12-02T12:00:00Z"))
         body = client.post("/api/videos/refresh").json()
@@ -247,21 +263,22 @@ def test_one_failing_channel_keeps_its_videos_and_does_not_stop_others(tmp_path,
 
 
 def test_refresh_stops_at_the_daily_budget(tmp_path, fake_youtube):
+    """The budget allows the channels and one uploads list: that account fails at its videos,
+    the other at its list. Nothing is counted over the budget."""
     with make_client(tmp_path):
         add_channel(tmp_path, "Lore", LORE)
         add_channel(tmp_path, "Raid", RAID)
         conn = database.connect()
-        videos.refresh_youtube_videos(conn, "test-key", budget=3)
+        videos.refresh_youtube_videos(conn, "test-key", budget=2)
         accounts = conn.execute(
             "SELECT videos_synced_at, videos_error FROM accounts ORDER BY id"
         ).fetchall()
-        assert videos.quota_used(conn) == 3
+        assert videos.quota_used(conn) == 2
         conn.close()
 
-    assert accounts[0]["videos_synced_at"] is not None
-    assert accounts[1]["videos_synced_at"] is None
-    assert "quota is used up" in accounts[1]["videos_error"]
-    assert fake_youtube.calls.count("channels") == 1
+    assert [account["videos_synced_at"] for account in accounts] == [None, None]
+    assert all("quota is used up" in account["videos_error"] for account in accounts)
+    assert fake_youtube.calls == ["channels", "playlistItems"]
 
 
 def test_refresh_needs_an_api_key(tmp_path, fake_youtube):
@@ -332,6 +349,7 @@ def test_an_odd_reply_keeps_the_stored_videos(tmp_path, fake_youtube, monkeypatc
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
         client.post("/api/videos/refresh")
+        database.let_time_pass()
         monkeypatch.setattr(youtube, "get_json", lambda url, api_key: {"items": [{"id": LORE}]})
         body = client.post("/api/videos/refresh").json()
 
@@ -347,12 +365,12 @@ def test_a_malformed_reply_is_recorded_not_a_crash(tmp_path, monkeypatch):
 
     assert response.status_code == 200
     error = response.json()["channels"][0]["accounts"][0]["videos_error"]
-    assert error == "YouTube did not say where this channel's videos are."
+    assert error == "YouTube sent a reply ViewFlare does not understand."
 
 
 def test_videos_without_a_release_date_are_left_out(fake_youtube):
     fake_youtube.uploads[LORE].append(video_item("soon", ""))
-    assert "soon" not in [v.video_id for v in youtube.fetch_videos(LORE, "test-key")]
+    assert youtube.fetch_videos(["soon"], "test-key") == {}
 
 
 @pytest.mark.parametrize(

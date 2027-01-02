@@ -113,6 +113,7 @@ def router(ctx: Context) -> APIRouter:
                     "api_key", "The YouTube quota of today is used up. Try again tomorrow.", 429
                 )
             videos.record_usage(conn, 1)  # a failed call costs quota too
+            videos.charge(conn, 1)
             try:
                 youtube.check_key(api_key)
             except youtube.YouTubeError as exc:
