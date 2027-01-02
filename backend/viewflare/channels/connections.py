@@ -193,17 +193,10 @@ def effective(conn: Connection, settings: Settings) -> Settings:
 
 def _google_problem(conn: Connection) -> str | None:
     broken = conn.execute(
-        "SELECT COUNT(*) FROM google_connections WHERE user_id = viewflare_user_id() "
-        "AND needs_reconnect"
+        "SELECT EXISTS (SELECT 1 FROM google_connections WHERE user_id = viewflare_user_id() "
+        "AND needs_reconnect)"
     ).fetchone()[0]
-    if broken:
-        return "A channel must be connected to Google again."
-    failed = conn.execute(
-        "SELECT studio_error FROM google_connections WHERE user_id = viewflare_user_id() "
-        "AND studio_error IS NOT NULL "
-        "ORDER BY account_id LIMIT 1"
-    ).fetchone()
-    return failed["studio_error"] if failed else None
+    return "A channel must be connected to Google again." if broken else None
 
 
 LOST_MESSAGE = (

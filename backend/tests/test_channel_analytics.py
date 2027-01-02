@@ -127,6 +127,7 @@ def test_the_backfill_is_asked_again_until_google_answers(client, fake_google, t
 
 def test_a_missing_figure_is_stored_as_missing(client, fake_google, tmp_path):
     _connected(client, tmp_path)
+    test_studio.worker_tick(tmp_path)
     fake_google.day_rows = [
         [_day(2), "shorts", 10, None, None, 50.0, None, 0, 0],
         [_day(1), "shorts", 0, 0, 0, 0, 1, 0, 0],  # no view: no percentage viewed

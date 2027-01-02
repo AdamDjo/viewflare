@@ -33,6 +33,7 @@ OPEN_TABLES = {
     "api_usage",
     "invitations",
     "oauth_accounts",
+    "reporting_usage",
     "schema_migrations",
     "sessions",
     "sign_in_attempts",

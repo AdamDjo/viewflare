@@ -107,7 +107,7 @@ The owner invites people from **Settings > People**. **Remove access** there sig
 
 In [Google Cloud Console](https://console.cloud.google.com/apis/credentials):
 
-1. Set up **Google Auth Platform > Branding** and publish the app, as in [Google sign-in](#google-sign-in-studio-metrics) below.
+1. Set up **Google Auth Platform > Branding** and configure the audience, as in [Google sign-in](#google-sign-in-studio-metrics) below.
 2. In **Clients**, open your *Web application* client (or create one) and add the **authorized redirect URI** `https://your-domain/api/auth/google/callback`. To try accounts on your computer, add `http://localhost:8000/api/auth/google/callback` (with `npm run dev`: `http://localhost:5173/api/auth/google/callback`).
 
 Then in `.env`:
@@ -205,11 +205,12 @@ To run without Docker (`python -m viewflare`), set `VIEWFLARE_DATABASE_URL` to y
 
 ### Setup assistant
 
-On the first launch, ViewFlare opens a step-by-step assistant (about 8 minutes). You can reopen it from **Settings > Connections > Setup assistant**. Everybody uses their own Google project: ViewFlare never ships or shares a key.
+On the first launch, ViewFlare opens a step-by-step assistant (about 8 minutes). In **Settings > Connections**, choose **Get started** or **Continue setup**. The owner configures one Google project for the server. Guests only authorize their own channels.
 
-1. **Create your Google project and turn on YouTube**: one button opens Google Cloud with the YouTube Data, Analytics and Reporting APIs ready to enable.
+1. **Enable YouTube in Google Cloud**: one button opens Google Cloud with the YouTube Data, Analytics and Reporting APIs ready to enable.
 2. **Your YouTube key**: create an API key on the Credentials page and paste it. ViewFlare tests it with one call (one quota unit) and stores it encrypted. `YOUTUBE_API_KEY` in `.env` still wins.
-3. **Google sign-in**: see below.
+3. **Set up YouTube access** using the web client below.
+4. **Connect your channels** one at a time.
 
 With a YouTube API key, ViewFlare refreshes video stats every hour while it runs: videos up to 10 days old every time, older ones at least once a day, and comments when their number changes (less often for libraries too large for the daily quota) and keeps their history: hour by hour for the last 7 days and each video's first week, then one point a day. Set `VIEWFLARE_AUTO_REFRESH=off` to refresh only by hand.
 
@@ -219,13 +220,16 @@ With a YouTube API key, ViewFlare refreshes video stats every hour while it runs
 
 Connect a channel to Google to get click-through rate, average view duration and percentage, and subscribers gained for each video, plus the channel's daily figures split by format (Shorts, videos, live). ViewFlare asks for two read-only permissions (`yt-analytics.readonly` and `youtube.readonly`) and stores the tokens encrypted. Real revenue is optional, per channel: on a channel's **Money** tab, **Use real revenue** asks for a third, read-only one (`yt-analytics-monetary.readonly`); it only returns figures for channels in the YouTube Partner Program. If your Google project lists its scopes (**Google Auth Platform > Data access**), add it there.
 
-Open **Settings > Connections > Google > Set up**. The window lists the steps with direct links:
+Open the setup assistant in **Settings > Connections** and choose **Set up YouTube access**. Follow the links in each step.
 
 1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), enable the **YouTube Analytics API** and the **YouTube Reporting API**.
-2. In **Google Auth Platform > Branding**, click Get started and fill the short form, picking **External** as the audience (Internal only exists for Google Workspace). Then open **Audience** and click **Publish app**, so the status is "In production" (do not skip it: in *Testing*, Google blocks the sign-in with "Access blocked", error 403, and drops connections after 7 days). When you connect a channel, Google shows "Google hasn't verified this app": click **Advanced**, then **Go to** your project name. This is expected for your own project.
-3. In **Clients**, create a client of type *Web application* and add the redirect address shown in the window (with a Copy button) as an **authorized redirect URI**.
-4. Download the JSON file Google offers and drop it in the window (or paste the client ID and secret).
-This is done once for the whole Google project. Then, to add a channel, click **Add a channel > YouTube > Connect with Google**, sign in and pick the channel on Google's screen: it is added (name, avatar, banner, description) and connected in one go. A channel already in ViewFlare is recognised by its YouTube ID and just gets connected, with its history kept; an archived one is connected but not restored. To connect a channel added earlier by link, choose **Connect Google** beside its account in Settings. A channel without YouTube gets it from its "..." menu, **Add a network**. For a brand channel, pick it on Google's account screen.
+2. Under **Google Auth Platform > Branding**, choose **External**. In **Audience > Testing**, add each Google account under **Test users**. ViewFlare invitations and YouTube permissions are separate. Testing access to YouTube can expire after seven days. For a wider rollout, complete branding and check Google's verification requirements before publishing.
+3. In **Clients**, open an existing *Web application* or create one. Add the redirect address shown in ViewFlare to **Authorized redirect URIs**. Keep the separate sign-in address if you use accounts.
+4. Save the JSON when Google creates the secret. Import it in ViewFlare or enter the client ID and secret. If lost, create a new secret on the same client and download it immediately. Confirm that existing installations can use the replacement before retiring the old secret.
+
+This is done once for the whole Google project. Then, to add a channel, click **Add a channel > YouTube > Connect with Google**, sign in and pick the channel on Google's screen: it is added (name, avatar, banner, description) and connected in one go. A channel already in ViewFlare is recognised by its YouTube ID and just gets connected, with its history kept; an archived one is connected but not restored. To connect a channel added earlier by link, choose **Connect Google** beside its account in Settings. A channel without YouTube gets it from its "..." menu, **Add a network**. A Brand Account name on Google's screen can differ from the YouTube channel name.
+
+Signed-in users with no channels can start from the welcome dialog or choose **Maybe later**. Google authorizes one selection at a time. The worker imports videos and stats after the channel is saved. ViewFlare shares a Reporting request budget across users and resumes delayed reports automatically. You do not need to reconnect when reports are pending.
 
 The client secret and the Google tokens are stored encrypted in the database. The encryption key is created on first start in `data/secret.key` (outside Git, private to your user): back it up, because without it channels have to be connected again (back it up together with the database). On Windows the file inherits the folder permissions. A `VIEWFLARE_SECRET_KEY` in `.env` replaces that file.
 

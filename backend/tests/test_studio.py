@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from viewflare.analytics import studio
 from viewflare.app import create_app
 from viewflare.core.config import Settings, load_settings
+from viewflare.core.db import update_lock
 from viewflare.core.vault import Vault, VaultError
 from viewflare.jobs import worker
 from viewflare.platforms import google
@@ -44,6 +45,7 @@ class FakeGoogle:
             {"id": "r1", "createTime": "2026-12-03T00:00:00Z", "downloadUrl": REACH_URL}
         ]
         self.csv = CSV
+        self.reach_error: Exception | None = None
         self.analytics_rows = [["v1", 312.5, 14, 61.5], ["v2", 80.0, 0, None]]
         # day, format, views, engaged, minutes, percentage, gained, lost, shares
         self.day_rows: list[list] = []
@@ -78,7 +80,11 @@ class FakeGoogle:
         if url.startswith(google.CHANNELS_URL):
             if self.no_channel:
                 return json.dumps({}).encode()
-            return json.dumps({"items": [{"id": self.owned, **self.details}]}).encode()
+            uploads = {"relatedPlaylists": {"uploads": "UU-test"}}
+            item = {"id": self.owned, "contentDetails": uploads, **self.details}
+            return json.dumps({"items": [item]}).encode()
+        if url.startswith(google.PLAYLIST_ITEMS_URL):
+            return b'{"items": []}'
         if url.startswith(google.ANALYTICS_URL):
             query = parse_qs(parsed.query)
             if query.get("dimensions") == ["insightTrafficSourceType"]:
@@ -117,6 +123,8 @@ class FakeGoogle:
         if url == SOURCE_URL:
             return self.source_csv.encode()
         if "/reports" in url:
+            if self.reach_error:
+                raise self.reach_error
             return json.dumps({"reports": self.reports}).encode()
         if url == REACH_URL:
             return self.csv.encode()
@@ -179,6 +187,10 @@ def sign_in(client, channel_id) -> str:
     response = client.get("/api/google/callback", params={"state": state, "code": "good-code"})
     assert response.status_code == 303
     return response.headers["location"]
+
+
+def worker_tick(tmp_path) -> None:
+    assert worker.Worker(database.APP_URL, settings=settings_for(tmp_path)).tick(refresh=False)
 
 
 def rows(tmp_path, sql: str):
@@ -281,7 +293,7 @@ def test_a_changed_state_cannot_pick_another_channel(client, fake_google, tmp_pa
     assert rows(tmp_path, "SELECT * FROM accounts") == []
 
 
-def test_callback_stores_encrypted_tokens_and_fetches_studio_metrics(client, fake_google, tmp_path):
+def test_callback_stores_tokens_and_worker_fetches_studio_metrics(client, fake_google, tmp_path):
     channel, account = seed(tmp_path)
     assert sign_in(client, channel) == "/#/settings?google=connected"
 
@@ -291,7 +303,16 @@ def test_callback_stores_encrypted_tokens_and_fetches_studio_metrics(client, fak
         assert stored[column] not in ("refresh-1", "access-1")
         assert "refresh-1" not in stored[column] and "access-1" not in stored[column]
     assert Vault(KEY).decrypt(stored["refresh_token"]) == "refresh-1"
-    assert stored["studio_error"] is None and stored["studio_synced_at"]
+    assert stored["studio_error"] is None and stored["studio_synced_at"] is None
+    assert stored["first_sync_at"] is not None
+    assert fake_google.calls == [("POST", "token"), ("GET", "channels")]
+    state = client.get("/api/channels").json()[0]["accounts"][0]["google"]
+    assert state["connected"] and state["sync_pending"]
+
+    worker_tick(tmp_path)
+    assert rows(tmp_path, "SELECT first_sync_at FROM google_connections")[0][0] is None
+    state = client.get("/api/channels").json()[0]["accounts"][0]["google"]
+    assert not state["sync_pending"] and state["synced_at"]
 
     body = client.get("/api/videos").json()
     by_id = {video["platform_id"]: video["studio"] for video in body["videos"]}
@@ -306,6 +327,65 @@ def test_callback_stores_encrypted_tokens_and_fetches_studio_metrics(client, fak
     assert by_id["v2"]["ctr"] == pytest.approx(0.005)
     channels = client.get("/api/channels").json()
     assert channels[0]["accounts"][0]["google"]["connected"] is True
+
+
+def test_the_worker_finishes_multiple_first_syncs_in_order(client, fake_google, tmp_path):
+    first, _ = seed(tmp_path)
+    sign_in(client, first)
+    fake_google.owned = "UC" + "b" * 22
+    with database.connect() as conn:
+        second = conn.execute("INSERT INTO channels (name) VALUES ('Second') RETURNING id")
+        second = second.fetchone()[0]
+        conn.execute(
+            "INSERT INTO accounts (channel_id, platform, platform_id) VALUES (%s, 'youtube', %s)",
+            (second, fake_google.owned),
+        )
+    sign_in(client, second)
+
+    with database.connect() as conn, update_lock(conn):
+        worker_tick(tmp_path)
+    assert (
+        rows(tmp_path, "SELECT count(*) FROM google_connections WHERE first_sync_at IS NOT NULL")[
+            0
+        ][0]
+        == 2
+    )
+
+    worker_tick(tmp_path)
+    assert (
+        rows(tmp_path, "SELECT first_sync_at FROM google_connections ORDER BY account_id")[0][0]
+        is None
+    )
+    worker_tick(tmp_path)
+    assert all(
+        row["first_sync_at"] is None
+        for row in rows(tmp_path, "SELECT first_sync_at FROM google_connections")
+    )
+
+
+def test_a_first_sync_error_is_visible_separately_and_retried(client, fake_google, tmp_path):
+    channel, _ = seed(tmp_path)
+    sign_in(client, channel)
+    message = "Can't reach Google (URLError)."
+
+    def failing(method, url, **kwargs):
+        if url.startswith(google.ANALYTICS_URL):
+            raise google.GoogleError(message)
+        return fake_google(method, url, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(google, "send", failing)
+        worker_tick(tmp_path)
+    state = client.get("/api/channels").json()[0]["accounts"][0]["google"]
+    assert state["sync_pending"] and state["sync_error"] == message
+    assert state["connected"] and not state["needs_reconnect"]
+    assert client.get("/api/connections").json()["google"]["state"] == "ready"
+
+    with database.connect() as conn:
+        conn.execute("UPDATE google_connections SET first_sync_at = now()")
+    worker_tick(tmp_path)
+    state = client.get("/api/channels").json()[0]["accounts"][0]["google"]
+    assert not state["sync_pending"] and state["sync_error"] is None
 
 
 def test_the_state_works_once_only(client, fake_google, tmp_path):
@@ -424,6 +504,7 @@ def test_a_revoked_connection_asks_to_connect_again(client, fake_google, tmp_pat
 def test_sync_is_throttled_but_a_forced_one_runs(client, fake_google, tmp_path):
     channel, _ = seed(tmp_path)
     sign_in(client, channel)
+    worker_tick(tmp_path)
     fake_google.calls.clear()
     conn = database.connect()
     studio.sync_all(conn, settings_for(tmp_path))
@@ -470,6 +551,7 @@ def test_the_click_through_rate_accepts_ratios_too(client, fake_google, tmp_path
     channel, _ = seed(tmp_path)
     fake_google.csv = CSV.replace("5.0", "0.05").replace("9.0", "0.09").replace("0.5", "0.005")
     sign_in(client, channel)
+    worker_tick(tmp_path)
     body = client.get("/api/videos").json()
     by_id = {video["platform_id"]: video["studio"] for video in body["videos"]}
     assert by_id["v1"]["ctr"] == pytest.approx(0.08)
@@ -479,12 +561,45 @@ def test_the_click_through_rate_accepts_ratios_too(client, fake_google, tmp_path
 def test_reports_are_downloaded_once(client, fake_google, tmp_path):
     channel, _ = seed(tmp_path)
     sign_in(client, channel)
+    worker_tick(tmp_path)
     fake_google.calls.clear()
     conn = database.connect()
     studio.sync_all(conn, settings_for(tmp_path), force=True)
     conn.close()
     assert ("GET", "r1") in fake_google.calls  # listed again after reach_after, not stored twice
     assert rows(tmp_path, "SELECT count(*) AS n FROM video_reach_days")[0]["n"] == 3
+
+
+def test_a_gone_reporting_job_is_recreated_without_losing_past_reach(client, fake_google, tmp_path):
+    channel, _ = seed(tmp_path)
+    sign_in(client, channel)
+    worker_tick(tmp_path)
+    fake_google.reach_error = google.GoogleError("Not found", 404)
+    fake_google.jobs = [job for job in fake_google.jobs if job["id"] != "job1"]
+    with database.connect() as conn:
+        assert studio.sync_all(conn, settings_for(tmp_path), force=True) == []
+        query = "SELECT reporting_job_id, reach_after FROM google_connections"
+        assert tuple(conn.execute(query).fetchone()) == (None, None)
+        assert conn.execute("SELECT count(*) FROM video_reach_days").fetchone()[0] == 3
+        conn.execute("UPDATE google_connections SET reporting_again_at = now()")
+    fake_google.reach_error = None
+    fake_google.calls.clear()
+    worker_tick(tmp_path)
+    assert ("POST", "jobs") in fake_google.calls
+    assert rows(tmp_path, "SELECT reporting_job_id FROM google_connections")[0][0] == "job1"
+
+
+def test_reporting_forbidden_is_distinct_from_a_quota_delay(client, fake_google, tmp_path):
+    channel, _ = seed(tmp_path)
+    sign_in(client, channel)
+    fake_google.reach_error = google.GoogleError("API disabled", 403)
+    worker_tick(tmp_path)
+    state = client.get("/api/channels").json()[0]["accounts"][0]["google"]
+    assert state["reporting_error"] and "Reporting API" in state["reporting_error"]
+    assert not state["reporting_pending"] and not state["sync_pending"]
+    assert state["connected"] and state["synced_at"] and not state["needs_reconnect"]
+    body = client.get("/api/videos").json()
+    assert body["videos"][0]["studio"]["avg_view_seconds"] is not None
 
 
 def test_the_token_only_goes_to_the_reporting_host():

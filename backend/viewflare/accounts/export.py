@@ -74,7 +74,8 @@ EXPORTED: dict[str, tuple[str, ...]] = {
         "account_id comment_id video_platform_id author text published_at likes is_question"
     ),
     "google_connections": _columns(
-        "account_id scope connected_at needs_reconnect withdrawn_at studio_synced_at studio_error"
+        "account_id scope connected_at needs_reconnect withdrawn_at studio_synced_at studio_error "
+        "first_sync_error reporting_error"
     ),
     "instagram_connections": _columns("account_id connected_at needs_reconnect synced_at error"),
     "tiktok_connections": _columns("account_id scope connected_at needs_reconnect synced_at error"),
@@ -128,7 +129,7 @@ LEFT_OUT: dict[str, frozenset[str]] = {
         "invitations": "id token_hash created_by used_by",
         "app_settings": "user_id secret",
         "google_connections": "user_id refresh_token access_token access_expires_at "
-        "reporting_job_id reach_after",
+        "reporting_job_id reach_after first_sync_at revenue_sync_at reporting_again_at",
         "update_turns": "user_id",
         "instagram_connections": "user_id access_token",
         "tiktok_connections": "user_id open_id access_token refresh_token access_expires_at "
@@ -143,6 +144,7 @@ LEFT_OUT_TABLES = frozenset(
     {
         "schema_migrations",
         "api_usage",
+        "reporting_usage",
         "server_settings",  # the server's clients, keys and mailbox
         "sign_in_states",  # sign-ins in progress: secrets that live ten minutes
         "sign_in_attempts",

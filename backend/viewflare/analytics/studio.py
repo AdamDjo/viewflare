@@ -15,7 +15,7 @@ import math
 from datetime import UTC, datetime, timedelta
 
 from viewflare.channels import connections, revocations
-from viewflare.core import erasures, features, limits, switch
+from viewflare.core import erasures, features, limits, reporting, switch
 from viewflare.core.config import Settings
 from viewflare.core.db import Connection, Row, another_user_has, lock, transaction
 from viewflare.core.vault import Vault, VaultError
@@ -30,9 +30,8 @@ STATE_MAX_AGE_SECONDS = 600
 MAX_PENDING_STATES = 20
 # Refresh an access token a little early, so it never expires mid-run.
 EXPIRY_MARGIN_SECONDS = 120
-# Reports by source read per account and sync; the Reporting API allows few calls a minute,
-# and a new job starts with a month of reports. The rest follow at the next syncs.
-MAX_SOURCE_REPORTS_PER_SYNC = 20
+# Yield to other channels after a few downloads. The next turn resumes from the cursor.
+MAX_REPORTS_PER_SYNC = 4
 
 log = logging.getLogger(__name__)
 
@@ -287,12 +286,12 @@ def _save_connection(
             account_id = account["id"]
         conn.execute(
             "INSERT INTO google_connections (account_id, refresh_token, access_token, "
-            "access_expires_at, scope) VALUES (%s, %s, %s, %s, %s) "
+            "access_expires_at, scope, first_sync_at) VALUES (%s, %s, %s, %s, %s, now()) "
             "ON CONFLICT (account_id) DO UPDATE SET refresh_token = excluded.refresh_token, "
             "access_token = excluded.access_token, access_expires_at = excluded.access_expires_at, "
             "scope = excluded.scope, needs_reconnect = false, withdrawn_at = NULL, "
-            "studio_error = NULL, "
-            "studio_synced_at = NULL, reporting_job_id = NULL, reach_after = NULL, "
+            "studio_error = NULL, first_sync_at = now(), first_sync_error = NULL, "
+            "studio_synced_at = NULL, "
             "connected_at = date_trunc('second', now())",
             (
                 account_id,
@@ -303,8 +302,6 @@ def _save_connection(
             ),
         )
         conn.execute("UPDATE accounts SET comments_stopped = false WHERE id = %s", (account_id,))
-        # A new connection reads the reports again, like the overall ones above.
-        conn.execute("DELETE FROM reach_source_jobs WHERE account_id = %s", (account_id,))
     return outcome, channel_id
 
 
@@ -343,8 +340,8 @@ def _finish_revenue(
         updated = conn.execute(
             "UPDATE google_connections SET refresh_token = %s, access_token = %s, "
             "access_expires_at = %s, scope = %s, needs_reconnect = false, withdrawn_at = NULL, "
-            "studio_error = NULL "
-            "WHERE account_id = %s",
+            "studio_error = NULL, revenue_sync_at = now() "
+            "WHERE account_id = %s AND user_id = viewflare_user_id()",
             (
                 vault.encrypt(tokens.refresh_token),
                 vault.encrypt(tokens.access_token),
@@ -627,11 +624,18 @@ def connection_states(conn: Connection) -> dict[int, dict]:
             "connected": True,
             "needs_reconnect": bool(row["needs_reconnect"]),
             "error": row["studio_error"],
+            "sync_pending": row["first_sync_at"] is not None and not row["needs_reconnect"],
+            "sync_error": row["first_sync_error"],
+            "reporting_pending": row["reporting_again_at"] is not None
+            and not row["needs_reconnect"]
+            and row["reporting_error"] is None,
+            "reporting_error": row["reporting_error"],
             "synced_at": row["studio_synced_at"],
             "erase_on": _erase_on(row["withdrawn_at"]),
         }
         for row in conn.execute(
-            "SELECT account_id, needs_reconnect, withdrawn_at, studio_error, studio_synced_at "
+            "SELECT account_id, needs_reconnect, withdrawn_at, studio_error, studio_synced_at, "
+            "first_sync_at, first_sync_error, reporting_again_at, reporting_error "
             "FROM google_connections WHERE user_id = viewflare_user_id()"
         )
     }
@@ -720,7 +724,7 @@ def _store_reach(conn: Connection, account_id: int, csv_text: str) -> None:
         )
 
 
-def _sync_reach(conn: Connection, token: str, row) -> None:
+def _sync_reach(conn: Connection, token: str, row) -> bool:
     job_id = row["reporting_job_id"]
     if not job_id:
         job_id = google.ensure_reach_job(token)
@@ -730,7 +734,15 @@ def _sync_reach(conn: Connection, token: str, row) -> None:
                 (job_id, row["account_id"]),
             )
     newest = row["reach_after"]
-    for report in google.list_reach_reports(token, job_id, row["reach_after"]):
+    reports = google.list_reach_reports(token, job_id, row["reach_after"])
+    if reports is None:
+        conn.execute(
+            "UPDATE google_connections SET reporting_job_id = NULL, reach_after = NULL "
+            "WHERE user_id = viewflare_user_id() AND account_id = %s",
+            (row["account_id"],),
+        )
+        return True
+    for report in reports[:MAX_REPORTS_PER_SYNC]:
         _store_reach(conn, row["account_id"], google.download_report(token, report["downloadUrl"]))
         newest = max(newest or "", report.get("createTime", ""))
         with transaction(conn):
@@ -738,6 +750,7 @@ def _sync_reach(conn: Connection, token: str, row) -> None:
                 "UPDATE google_connections SET reach_after = %s WHERE account_id = %s",
                 (newest, row["account_id"]),
             )
+    return len(reports) > MAX_REPORTS_PER_SYNC
 
 
 def _source_rows(csv_text: str) -> dict[tuple[str, str, str], tuple[int, float]]:
@@ -792,7 +805,7 @@ def _store_source_reach(conn: Connection, account_id: int, csv_text: str) -> Non
         )
 
 
-def _sync_source_reach(conn: Connection, token: str, account_id: int) -> None:
+def _sync_source_reach(conn: Connection, token: str, account_id: int) -> bool:
     """Fetch impressions and clicks by traffic source, through their own reporting job.
 
     A failure is kept on that job and never stops the other figures, except a connection
@@ -820,12 +833,21 @@ def _sync_source_reach(conn: Connection, token: str, account_id: int) -> None:
             job_id = google.ensure_reach_job(token, google.REACH_SOURCE_REPORT)
             keep("job_id", job_id)
         reports = google.list_reach_reports(token, job_id, job["reach_after"])
-        for report in reports[:MAX_SOURCE_REPORTS_PER_SYNC]:
+        if reports is None:
+            conn.execute(
+                "UPDATE reach_source_jobs SET job_id = NULL, reach_after = NULL, error = NULL "
+                "WHERE user_id = viewflare_user_id() AND account_id = %s",
+                (account_id,),
+            )
+            return True
+        for report in reports[:MAX_REPORTS_PER_SYNC]:
             csv_text = google.download_report(token, report["downloadUrl"])
             _store_source_reach(conn, account_id, csv_text)
             keep("reach_after", report.get("createTime") or job["reach_after"])
+    except reporting.Deferred:
+        raise
     except google.GoogleError as exc:
-        if exc.needs_reconnect:
+        if exc.needs_reconnect or exc.status == 403:
             raise
         log.warning("Reach by traffic source failed: %s", exc)
         keep("error", str(exc))
@@ -834,9 +856,11 @@ def _sync_source_reach(conn: Connection, token: str, account_id: int) -> None:
         keep("error", f"Unexpected error ({type(exc).__name__}). See the ViewFlare logs.")
     else:
         keep("error", None)
+        return len(reports) > MAX_REPORTS_PER_SYNC
+    return False
 
 
-def _write_stats(conn: Connection, account_id: int, analytics: dict) -> None:
+def _write_stats(conn: Connection, account_id: int, analytics: dict | None) -> None:
     """Merge Analytics figures and the reach days into one row per video."""
     reach = {
         row["video_platform_id"]: row
@@ -849,10 +873,19 @@ def _write_stats(conn: Connection, account_id: int, analytics: dict) -> None:
     now = _iso(_now())
     rows = []
     for video in conn.execute(
-        "SELECT id, platform_id FROM videos WHERE account_id = %s AND removed_at IS NULL",
+        "SELECT v.id, v.platform_id, s.avg_view_seconds, s.subscribers_gained, "
+        "s.avg_view_percentage FROM videos v LEFT JOIN video_studio_stats s ON s.video_id = v.id "
+        "WHERE v.user_id = viewflare_user_id() AND v.account_id = %s AND v.removed_at IS NULL",
         (account_id,),
     ):
-        duration, gained, percentage = analytics.get(video["platform_id"], (None, None, None))
+        if analytics is None:  # a Reporting retry must keep the last Analytics figures
+            duration, gained, percentage = (
+                video["avg_view_seconds"],
+                video["subscribers_gained"],
+                video["avg_view_percentage"],
+            )
+        else:
+            duration, gained, percentage = analytics.get(video["platform_id"], (None, None, None))
         shown = reach.get(video["platform_id"])
         impressions = int(shown["impressions"]) if shown and shown["impressions"] else None
         ctr = shown["clicks"] / shown["impressions"] if impressions else None
@@ -893,12 +926,83 @@ def sync_account(conn: Connection, settings: Settings, account_id: int) -> None:
         end = (_now() - timedelta(days=1)).date().isoformat()
         start = min(min(v["published_at"][:10] for v in videos), end)
         analytics = google.fetch_analytics(token, [v["platform_id"] for v in videos], start, end)
-    _sync_reach(conn, token, row)
-    _write_stats(conn, account_id, analytics)
-    _sync_source_reach(conn, token, account_id)  # last: it must not delay the figures above
+    retry = row["reporting_again_at"]
+    if retry is not None and datetime.fromisoformat(retry) > _now():
+        _write_stats(conn, account_id, analytics)
+    else:
+        _sync_reporting(conn, token, row, analytics)
 
 
-def sync_all(conn: Connection, settings: Settings, *, force: bool = False) -> list[str]:
+def _sync_reporting(conn: Connection, token: str, row: Row, analytics: dict | None = None) -> None:
+    account_id = row["account_id"]
+    # A worker stopped during downloads must resume even if some report cursors advanced.
+    conn.execute(
+        "UPDATE google_connections SET reporting_again_at = %s "
+        "WHERE user_id = viewflare_user_id() AND account_id = %s",
+        (_now(), account_id),
+    )
+    again = error = None
+    try:
+        with reporting.shared_budget(conn):
+            more_reach = _sync_reach(conn, token, row)
+            more_sources = _sync_source_reach(conn, token, account_id)
+        if more_reach or more_sources:
+            again = _now() + reporting.WINDOW
+    except reporting.Deferred as exc:
+        again = exc.until
+    except google.GoogleError as exc:
+        if exc.needs_reconnect:
+            raise
+        log.warning("YouTube Reporting sync failed: %s", exc)
+        error = (
+            "Google refused access to reach reports. Check that the YouTube Reporting API "
+            "is enabled for your Google project."
+            if exc.status == 403
+            else "YouTube reach reports are temporarily unavailable. ViewFlare will try again."
+        )
+        again = _now() + SYNC_EVERY
+    with transaction(conn):
+        _write_stats(conn, account_id, analytics)
+        conn.execute(
+            "UPDATE google_connections SET reporting_again_at = %s, reporting_error = %s "
+            "WHERE user_id = viewflare_user_id() AND account_id = %s",
+            (again, error, account_id),
+        )
+
+
+def retry_reporting(conn: Connection, settings: Settings, now: datetime) -> None:
+    """Continue a Reporting batch without rereading Analytics or the video library."""
+    off = features.disabled_channels(conn, "studio_metrics")
+    rows = conn.execute(
+        "SELECT g.*, a.channel_id FROM google_connections g JOIN accounts a ON a.id = g.account_id "
+        "JOIN channels c ON c.id = a.channel_id "
+        "WHERE g.user_id = viewflare_user_id() AND NOT g.needs_reconnect "
+        "AND a.archived_at IS NULL AND c.archived_at IS NULL AND g.reporting_again_at <= %s "
+        "ORDER BY g.reporting_again_at, g.account_id",
+        (now,),
+    ).fetchall()
+    for row in rows:
+        if row["channel_id"] in off:
+            continue
+        try:
+            token = _access_token(conn, settings, _require_configured(settings), row)
+            _sync_reporting(conn, token, row)
+        except (google.GoogleError, VaultError) as exc:
+            conn.execute(
+                "UPDATE google_connections SET reporting_again_at = %s, "
+                "needs_reconnect = needs_reconnect OR %s "
+                "WHERE user_id = viewflare_user_id() AND account_id = %s",
+                (
+                    now + SYNC_EVERY,
+                    isinstance(exc, google.GoogleError) and exc.needs_reconnect,
+                    row["account_id"],
+                ),
+            )
+
+
+def sync_all(
+    conn: Connection, settings: Settings, *, force: bool = False, account_id: int | None = None
+) -> list[str]:
     """Sync every connected, active account whose channel keeps "Studio metrics" on.
 
     Returns the error messages of the accounts that failed; the others go on. Without
@@ -916,8 +1020,9 @@ def sync_all(conn: Connection, settings: Settings, *, force: bool = False) -> li
         "FROM google_connections g JOIN accounts ON accounts.id = g.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         "WHERE accounts.user_id = viewflare_user_id() AND accounts.archived_at IS NULL "
-        "AND channels.archived_at IS NULL "
-        "ORDER BY accounts.id"
+        "AND channels.archived_at IS NULL AND (%s::bigint IS NULL OR accounts.id = %s) "
+        "ORDER BY accounts.id",
+        (account_id, account_id),
     ).fetchall():
         if row["channel_id"] in off or row["needs_reconnect"]:
             continue

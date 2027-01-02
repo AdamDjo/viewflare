@@ -63,6 +63,14 @@ export function SettingsPage() {
 
   const channels = state.status === 'success' ? state.data : []
   usePendingInstagram(channels, refresh)
+  const syncing = channels.some((channel) => !channel.archived_at && channel.accounts.some(
+    ({ google, archived_at }) => !archived_at && (google?.sync_pending || google?.reporting_pending),
+  ))
+  useEffect(() => {
+    if (!syncing) return
+    const timer = window.setInterval(refresh, 10_000)
+    return () => window.clearInterval(timer)
+  }, [syncing, refresh])
   const active = channels.filter((channel) => channel.archived_at === null)
   const archived = channels.filter((channel) => channel.archived_at !== null)
 
@@ -143,8 +151,8 @@ const GOOGLE_OK: Record<string, string> = {
 
 /** What each outcome word of the Google callback says. Fixed text: nothing from the address. */
 const GOOGLE_OUTCOMES: Record<string, string> = {
-  blocked:
-    'Google blocked the sign-in: your Google project is still in Testing. Open Google Auth Platform > Audience and click Publish app, then try again.',
+  busy: 'An update is in progress. Try connecting again when it finishes.',
+  blocked: 'Google denied access. If the project is in Testing, ask its owner to add your Google address under Audience → Test users.',
   no_channel: 'This Google account has no YouTube channel. Pick the account that owns your channel, then try again.',
   denied: 'Google was not connected: both read-only permissions are needed.',
   taken: 'That YouTube channel already belongs to another channel here. Nothing was changed.',
@@ -163,7 +171,7 @@ const hashQuery = () => new URLSearchParams(window.location.hash.split('?')[1] ?
 function AddChannel({ onAdded }: { onAdded: (name: string) => void }) {
   // `#/settings?add=channel`, from the channel menu of any page, opens it at once; Google sends
   // the browser back with the channel it added, to go on with it.
-  const [open, setOpen] = useState<{ addedId?: number } | null>(() => {
+  const [open, setOpen] = useState<{ addedId?: number; youtube?: boolean } | null>(() => {
     const query = hashQuery()
     const added = Number(query.get('channel'))
     if (['added', 'linked'].includes(query.get('google') ?? '') && added > 0) return { addedId: added }
@@ -187,7 +195,13 @@ function AddChannel({ onAdded }: { onAdded: (name: string) => void }) {
       </Button>
       {open && (
         <ChannelDialog
+          key={open.addedId ?? 'new'}
           addedId={open.addedId}
+          startWithYouTube={open.youtube}
+          onNextChannel={(channel) => {
+            onAdded(channel.name)
+            setOpen({ youtube: true })
+          }}
           onClose={(changed) => {
             setOpen(null)
             if (changed) onAdded(changed.name)

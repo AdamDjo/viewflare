@@ -18,7 +18,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from viewflare.core import deadline
+from viewflare.core import deadline, reporting
 from viewflare.platforms.errors import public_reason
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -304,13 +304,23 @@ def fetch_analytics(
 # "reach" report, which exists only from the day a reporting job is created.
 
 
+def _report_json(*args, **kwargs) -> dict:
+    reporting.reserve()
+    try:
+        return _json(*args, **kwargs)
+    except GoogleError as exc:
+        if exc.status == 429:
+            reporting.back_off()
+        raise
+
+
 def ensure_reach_job(token: str, report_type: str = REACH_REPORT) -> str:
     """The ID of this channel's reporting job for a reach report, created on first use."""
-    jobs = _json("GET", f"{REPORTING_URL}/jobs", token=token).get("jobs") or []
+    jobs = _report_json("GET", f"{REPORTING_URL}/jobs", token=token).get("jobs") or []
     for job in jobs:
         if job.get("reportTypeId") == report_type and job.get("id"):
             return job["id"]
-    created = _json(
+    created = _report_json(
         "POST",
         f"{REPORTING_URL}/jobs",
         token=token,
@@ -321,8 +331,8 @@ def ensure_reach_job(token: str, report_type: str = REACH_REPORT) -> str:
     return created["id"]
 
 
-def list_reach_reports(token: str, job_id: str, created_after: str | None) -> list[dict]:
-    """Reports of the job created after a time, oldest first."""
+def list_reach_reports(token: str, job_id: str, created_after: str | None) -> list[dict] | None:
+    """Reports created after a time, oldest first, or None if the job is gone."""
     reports: list[dict] = []
     page_token = None
     while True:
@@ -331,9 +341,14 @@ def list_reach_reports(token: str, job_id: str, created_after: str | None) -> li
             params["createdAfter"] = created_after
         if page_token:
             params["pageToken"] = page_token
-        data = _json(
-            "GET", f"{REPORTING_URL}/jobs/{job_id}/reports?{urlencode(params)}", token=token
-        )
+        try:
+            data = _report_json(
+                "GET", f"{REPORTING_URL}/jobs/{job_id}/reports?{urlencode(params)}", token=token
+            )
+        except GoogleError as exc:
+            if exc.status == 404:
+                return None
+            raise
         reports += [r for r in data.get("reports") or [] if r.get("downloadUrl")]
         page_token = data.get("nextPageToken")
         if not page_token:
@@ -346,4 +361,10 @@ def download_report(token: str, url: str) -> str:
     parsed = urlparse(url)
     if parsed.scheme != "https" or parsed.hostname != REPORTING_HOST:
         raise GoogleError("Google gave a report address ViewFlare does not trust.")
-    return send("GET", url, token=token).decode("utf-8", errors="replace")
+    reporting.reserve()
+    try:
+        return send("GET", url, token=token).decode("utf-8", errors="replace")
+    except GoogleError as exc:
+        if exc.status == 429:
+            reporting.back_off()
+        raise

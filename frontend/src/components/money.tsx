@@ -49,6 +49,7 @@ function useMoney(id: number | undefined, period: Period) {
 const OUTCOMES: Record<string, string> = {
   connected: 'Real revenue turned on.',
   declined: 'Revenue access was not given. Nothing changed.',
+  busy: 'An update is in progress. Try again when it finishes.',
   blocked: 'Google blocked or cancelled the sign-in. Nothing changed.',
   denied: 'Sign-in cancelled. Nothing changed.',
   wrong_channel: 'That Google account does not own this channel. Nothing changed.',

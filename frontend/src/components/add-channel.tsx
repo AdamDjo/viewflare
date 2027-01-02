@@ -30,11 +30,15 @@ const NETWORKS: { id: Platform; icon: LucideIcon; words: string }[] = [
 export function ChannelDialog({
   channel: existing,
   addedId,
+  startWithYouTube,
+  onNextChannel,
   returnTo,
   onClose,
 }: {
   channel?: Channel
   addedId?: number
+  startWithYouTube?: boolean
+  onNextChannel?: (channel: Channel) => void
   /** Where focus goes on close, when the control that opened the dialog is gone by then. */
   returnTo?: RefObject<HTMLButtonElement | null>
   /** The channel added or changed, if any. */
@@ -43,7 +47,7 @@ export function ChannelDialog({
   const restoreFocus = useReturnFocus(returnTo)
   const on = useNetworkOn()
   const [channel, setChannel] = useState<Channel | undefined>(existing)
-  const first: Step = addedId === undefined ? 'choose' : 'done'
+  const first: Step = addedId !== undefined ? 'done' : startWithYouTube ? 'youtube' : 'choose'
   const [step, setStep] = useState<Step>(first)
   // Radix focuses the first step itself. Only a later step takes focus: `autoFocus` on the
   // first one would hide from Radix where to send focus back to.
@@ -115,6 +119,7 @@ export function ChannelDialog({
               autoFocus={moved}
               channel={current}
               network={added}
+              onNextChannel={addedId ? onNextChannel : undefined}
               onDone={(next) => onClose(next)}
               onAnother={(next) => {
                 setChannel(next)
@@ -235,7 +240,7 @@ function YouTubeStep({
 
   return (
     <>
-      <DialogHeader title="YouTube" help="Google sign-in gives all the stats; a link only the public ones." />
+      <DialogHeader title="YouTube" help="Choose a channel in Google for Studio stats. A Brand Account may use a different name. A link gives public stats only." />
       <DialogBody>
         <Button size="lg" autoFocus={autoFocus} className="self-start" onClick={() => void google()} disabled={busy !== null}>
           {busy === 'google' ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <KeyRound aria-hidden="true" />}
@@ -270,12 +275,14 @@ function DoneStep({
   channel,
   network,
   onDone,
+  onNextChannel,
   onAnother,
 }: {
   autoFocus: boolean
   channel: Channel
   network: Platform
   onDone: (channel: Channel) => void
+  onNextChannel?: (channel: Channel) => void
   onAnother: (channel: Channel) => void
 }) {
   const on = useNetworkOn()
@@ -344,11 +351,16 @@ function DoneStep({
             />
           )}
           <ErrorLine message={error && error.field !== 'name' && error.field !== 'email_alias' ? error.message : null} />
-          <DialogFooter>
+          <DialogFooter className="flex-wrap">
             <Button type="submit" autoFocus={autoFocus} disabled={saving}>
               {saving ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Check aria-hidden="true" />}
               Done
             </Button>
+            {network === 'youtube' && onNextChannel && (
+              <Button type="button" variant="outline" disabled={saving} onClick={() => void save(onNextChannel)}>
+                Add another channel
+              </Button>
+            )}
             {more && (
               <Button type="button" variant="outline" disabled={saving} onClick={() => void save(onAnother)}>
                 <Plus aria-hidden="true" />

@@ -143,7 +143,7 @@ def sync_account(conn: Connection, settings: Settings, account_id: int) -> None:
         )
 
 
-def sync_all(conn: Connection, settings: Settings) -> list[str]:
+def sync_all(conn: Connection, settings: Settings, *, account_id: int | None = None) -> list[str]:
     """Read the scheduled videos of every connected account whose channel is on the calendar.
 
     Returns the error messages of the accounts that failed; they keep their last list.
@@ -160,7 +160,9 @@ def sync_all(conn: Connection, settings: Settings) -> list[str]:
         "JOIN channels ON channels.id = accounts.channel_id "
         "WHERE accounts.user_id = viewflare_user_id() AND accounts.archived_at IS NULL "
         "AND channels.archived_at IS NULL "
-        "AND NOT g.needs_reconnect ORDER BY accounts.id"
+        "AND NOT g.needs_reconnect AND (%s::bigint IS NULL OR accounts.id = %s) "
+        "ORDER BY accounts.id",
+        (account_id, account_id),
     ).fetchall():
         if row["channel_id"] in off:
             continue

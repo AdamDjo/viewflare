@@ -40,10 +40,10 @@ from viewflare.core.db import (
     update_lock,
 )
 from viewflare.core.vault import read_key
-from viewflare.jobs import scheduler, shared_reads, state
+from viewflare.jobs import google_sync, scheduler, shared_reads, state
 
 # How often the clock is checked. Short waits keep the schedule right after the computer sleeps.
-TICK_SECONDS = 60
+TICK_SECONDS = 15
 # A first round shortly after start, once the web app is serving.
 START_DELAY_SECONDS = 5
 # How often the worker says it is alive, apart from the rounds, which can be long.
@@ -128,7 +128,9 @@ class Worker:
                 return
             settings = connections.effective(conn, self.settings)
             try:  # a Google that does not answer must not hold the updates of everyone
-                with deadline.limit(self.time_limit, self.stopping):
+                with update_lock(conn) as taken, deadline.limit(self.time_limit, self.stopping):
+                    if not taken:
+                        return
                     studio.confirm_withdrawals(conn, settings, everyone=everyone)
             except deadline.OutOfTime:
                 log.warning("Asking Google about user %s took too long", conn.user_id)
@@ -224,8 +226,17 @@ class Worker:
             now = datetime.now(UTC)
             ran, crash = False, None
             try:
-                if refresh:
-                    with deadline.limit(self.time_limit, self.stopping):
+                with deadline.limit(self.time_limit, self.stopping):
+                    settings = connections.effective(conn, self.settings) if self.settings else None
+                    if google_sync.enabled(conn, settings):
+                        account = google_sync.due_account(conn, now)
+                        if account:
+                            starting()
+                            ran = True
+                            api_key = settings.youtube_api_key or self.api_key
+                            google_sync.run(conn, settings, api_key, now, account)
+                        studio.retry_reporting(conn, settings, now)
+                    if refresh:
                         reader = together.of(conn.user_id)
                         jobs = scheduler.due_jobs(conn, self.settings, self.api_key, now, reader)
                         for run in jobs:

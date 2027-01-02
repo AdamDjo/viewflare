@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, ExternalLink } from 'lucide-react'
 
 import { ErrorLine, ExternalLinkText, GoogleSetup, YouTubeKeyForm } from '@/components/connections'
@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog'
 import { api, toApiError, type Connections } from '@/lib/api'
 import { announceConnectionsChanged, onSetupSignal } from '@/lib/setup-events'
+import { SignedInUser } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
 const DISMISSED = 'viewflare.setup.dismissed'
@@ -19,7 +20,13 @@ const CREDENTIALS_URL = 'https://console.cloud.google.com/apis/credentials'
 type StepId = 'apis' | 'youtube' | 'google' | 'channels'
 
 /** Step by step setup of the keys. Opens by itself on a first launch, or from Settings. */
-export function SetupAssistant() {
+export function SetupAssistant({ offerYouTube }: { offerYouTube: boolean }) {
+  const user = useContext(SignedInUser)
+  const [later, setLater] = useState(() => sessionStorage.getItem('viewflare.youtube.later') === '1')
+  function defer() {
+    sessionStorage.setItem('viewflare.youtube.later', '1')
+    setLater(true)
+  }
   const [open, setOpen] = useState(false)
   const [data, setData] = useState<Connections | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
@@ -74,12 +81,16 @@ export function SetupAssistant() {
     }
   }
 
+  const [connecting, setConnecting] = useState(false)
+
   async function addWithGoogle() {
+    setConnecting(true)
     setFailure(null)
     try {
       const { url } = await api.connectGoogleNew()
       window.location.assign(url)
     } catch (caught) {
+      setConnecting(false)
       setFailure(toApiError(caught).message)
     }
   }
@@ -93,6 +104,26 @@ export function SetupAssistant() {
     }
   }
 
+  if (user && offerYouTube && !open && !later && data && data.google.state !== 'not_set_up' && !data.channels.length) {
+    return (
+      <Dialog open onOpenChange={(next) => !next && defer()}>
+        <DialogContent>
+          <DialogHeader title="Connect your YouTube channel" help="Choose one channel in Google to see its videos and Studio stats. You can add more later." />
+          <DialogBody>
+            <p className="text-sm text-muted-foreground">
+              Google may show a Brand Account name instead of your channel name. ViewFlare only reads your data.
+            </p>
+            <ErrorLine message={failure} />
+            <DialogFooter>
+              <Button disabled={connecting} onClick={() => void addWithGoogle()}>{connecting ? 'Opening Google…' : 'Connect with Google'}</Button>
+              <Button variant="outline" onClick={defer}>Maybe later</Button>
+            </DialogFooter>
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
+    )
+  }
+
   // The keys are the server's: a guest has nothing to set up.
   if (data && !data.server) return null
 
@@ -103,7 +134,7 @@ export function SetupAssistant() {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && close()}>
       <DialogContent className="max-w-2xl">
-        <DialogHeader title="Set up ViewFlare" help="Three steps with your own Google project. ViewFlare never shares a key." />
+        <DialogHeader title="Set up ViewFlare" help="Use one Google project for all your YouTube channels." />
         {data && setup && (
           <DialogBody className="gap-4">
             <div>
@@ -126,7 +157,7 @@ export function SetupAssistant() {
             <ol className="flex flex-col gap-2">
               <Step
                 n={1}
-                title="Create your Google project and turn on YouTube"
+                title="Enable YouTube in Google Cloud"
                 done={setup.steps[0].done}
                 open={expanded === 'apis'}
                 onToggle={() => setShown(expanded === 'apis' ? current : 'apis')}
@@ -155,7 +186,7 @@ export function SetupAssistant() {
                 onToggle={() => setShown(expanded === 'youtube' ? current : 'youtube')}
               >
                 <p className="text-sm">
-                  Create a key on the <ExternalLinkText href={CREDENTIALS_URL}>Credentials page</ExternalLinkText>,
+                  Find or create a key on the <ExternalLinkText href={CREDENTIALS_URL}>Credentials page</ExternalLinkText>,
                   then paste it here. ViewFlare tests it right away.
                 </p>
                 <div className="max-w-sm">
@@ -165,7 +196,7 @@ export function SetupAssistant() {
               </Step>
               <Step
                 n={3}
-                title="Google sign-in"
+                title="Set up YouTube access"
                 done={setup.steps[2].done}
                 open={expanded === 'google'}
                 onToggle={() => setShown(expanded === 'google' ? current : 'google')}
@@ -190,7 +221,7 @@ export function SetupAssistant() {
                     <p className="text-sm text-muted-foreground">No channel yet. Sign in with Google and pick one.</p>
                     <div>
                       <Button
-                        disabled={data.google.state === 'not_set_up'}
+                        disabled={connecting || data.google.state === 'not_set_up'}
                         onClick={() => void addWithGoogle()}
                       >
                         Add a channel with Google
@@ -214,7 +245,7 @@ export function SetupAssistant() {
                       {!channel.connected && (
                         <Button
                           size="sm"
-                          disabled={data.google.state === 'not_set_up'}
+                          disabled={connecting || data.google.state === 'not_set_up'}
                           onClick={() => void connect(channel.id)}
                         >
                           Connect Google
