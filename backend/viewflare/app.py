@@ -35,7 +35,7 @@ from viewflare.api import (
 )
 from viewflare.api.deps import Context
 from viewflare.channels import records
-from viewflare.core import roles
+from viewflare.core import limits, roles
 from viewflare.core.config import Settings, load_settings
 from viewflare.core.db import SYSTEM, init_db, open_db
 from viewflare.core.vault import VaultError, load_or_create_key
@@ -84,6 +84,11 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
     @app.exception_handler(records.Refused)
     async def refused(request: Request, exc: records.Refused):
         error = {"field": exc.field, "message": exc.message}
+        return JSONResponse({"detail": error}, status_code=exc.status)
+
+    @app.exception_handler(limits.Reached)
+    async def limit_reached(request: Request, exc: limits.Reached):
+        error = {"field": None, "message": exc.message, "until": exc.until}
         return JSONResponse({"detail": error}, status_code=exc.status)
 
     @app.exception_handler(RequestValidationError)

@@ -430,6 +430,10 @@ OWNER_ROUTES = {
     "GET /api/people": lambda i: [("/api/people", {})],
     "DELETE /api/people/{person_id}": lambda i: [("/api/people/1", {})],
     "GET /api/updates": lambda i: [("/api/updates", {})],
+    "PUT /api/limits": lambda i: [("/api/limits", {"json": {"channels": 9, "units": 9}})],
+    "PUT /api/people/{person_id}/limits": lambda i: [
+        ("/api/people/1/limits", {"json": {"channels": 9}})
+    ],
 }
 # Answers 404 for every unknown address.
 CATCH_ALL = {f"{method} /api/{{path:path}}" for method in ("GET", "POST", "PUT", "PATCH", "DELETE")}

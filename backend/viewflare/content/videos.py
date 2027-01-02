@@ -12,18 +12,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from zoneinfo import ZoneInfo
 
 from viewflare.content import changes, history, youtube_reader
-from viewflare.core import features, switch
+from viewflare.core import features, limits, switch
 from viewflare.core.db import Connection, Row, transaction, update_lock
+from viewflare.core.limits import (
+    DAILY_QUOTA,
+    QUOTA_TIMEZONE,
+    REFRESH_BUDGET,
+    quota_day,
+    quota_used,
+)
 from viewflare.platforms import youtube
 
-# The YouTube Data API gives each project 10,000 units a day, reset at midnight Pacific time.
-DAILY_QUOTA = 10_000
-# A refresh stops here, leaving a margin for adding channels the same day.
-REFRESH_BUDGET = 9_000
-QUOTA_TIMEZONE = ZoneInfo("America/Los_Angeles")
+__all__ = ["DAILY_QUOTA", "QUOTA_TIMEZONE", "REFRESH_BUDGET", "quota_day", "quota_used"]
+
 # A video gone from its channel (deleted or made private) leaves the list at once, and is
 # deleted with its history if it has not come back after this long.
 REMOVED_KEPT_DAYS = 30
@@ -47,18 +50,8 @@ class RefreshResult:
 
     refreshed: int = 0
     errors: list[str] = field(default_factory=list)
-
-
-def quota_day(now: datetime | None = None) -> str:
-    """The YouTube quota day, as YYYY-MM-DD in Pacific time."""
-    return (now or datetime.now(UTC)).astimezone(QUOTA_TIMEZONE).date().isoformat()
-
-
-def quota_used(conn: Connection, platform: str = "youtube") -> int:
-    row = conn.execute(
-        "SELECT units FROM api_usage WHERE platform = %s AND day = %s", (platform, quota_day())
-    ).fetchone()
-    return row["units"] if row else 0
+    # The user's limit for today is reached: nothing is wrong, the rest waits.
+    paused: bool = False
 
 
 def record_usage(conn: Connection, units: int, platform: str = "youtube") -> None:
@@ -148,6 +141,8 @@ class _Plan:
     # Whether the whole uploads list was read.
     listed: bool
     pages: int
+    # Some videos were left for another day, for want of units.
+    cut: bool = False
 
 
 def _older_than(moment: str | None, age: timedelta, now: datetime) -> bool:
@@ -161,8 +156,11 @@ def _plan(
     reader: youtube_reader.Reader,
     now: datetime,
     max_age: timedelta,
+    page_room: int | None,
 ) -> _Plan:
-    """List the uploads of one account and choose the videos to read. Stores nothing."""
+    """List the uploads of one account and choose the videos to read. Stores nothing.
+
+    At most `page_room` pages of uploads are asked for (None: all that are needed)."""
     if channel is None:
         raise youtube.YouTubeError("This YouTube channel no longer exists.")
     if not channel.uploads:
@@ -178,13 +176,16 @@ def _plan(
     }
     whole = _older_than(account["videos_listed_at"], DAILY, now)
     listed: list[str] = []
-    pages, token = 0, None
+    pages, token, cut = 0, None, False
     while True:
         ids, token = reader.uploads_page(channel.uploads, token)
         pages += 1
         listed += ids
         # A page with a video already known has every newer one before it.
         if not token or (not whole and any(i in known for i in ids)):
+            break
+        if page_room is not None and pages >= page_room:
+            cut, whole = True, False  # a list cut short says nothing about what is gone
             break
     followed = {row["platform_id"] for row in comment_window(conn, account["id"])}
     if account["channel_id"] in features.disabled_channels(conn, "comments_to_answer"):
@@ -203,7 +204,7 @@ def _plan(
             due.append(video_id)
         else:
             spare.append((row["synced_at"], video_id))
-    return _Plan(account, channel.subscribers, due, spare, gone, whole, pages)
+    return _Plan(account, channel.subscribers, due, spare, gone, whole, pages, cut)
 
 
 def _plans(
@@ -211,21 +212,48 @@ def _plans(
     accounts: list[Row],
     reader: youtube_reader.Reader,
     max_age: timedelta = DAILY,
-) -> tuple[list[_Plan], dict[int, str]]:
-    """The plan of each account, and the error of those that could not be listed."""
+) -> tuple[list[_Plan], dict[int, str], bool]:
+    """The plan of each account, the error of those that could not be listed, and whether the
+    user's limit left some account out.
+
+    A user with a limit gets what fits in what is left of it: the videos listed first, those of
+    the first accounts first."""
+    room = limits.left(conn)
+    if room is not None:
+        if room <= 0:
+            return [], {}, True
+        room -= _batches(len(accounts))
     channels, error = reader.channels([account["platform_id"] for account in accounts])
     now = datetime.now(UTC)
-    plans, errors = [], {}
+    plans, errors, short = [], {}, False
     for account in accounts:
         if account["platform_id"] not in channels:
             errors[account["id"]] = error
             continue
+        if room is not None and room <= 0:
+            short = True
+            break
         try:
             channel = channels[account["platform_id"]]
-            plans.append(_plan(conn, account, channel, reader, now, max_age))
+            # Half of the room at most for the list, so that some videos are read the same day.
+            pages = None if room is None else max(1, room // 2)
+            plans.append(_plan(conn, account, channel, reader, now, max_age, pages))
+            if room is not None:
+                room -= plans[-1].pages
         except youtube.YouTubeError as exc:
             errors[account["id"]] = str(exc)
-    return plans, errors
+    if room is not None:
+        _fit(plans, max(0, room) * youtube.PAGE_SIZE)
+    return plans, errors, short
+
+
+def _fit(plans: list[_Plan], videos: int) -> None:
+    """Keep at most this many videos to read. A list whose videos are not all read does not
+    count as read, so that the others are found again."""
+    for plan in plans:
+        if len(plan.due) > videos:
+            plan.due, plan.listed, plan.cut = plan.due[:videos], False, True
+        videos -= len(plan.due)
 
 
 def _spare(plans: list[_Plan]) -> list[str]:
@@ -242,7 +270,7 @@ def channel_ids(conn: Connection) -> list[str]:
 def wanted(conn: Connection, reader: youtube_reader.Reader) -> list[str]:
     """The videos this user's refresh will read, those that come for free included: what the
     worker asks of everybody before it reads them together."""
-    plans, _ = _plans(conn, _accounts(conn), reader)
+    plans, _, _ = _plans(conn, _accounts(conn), reader)
     return youtube_reader.filled([i for plan in plans for i in plan.due], _spare(plans))
 
 
@@ -402,6 +430,9 @@ def refresh_youtube_videos(
         if not taken:
             raise RefreshRunning("Videos are already refreshing. Wait for it to finish.")
         accounts = _accounts(conn)
+        if accounts and limits.paused(conn):
+            result.paused = True
+            return result
         now = datetime.now(UTC)
         stale = accounts
         if max_age < DAILY:
@@ -415,7 +446,7 @@ def refresh_youtube_videos(
         result.refreshed = len(accounts) - len(stale)
         no_history = features.disabled_channels(conn, "stats_history")
         no_changes = features.disabled_channels(conn, changes.FEATURE)
-        plans, errors = _plans(conn, stale, calls, max_age)
+        plans, errors, result.paused = _plans(conn, stale, calls, max_age)
         due = [video_id for plan in plans for video_id in plan.due]
         # Before the videos are read: an account erased meanwhile leaves no count behind.
         charge(conn, _batches(len(stale)) + sum(plan.pages for plan in plans) + _batches(len(due)))
@@ -425,6 +456,13 @@ def refresh_youtube_videos(
             videos = [answers[i] for i in asked if answers.get(i) is not None]
             gone = plan.gone + [i for i in asked if i in answers and answers[i] is None]
             missed = error if any(i not in answers for i in plan.due) else None
+            result.paused |= plan.cut
+            if missed and limits.hidden(conn, missed):
+                result.paused, plan.listed, missed = True, False, None
+                if not videos and not gone:
+                    continue
+            if plan.cut and not videos and not gone:  # left for another day
+                continue
             if missed and not videos and not gone:  # nothing was read
                 errors[plan.account["id"]] = missed
                 continue
@@ -442,6 +480,9 @@ def refresh_youtube_videos(
             else:
                 result.refreshed += 1
         for account_id, message in errors.items():
+            if limits.hidden(conn, message):
+                result.paused = True
+                continue
             _set_error(conn, account_id, message)
             result.errors.append(message)
     return result

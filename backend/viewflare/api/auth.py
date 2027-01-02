@@ -13,6 +13,7 @@ from viewflare.accounts import attempts, invitations, sign_in, states, users
 from viewflare.accounts.sessions import Sessions
 from viewflare.accounts.users import CurrentUser
 from viewflare.api.deps import Context, SignedIn, bad_request
+from viewflare.core import limits
 from viewflare.core.db import SYSTEM, open_db
 from viewflare.platforms.google_signin import GoogleSignIn, SignInError
 
@@ -21,6 +22,20 @@ STATE_COOKIE = "viewflare_sign_in"
 
 class Start(BaseModel):
     invitation: str | None = Field(default=None, max_length=200)
+
+
+class Limits(BaseModel):
+    """What every guest gets: YouTube channels, and YouTube units a day."""
+
+    channels: int = Field(ge=0, le=1000)
+    units: int = Field(ge=0, le=limits.REFRESH_BUDGET)
+
+
+class PersonLimits(BaseModel):
+    """One guest's own limits; null is the default."""
+
+    channels: int | None = Field(None, ge=0, le=1000)
+    units: int | None = Field(None, ge=0, le=limits.REFRESH_BUDGET)
 
 
 def need_accounts(request: Request) -> None:
@@ -164,7 +179,20 @@ def router(ctx: Context, sessions: Sessions) -> APIRouter:
     @api.get("/people")
     def list_people(user: Owner) -> dict:
         with open_db(settings.database_url, user.id) as conn:
-            return {"people": users.guests(conn)}
+            return {"people": users.guests(conn), "defaults": limits.defaults(conn)}
+
+    @api.put("/limits")
+    def set_default_limits(body: Limits, user: Owner) -> dict:
+        with open_db(settings.database_url, user.id) as conn:
+            limits.set_defaults(conn, body.channels, body.units)
+            return limits.defaults(conn)
+
+    @api.put("/people/{person_id}/limits")
+    def set_person_limits(person_id: int, body: PersonLimits, user: Owner) -> dict:
+        with open_db(settings.database_url, user.id) as conn:
+            if not limits.set_personal(conn, person_id, body.channels, body.units):
+                raise bad_request(None, "This person no longer has access.", status=404)
+        return {"saved": True}
 
     @api.delete("/people/{person_id}")
     def remove_person(person_id: int, user: Owner) -> dict:

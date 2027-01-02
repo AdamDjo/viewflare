@@ -20,6 +20,8 @@ def router(ctx: Context) -> APIRouter:
         """
         # For no user, to see every turn: nothing else of anybody's is readable so.
         with open_db(ctx.settings.database_url, SYSTEM) as conn, snapshot(conn):
-            return {"auto_refresh": ctx.settings.auto_refresh} | state.status(conn)
+            # Without accounts there is nobody to share the quota with.
+            usage = state.usage(conn) if ctx.settings.accounts else None
+            return {"auto_refresh": ctx.settings.auto_refresh, "usage": usage} | state.status(conn)
 
     return api

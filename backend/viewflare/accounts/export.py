@@ -122,7 +122,7 @@ _ONLY = {
 LEFT_OUT: dict[str, frozenset[str]] = {
     table: frozenset(names.split())
     for table, names in {
-        "users": "id hashed_password is_verified removed_at",
+        "users": "id hashed_password is_verified removed_at max_channels daily_units",
         "oauth_accounts": "id user_id account_id access_token refresh_token expires_at",
         "sessions": "token user_id",
         "invitations": "id token_hash created_by used_by",

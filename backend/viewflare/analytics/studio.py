@@ -15,7 +15,7 @@ import math
 from datetime import UTC, datetime, timedelta
 
 from viewflare.channels import connections, revocations
-from viewflare.core import erasures, features, switch
+from viewflare.core import erasures, features, limits, switch
 from viewflare.core.config import Settings
 from viewflare.core.db import Connection, Row, another_user_has, lock, transaction
 from viewflare.core.vault import Vault, VaultError
@@ -252,10 +252,28 @@ def finish_connect(
     if account is None and picked is None:
         _revoke(conn, tokens.refresh_token)
         raise StudioError("This Google account has no YouTube channel.", "no_channel")
-    outcome = "connected"
     into = state.partition(_INTO)[2]
-    channel_id = None
-    with transaction(conn):  # the channel (if new) and its connection are saved together
+    try:
+        outcome, channel_id = _save_connection(conn, vault, now, tokens, account, picked, into)
+    except limits.Reached as exc:
+        _revoke(conn, tokens.refresh_token)  # not kept: there is no place for the channel
+        raise StudioError(exc.message, "limit") from exc
+    return outcome, channel_id
+
+
+def _save_connection(
+    conn: Connection,
+    vault: Vault,
+    now: int,
+    tokens: google.Tokens,
+    account: Row | None,
+    picked: dict | None,
+    into: str,
+) -> tuple[str, int | None]:
+    """Store a Google sign-in, with the channel it adds if it adds one, within the user's
+    limit of channels."""
+    outcome, channel_id = "connected", None
+    with limits.channel_slots(conn):  # the channel (if new) and its connection together
         if account is None and into:
             channel_id = int(into)
             account_id, outcome = _account_into(conn, channel_id, youtube.channel_from_item(picked))

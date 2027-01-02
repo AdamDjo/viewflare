@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 from viewflare.accounts.erasure import GUEST_KEPT_FOR
 from viewflare.channels.revocations import KEEP_FOR
-from viewflare.core import erasures
+from viewflare.core import erasures, limits
 from viewflare.core.db import SYSTEM, Connection, act_for, transaction
 
 # The worker says it is alive several times a minute: after this long it has stopped.
@@ -126,12 +126,47 @@ def status(conn: Connection) -> dict:
     }
 
 
-def _turns(conn: Connection) -> list[dict]:
-    """The last turn of every active user, the owner first."""
-    users = conn.execute(
+def usage(conn: Connection) -> dict:
+    """Today's YouTube units, the server's and each person's, for the owner's status page. A
+    call several people need is spent once and counted for each, so theirs can add up to more
+    than the total."""
+    people = []
+    try:
+        for user in _active_users(conn):
+            act_for(conn, user["id"])
+            mine = limits.of_user(conn)
+            people.append(
+                {
+                    "who": _who(user),
+                    "used": limits.used_today(conn),
+                    "limit": None if mine is None else mine["units"],
+                }
+            )
+    finally:
+        act_for(conn, SYSTEM)
+    return {
+        "used": limits.quota_used(conn),
+        "budget": limits.REFRESH_BUDGET,
+        "resets_at": limits.iso(limits.next_reset()),
+        "people": people,
+    }
+
+
+def _active_users(conn: Connection) -> list:
+    """Every active user, the owner first."""
+    return conn.execute(
         "SELECT id, name, email, is_superuser FROM users WHERE is_active "
         "ORDER BY is_superuser DESC, id"
     ).fetchall()
+
+
+def _who(user) -> str:
+    return "You" if user["is_superuser"] else (user["name"] or user["email"])
+
+
+def _turns(conn: Connection) -> list[dict]:
+    """The last turn of every active user, the owner first."""
+    users = _active_users(conn)
     turns = []
     try:
         for user in users:
@@ -141,8 +176,7 @@ def _turns(conn: Connection) -> list[dict]:
                 "WHERE user_id = viewflare_user_id()"
             ).fetchone()
             if row is not None:
-                who = "You" if user["is_superuser"] else (user["name"] or user["email"])
-                turns.append(dict(row) | {"who": who})
+                turns.append(dict(row) | {"who": _who(user)})
     finally:
         act_for(conn, SYSTEM)
     return turns

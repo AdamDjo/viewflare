@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from viewflare.analytics import studio
 from viewflare.channels import instagram
-from viewflare.core import features, switch
+from viewflare.core import features, limits, switch
 from viewflare.core.db import Connection, transaction
 from viewflare.platforms import youtube
 
@@ -181,7 +181,7 @@ def create(
 ) -> dict:
     """A new channel with the accounts found at its links."""
     # One transaction: a conflict leaves nothing half-created.
-    with transaction(conn):
+    with limits.channel_slots(conn):
         channel_id = conn.execute(
             "INSERT INTO channels "
             "(name, email_alias, description, avatar_url, banner_url) "
@@ -219,7 +219,7 @@ def create(
 
 def add_youtube(conn: Connection, channel_id: int, found: youtube.YouTubeChannel) -> dict:
     """Give a channel that has no YouTube account the one found at its link."""
-    with transaction(conn):
+    with limits.channel_slots(conn):
         if studio.youtube_account(conn, channel_id) is not None:
             raise Refused("youtube_url", "This channel already has a YouTube account.", status=409)
         _link_youtube(conn, channel_id, found)
@@ -235,7 +235,7 @@ def update(
     archived: bool | None,
 ) -> dict:
     """Rename a channel, set its address (empty removes it), archive or restore it. None stays."""
-    with transaction(conn):
+    with limits.channel_slots(conn):
         require(conn, channel_id)
         if name is not None:
             conn.execute("UPDATE channels SET name = %s WHERE id = %s", (name, channel_id))
@@ -280,7 +280,7 @@ def update_account(
     The account row, found by its ID and keyed by (platform, platform_id), is never
     recreated, so every statistic recorded for it stays attached.
     """
-    with transaction(conn):
+    with limits.channel_slots(conn):
         if (
             conn.execute(
                 "SELECT 1 FROM accounts WHERE user_id = viewflare_user_id() AND id = %s",

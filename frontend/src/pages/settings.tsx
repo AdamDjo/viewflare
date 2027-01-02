@@ -149,6 +149,7 @@ const GOOGLE_OUTCOMES: Record<string, string> = {
   denied: 'Google was not connected: both read-only permissions are needed.',
   taken: 'That YouTube channel already belongs to another channel here. Nothing was changed.',
   has_youtube: 'This channel already has a YouTube account.',
+  limit: "You've reached your limit of YouTube channels.",
   wrong_channel: 'That Google account does not own this YouTube channel. Pick the right account, then connect again.',
   expired: 'The sign-in link expired. Choose Connect Google again.',
   failed: 'Google could not be connected. Try again.',

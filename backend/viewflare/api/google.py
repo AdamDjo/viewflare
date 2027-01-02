@@ -11,7 +11,7 @@ from viewflare.analytics import money, studio
 from viewflare.api.deps import Context, SignedIn, bad_request
 from viewflare.channels import records
 from viewflare.content import schedule
-from viewflare.core import switch
+from viewflare.core import limits, switch
 from viewflare.core.db import update_lock
 
 
@@ -24,6 +24,8 @@ def router(ctx: Context) -> APIRouter:
         with ctx.db(user) as conn:
             records.require(conn, channel_id)
             ctx.need_network(conn, "youtube")
+            if studio.youtube_account(conn, channel_id) is None:
+                limits.require_channel_slot(conn)  # before Google's screen, not after it
             try:
                 return {"url": studio.begin_connect(conn, ctx.current(conn), channel_id)}
             except studio.StudioError as exc:
@@ -34,6 +36,7 @@ def router(ctx: Context) -> APIRouter:
         """Start Google sign-in to add a channel: Google's user picks which one."""
         with ctx.db(user) as conn:
             ctx.need_network(conn, "youtube")
+            limits.require_channel_slot(conn)
             try:
                 return {"url": studio.begin_connect_new(conn, ctx.current(conn))}
             except studio.StudioError as exc:

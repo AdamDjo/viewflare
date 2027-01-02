@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 
 from viewflare.channels import connections
 from viewflare.content import videos, youtube_reader
-from viewflare.core import deadline, switch
+from viewflare.core import deadline, limits, switch
 from viewflare.core.config import Settings
 from viewflare.core.db import Connection, update_lock
 from viewflare.jobs import scheduler
@@ -66,7 +66,8 @@ def prepare(
     def look(conn: Connection) -> None:
         settings = connections.effective(conn, base) if base else None
         key = (settings.youtube_api_key if settings else "") or api_key
-        if key and switch.network_on(conn, "youtube"):
+        # Nothing is read ahead for somebody at their limit: the server would pay for it.
+        if key and switch.network_on(conn, "youtube") and not limits.paused(conn):
             at = scheduler.next_run_at(conn, now)
             due[conn.user_id] = at
             if at <= now or (

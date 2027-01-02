@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 
 from viewflare.analytics import studio
 from viewflare.content import videos
-from viewflare.core import features, switch
+from viewflare.core import features, limits, switch
 from viewflare.core.config import Settings
 from viewflare.core.db import Connection, lock, transaction
 from viewflare.core.vault import Vault, VaultError
@@ -35,7 +35,7 @@ def _iso(moment: datetime) -> str:
 
 def _spend(conn: Connection) -> None:
     """Count one unit before the call it pays for, or stop when today's budget is spent."""
-    if videos.quota_used(conn) + 1 > videos.REFRESH_BUDGET:
+    if videos.quota_used(conn) + 1 > videos.REFRESH_BUDGET or limits.paused(conn):
         raise videos.QuotaExceeded("Today's YouTube quota is used up.")
     videos.record_usage(conn, 1)
     videos.charge(conn, 1)
@@ -150,6 +150,8 @@ def sync_all(conn: Connection, settings: Settings) -> list[str]:
     """
     if not switch.network_on(conn, "youtube") or not settings.google_configured:
         return []
+    if limits.paused(conn):
+        return []
     off = features.disabled_channels(conn, FEATURE)
     errors: list[str] = []
     for row in conn.execute(
@@ -167,6 +169,8 @@ def sync_all(conn: Connection, settings: Settings) -> list[str]:
             continue
         except (google.GoogleError, VaultError, studio.StudioError, videos.QuotaExceeded) as exc:
             message = str(exc)
+            if limits.hidden(conn, message):  # not an error: read again another day
+                continue
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
                 with transaction(conn):
                     conn.execute(

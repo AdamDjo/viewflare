@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from viewflare.analytics import networks, studio, video_verdict
 from viewflare.content import history, videos
-from viewflare.core import switch
+from viewflare.core import limits, switch
 from viewflare.core.db import Connection
 
 VIDEOS_PER_PAGE = 50
@@ -228,7 +228,10 @@ def list_videos(conn: Connection, query: VideoQuery, auto_refresh: dict) -> dict
         found.append(video)
 
     return {
-        "quota": {"used": videos.quota_used(conn), "limit": videos.DAILY_QUOTA},
+        # The server's quota is the owner's business.
+        "quota": None
+        if limits.of_user(conn) is not None
+        else {"used": videos.quota_used(conn), "limit": videos.DAILY_QUOTA},
         "auto_refresh": auto_refresh,
         "channels": channels,
         # The networks of the posts listed, before the search, period and chips.

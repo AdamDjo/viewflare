@@ -1,4 +1,5 @@
 import type { Advice } from '@/lib/findings'
+import { when } from '@/lib/format'
 
 // Client for the ViewFlare JSON API served under /api.
 
@@ -179,6 +180,10 @@ export type AutoRefresh = {
   /** `finished_at` and `ok` are null while it runs. */
   last_run: { started_at: string; finished_at: string | null; ok: boolean | null; message: string | null } | null
   next_run_at: string | null
+  /** Set while the person's own limit holds YouTube back: when it lifts. */
+  paused_until: string | null
+  /** Set while the Refresh button must wait: when it works again. */
+  refresh_again_at: string | null
 }
 
 /** A YouTube account and the outcome of its last video refresh. */
@@ -546,8 +551,8 @@ export type VideoQuery = {
 }
 
 export type VideoList = {
-  /** YouTube API quota units spent today (Pacific time) out of the daily limit. */
-  quota: { used: number; limit: number }
+  /** YouTube API quota units spent today (Pacific time) out of the daily limit; null for a guest. */
+  quota: { used: number; limit: number } | null
   auto_refresh: AutoRefresh
   /** Every channel with something to list, whatever the filters. */
   channels: VideoChannel[]
@@ -668,9 +673,12 @@ export type MailboxLogin = { user: string; password: string; host: string; port:
 /** An error the API ties to one form field, or to the whole request when `field` is null. */
 export class ApiError extends Error {
   field: string | null
-  constructor(message: string, field: string | null = null) {
+  /** For a limit reached: when it lifts. The message already says it. */
+  until: string | null
+  constructor(message: string, field: string | null = null, until: string | null = null) {
     super(message)
     this.field = field
+    this.until = until
   }
 }
 
@@ -790,7 +798,14 @@ export type Person = {
   name: string | null
   /** Only for a removed guest: when their data is erased. */
   erased_at: string | null
+  /** Their own limits; null is the default. */
+  channels: number | null
+  units: number | null
 }
+
+/** YouTube channels and daily YouTube units a guest gets. */
+export type Limits = { channels: number; units: number }
+export type OwnLimits = { channels: number | null; units: number | null }
 
 /** Whether news by email is wanted, and when that was chosen. Nothing is sent yet. */
 export type News = { on: boolean; chosen_at: string | null }
@@ -823,6 +838,14 @@ export type Updates = {
   problems: { who: string; problem: string; since: string }[]
   pending_erasures: { kind: 'guest' | 'sign_in' | 'figures'; count: number; by: string }[]
   erasures: Erasure[]
+  /** Today's YouTube units; null without accounts, where there is nobody to share them with. */
+  usage: {
+    used: number
+    budget: number
+    resets_at: string
+    /** `limit` is null for the owner. */
+    people: { who: string; used: number; limit: number | null }[]
+  } | null
 }
 
 const SIGNED_OUT = 'viewflare:signed-out'
@@ -866,8 +889,9 @@ async function sendJson<T>(
   if (!response.ok) {
     const detail = (data as { detail?: unknown } | null)?.detail
     if (detail && typeof detail === 'object' && 'message' in detail) {
-      const { message, field } = detail as { message: string; field?: string }
-      throw new ApiError(message, field ?? null)
+      const { message, field, until } = detail as { message: string; field?: string; until?: string | null }
+      // The server does not know the person's time zone: the time it lifts is added here.
+      throw new ApiError(until ? `${message} Try again ${when(until)}.` : message, field ?? null, until ?? null)
     }
     throw new ApiError(`${method} /api${path} failed with ${response.status}`)
   }
@@ -901,7 +925,9 @@ export const api = {
   },
   invitations: (signal?: AbortSignal) => getJson<InvitationList>('/invitations', signal),
   /** The link is only given here, once. */
-  people: (signal?: AbortSignal) => getJson<{ people: Person[] }>('/people', signal),
+  people: (signal?: AbortSignal) => getJson<{ people: Person[]; defaults: Limits }>('/people', signal),
+  saveDefaultLimits: (limits: Limits) => sendJson<Limits>('PUT', '/limits', limits),
+  savePersonLimits: (id: number, limits: OwnLimits) => sendJson<{ saved: true }>('PUT', `/people/${id}/limits`, limits),
   removePerson: (id: number) => sendJson<{ removed: true }>('DELETE', `/people/${id}`, {}),
   createInvitation: () => sendJson<{ link: string }>('POST', '/invitations', {}),
   revokeInvitation: (id: number) => sendJson<{ revoked: true }>('DELETE', `/invitations/${id}`, {}),
