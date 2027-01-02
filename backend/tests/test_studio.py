@@ -1,6 +1,7 @@
 import json
 from urllib.parse import parse_qs, urlparse
 
+import database
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
@@ -129,7 +130,8 @@ def fake_google(monkeypatch):
 
 def settings_for(tmp_path, **overrides) -> Settings:
     values = {
-        "db_path": tmp_path / "viewflare.db",
+        "database_url": database.URL,
+        "data_dir": tmp_path,
         "google_client_id": "client-id",
         "google_client_secret": "client-secret",
         "google_redirect_uri": "http://localhost:8000/api/google/callback",
@@ -148,18 +150,20 @@ def client(tmp_path):
 
 def seed(tmp_path) -> tuple[int, int]:
     """A channel with its YouTube account and two videos; returns (channel_id, account_id)."""
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
-        channel = conn.execute("INSERT INTO channels (name) VALUES ('Lore')").lastrowid
+    conn = connect(database.URL)
+    with conn.transaction():
+        channel = conn.execute(
+            "INSERT INTO channels (name) VALUES ('Lore') RETURNING id"
+        ).fetchone()[0]
         account = conn.execute(
             "INSERT INTO accounts (channel_id, platform, platform_id, handle) "
-            "VALUES (?, 'youtube', ?, '@lore')",
+            "VALUES (%s, 'youtube', %s, '@lore') RETURNING id",
             (channel, CHANNEL),
-        ).lastrowid
+        ).fetchone()[0]
         for video in ("v1", "v2"):
             conn.execute(
                 "INSERT INTO videos (account_id, platform_id, title, published_at, synced_at) "
-                "VALUES (?, ?, ?, '2026-11-01T10:00:00Z', '2026-12-05T10:00:00Z')",
+                "VALUES (%s, %s, %s, '2026-11-01T10:00:00Z', '2026-12-05T10:00:00Z')",
                 (account, video, f"Video {video}"),
             )
     conn.close()
@@ -176,7 +180,7 @@ def sign_in(client, channel_id) -> str:
 
 
 def rows(tmp_path, sql: str):
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     try:
         return conn.execute(sql).fetchall()
     finally:
@@ -234,9 +238,11 @@ def test_connect_without_setup_says_what_to_add(tmp_path):
 
 
 def empty_channel(tmp_path, name: str = "Empty") -> int:
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
-        channel = conn.execute("INSERT INTO channels (name) VALUES (?)", (name,)).lastrowid
+    conn = connect(database.URL)
+    with conn.transaction():
+        channel = conn.execute(
+            "INSERT INTO channels (name) VALUES (%s) RETURNING id", (name,)
+        ).fetchone()[0]
     conn.close()
     return channel
 
@@ -324,8 +330,8 @@ def test_an_old_state_expires(client, fake_google, tmp_path):
     channel, _ = seed(tmp_path)
     url = client.post(f"/api/channels/{channel}/google/connect").json()["url"]
     state = parse_qs(urlparse(url).query)["state"][0]
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         conn.execute("UPDATE google_oauth_states SET created_at = created_at - 3600")
     conn.close()
     response = client.get("/api/google/callback", params={"state": state, "code": "good-code"})
@@ -372,8 +378,8 @@ def test_the_wrong_google_account_is_refused_and_revoked(client, fake_google, tm
 
 
 def expire_access_token(tmp_path):
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         conn.execute("UPDATE google_connections SET access_expires_at = 0")
     conn.close()
 
@@ -384,7 +390,7 @@ def test_an_expired_access_token_is_refreshed_and_stored_encrypted(client, fake_
     expire_access_token(tmp_path)
     fake_google.calls.clear()
 
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     assert studio.sync_all(conn, settings_for(tmp_path), force=True) == []
     (stored,) = conn.execute("SELECT * FROM google_connections").fetchall()
     conn.close()
@@ -399,7 +405,7 @@ def test_a_revoked_connection_asks_to_connect_again(client, fake_google, tmp_pat
     expire_access_token(tmp_path)
     fake_google.refresh_fails = True
 
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     errors = studio.sync_all(conn, settings_for(tmp_path), force=True)
     conn.close()
     assert errors == ["Google no longer accepts this connection. Connect again."]
@@ -407,7 +413,7 @@ def test_a_revoked_connection_asks_to_connect_again(client, fake_google, tmp_pat
     assert state["needs_reconnect"] is True
     # No more calls to Google until the user connects again.
     fake_google.calls.clear()
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     assert studio.sync_all(conn, settings_for(tmp_path), force=True) == []
     conn.close()
     assert fake_google.calls == []
@@ -417,7 +423,7 @@ def test_sync_is_throttled_but_a_forced_one_runs(client, fake_google, tmp_path):
     channel, _ = seed(tmp_path)
     sign_in(client, channel)
     fake_google.calls.clear()
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     studio.sync_all(conn, settings_for(tmp_path))
     assert fake_google.calls == []
     studio.sync_all(conn, settings_for(tmp_path), force=True)
@@ -430,7 +436,7 @@ def test_a_channel_with_studio_metrics_off_is_never_called(client, fake_google, 
     sign_in(client, channel)
     client.patch(f"/api/channels/{channel}/features", json={"features": {"studio_metrics": False}})
     fake_google.calls.clear()
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     studio.sync_all(conn, settings_for(tmp_path), force=True)
     conn.close()
     assert fake_google.calls == []
@@ -445,7 +451,7 @@ def test_a_failing_google_call_is_kept_on_the_connection(client, fake_google, tm
 
     google.send, original = broken, google.send
     try:
-        conn = connect(tmp_path / "viewflare.db")
+        conn = connect(database.URL)
         assert studio.sync_all(conn, settings_for(tmp_path), force=True) == [
             "Can't reach Google (URLError)."
         ]
@@ -472,7 +478,7 @@ def test_reports_are_downloaded_once(client, fake_google, tmp_path):
     channel, _ = seed(tmp_path)
     sign_in(client, channel)
     fake_google.calls.clear()
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     studio.sync_all(conn, settings_for(tmp_path), force=True)
     conn.close()
     assert ("GET", "r1") in fake_google.calls  # listed again after reach_after, not stored twice
@@ -513,8 +519,8 @@ def test_the_hourly_refresh_also_syncs_studio_metrics(client, fake_google, tmp_p
     channel, _ = seed(tmp_path)
     sign_in(client, channel)
     fake_google.calls.clear()
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         conn.execute("UPDATE google_connections SET studio_synced_at = '2020-01-01T00:00:00Z'")
     monkeypatch.setattr(videos, "refresh_youtube_videos", lambda conn, key: videos.RefreshResult())
     assert scheduler.run_once(conn, "test-key", settings_for(tmp_path)) is True
@@ -618,22 +624,21 @@ def test_google_pick_of_an_archived_channel_connects_without_restoring(
     client, fake_google, tmp_path
 ):
     channel, account = seed(tmp_path)
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
-        conn.execute("UPDATE channels SET archived_at = '2026-01-01' WHERE id = ?", (channel,))
+    conn = connect(database.URL)
+    with conn.transaction():
+        conn.execute("UPDATE channels SET archived_at = '2026-01-01' WHERE id = %s", (channel,))
     conn.close()
     fake_google.owned = CHANNEL
     assert sign_in_new(client) == "/#/settings?google=archived"
-    assert rows(tmp_path, "SELECT archived_at FROM channels")[0][0] == "2026-01-01"
+    assert rows(tmp_path, "SELECT archived_at FROM channels")[0][0] == "2026-01-01T00:00:00Z"
     assert len(rows(tmp_path, "SELECT * FROM channels")) == 1
     assert rows(tmp_path, "SELECT account_id FROM google_connections")[0][0] == account
 
 
 def test_google_pick_reuses_an_account_without_a_channel(client, fake_google, tmp_path):
     seed(tmp_path)
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
-        conn.execute("PRAGMA foreign_keys = OFF")
+    conn = connect(database.URL)
+    with conn.transaction():
         conn.execute("UPDATE accounts SET channel_id = NULL")
         conn.execute("DELETE FROM channels")
     conn.close()
@@ -677,5 +682,5 @@ def test_pending_new_channel_sign_ins_are_capped(client):
 
 
 def rows_count(client) -> int:
-    conn = connect(client.app.state.settings.db_path)
+    conn = connect(client.app.state.settings.database_url)
     return conn.execute("SELECT COUNT(*) FROM google_oauth_states").fetchone()[0]

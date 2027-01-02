@@ -1,11 +1,12 @@
 import re
 
+import database
 import pytest
 from fastapi.testclient import TestClient
 
 from viewflare.app import create_app
 from viewflare.core.config import Settings
-from viewflare.core.db import connect
+from viewflare.core.db import MIGRATIONS, applied_names, connect, open_db
 from viewflare.platforms import youtube
 
 CHANNEL_ID = "UC" + "x" * 22
@@ -28,7 +29,7 @@ YOUTUBE_REPLY = {
 
 def make_client(tmp_path, api_key: str = "") -> TestClient:
     return TestClient(
-        create_app(Settings(db_path=tmp_path / "viewflare.db", youtube_api_key=api_key)),
+        create_app(Settings(database_url=database.URL, data_dir=tmp_path, youtube_api_key=api_key)),
         base_url="http://localhost",
     )
 
@@ -48,9 +49,13 @@ def youtube_calls(monkeypatch):
     return calls
 
 
-def test_startup_creates_database(tmp_path):
-    with make_client(tmp_path):
-        assert (tmp_path / "viewflare.db").exists()
+def test_startup_creates_database(tmp_path, empty_database):
+    settings = Settings(database_url=empty_database, data_dir=tmp_path)
+    with (
+        TestClient(create_app(settings), base_url="http://localhost"),
+        open_db(empty_database) as c,
+    ):
+        assert applied_names(c) == {migration.name for migration in MIGRATIONS}
 
 
 def test_health(tmp_path):
@@ -70,9 +75,9 @@ def test_channels_lists_active_channels_only(tmp_path):
     with make_client(tmp_path) as client:
         assert client.get("/api/channels").json() == []
 
-        conn = connect(tmp_path / "viewflare.db")
+        conn = connect(database.URL)
         conn.execute("INSERT INTO channels (name, email_alias) VALUES ('Lore', 'lore@x.test')")
-        conn.execute("INSERT INTO channels (name, archived_at) VALUES ('Old', datetime('now'))")
+        conn.execute("INSERT INTO channels (name, archived_at) VALUES ('Old', now())")
         conn.commit()
         conn.close()
 
@@ -264,17 +269,18 @@ def test_same_pending_handle_cannot_join_two_channels(tmp_path):
 
 def test_orphan_account_is_reused_with_its_history(tmp_path, youtube_calls):
     with make_client(tmp_path, api_key="test-key") as client:
-        conn = connect(tmp_path / "viewflare.db")
+        conn = connect(database.URL)
         account_id = conn.execute(
-            "INSERT INTO accounts (platform, platform_id) VALUES ('youtube', ?)", (CHANNEL_ID,)
-        ).lastrowid
+            "INSERT INTO accounts (platform, platform_id) VALUES ('youtube', %s) RETURNING id",
+            (CHANNEL_ID,),
+        ).fetchone()[0]
         conn.commit()
         conn.close()
 
         response = client.post("/api/channels", json={"youtube_url": "@lorehunter"})
 
     assert response.status_code == 201
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     rows = conn.execute("SELECT id, channel_id FROM accounts").fetchall()
     conn.close()
     assert [tuple(row) for row in rows] == [(account_id, response.json()["id"])]
@@ -284,14 +290,16 @@ def test_built_interface_is_served_at_root(tmp_path):
     web_dir = tmp_path / "web"
     web_dir.mkdir()
     (web_dir / "index.html").write_text("<title>ViewFlare</title>")
-    app = create_app(Settings(db_path=tmp_path / "viewflare.db"), web_dir=web_dir)
+    app = create_app(Settings(database_url=database.URL, data_dir=tmp_path), web_dir=web_dir)
     with TestClient(app, base_url="http://localhost") as client:
         assert "<title>ViewFlare</title>" in client.get("/").text
         assert client.get("/api/health").json()["status"] == "ok"
 
 
 def test_root_is_404_without_built_interface(tmp_path):
-    app = create_app(Settings(db_path=tmp_path / "viewflare.db"), web_dir=tmp_path / "missing")
+    app = create_app(
+        Settings(database_url=database.URL, data_dir=tmp_path), web_dir=tmp_path / "missing"
+    )
     with TestClient(app, base_url="http://localhost") as client:
         assert client.get("/").status_code == 404
 
@@ -300,7 +308,7 @@ def test_unknown_api_path_is_json_404_even_with_interface(tmp_path):
     web_dir = tmp_path / "web"
     web_dir.mkdir()
     (web_dir / "index.html").write_text("<title>ViewFlare</title>")
-    app = create_app(Settings(db_path=tmp_path / "viewflare.db"), web_dir=web_dir)
+    app = create_app(Settings(database_url=database.URL, data_dir=tmp_path), web_dir=web_dir)
     with TestClient(app, base_url="http://localhost") as client:
         response = client.get("/api/nope")
     assert response.status_code == 404
@@ -310,8 +318,8 @@ def test_unknown_api_path_is_json_404_even_with_interface(tmp_path):
 def test_account_of_an_archived_channel_says_so(tmp_path):
     with make_client(tmp_path) as client:
         client.post("/api/channels", json={"name": "Old", "tiktok_url": "tiktok.com/@clips"})
-        conn = connect(tmp_path / "viewflare.db")
-        conn.execute("UPDATE channels SET archived_at = datetime('now')")
+        conn = connect(database.URL)
+        conn.execute("UPDATE channels SET archived_at = now()")
         conn.commit()
         conn.close()
         again = client.post(
@@ -353,7 +361,7 @@ FOREIGN_HOSTS = ["evil.example", "evil.example:8000", "localhost.evil.example", 
 
 @pytest.mark.parametrize("host", FOREIGN_HOSTS)
 def test_a_local_only_app_refuses_a_foreign_host_on_every_api_route(tmp_path, host):
-    app = create_app(Settings(db_path=tmp_path / "viewflare.db"))
+    app = create_app(Settings(database_url=database.URL, data_dir=tmp_path))
     # Read from the schema, so a route added later is covered without editing this test.
     routes = [
         (method.upper(), re.sub(r"\{\w+\}", "1", path))
@@ -400,13 +408,13 @@ def test_google_callback_from_another_site_still_works(tmp_path):
 
 
 def test_an_app_behind_a_proxy_accepts_its_public_host(tmp_path):
-    app = create_app(Settings(db_path=tmp_path / "viewflare.db", host="0.0.0.0"))
+    app = create_app(Settings(database_url=database.URL, data_dir=tmp_path, host="0.0.0.0"))
     with TestClient(app, base_url="https://viewflare.example.com") as client:
         assert client.get("/api/channels").status_code == 200
 
 
 def test_a_root_path_does_not_skip_the_host_check(tmp_path):
-    app = create_app(Settings(db_path=tmp_path / "viewflare.db"))
+    app = create_app(Settings(database_url=database.URL, data_dir=tmp_path))
     with TestClient(app, base_url="http://localhost", root_path="/app") as client:
         assert client.get("/app/api/channels").status_code == 200
         response = client.get("/app/api/channels", headers={"host": "evil.example"})

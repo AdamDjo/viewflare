@@ -12,14 +12,13 @@ video is fetched again at each sync, an older one weekly, and one sync fetches a
 from __future__ import annotations
 
 import logging
-import sqlite3
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
 from viewflare.analytics import studio
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, Row, lock, transaction
 from viewflare.core.vault import VaultError
 from viewflare.platforms import google
 
@@ -72,30 +71,33 @@ def fetch(token: str, start_date: str, end_date: str, video: str | None) -> list
     return found[:TOP]
 
 
-def _store(conn: sqlite3.Connection, account_id: int, video: str, rows: list) -> None:
+def _store(conn: Connection, account_id: int, video: str, rows: list) -> None:
     """Replace the terms of a video (or the channel). An empty answer keeps a video's stored
     terms: Google sometimes answers nothing for a while, and that must not erase them. The
     channel's window moves, so an empty answer there means no search views lately."""
     with transaction(conn):
+        lock(conn, f"search_terms:{account_id}")  # a manual and a scheduled sync may overlap
         if rows or video == CHANNEL:
             conn.execute(
-                "DELETE FROM search_terms WHERE account_id = ? AND video_platform_id = ?",
+                "DELETE FROM search_terms WHERE account_id = %s AND video_platform_id = %s",
                 (account_id, video),
             )
             conn.executemany(
                 "INSERT INTO search_terms (account_id, video_platform_id, term, views) "
-                "VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET views = views + excluded.views",
+                "VALUES (%s, %s, %s, %s) "
+                "ON CONFLICT (account_id, video_platform_id, term) "
+                "DO UPDATE SET views = search_terms.views + excluded.views",
                 [(account_id, video, term, views) for term, views in rows],
             )
         conn.execute(
             "INSERT INTO search_term_fetches (account_id, video_platform_id, fetched_at) "
-            "VALUES (?, ?, ?) ON CONFLICT (account_id, video_platform_id) "
+            "VALUES (%s, %s, %s) ON CONFLICT (account_id, video_platform_id) "
             "DO UPDATE SET fetched_at = excluded.fetched_at",
             (account_id, video, _iso(_now())),
         )
 
 
-def _due_videos(conn: sqlite3.Connection, account_id: int, end: str) -> list[sqlite3.Row]:
+def _due_videos(conn: Connection, account_id: int, end: str) -> list[Row]:
     """Videos to fetch now: never fetched first, then the newest; at most a batch."""
     now = _now()
     recent_before, old_before = _iso(now - studio.SYNC_EVERY), _iso(now - OLD_EVERY)
@@ -104,11 +106,11 @@ def _due_videos(conn: sqlite3.Connection, account_id: int, end: str) -> list[sql
         "SELECT videos.platform_id, videos.published_at FROM videos "
         "LEFT JOIN search_term_fetches f ON f.account_id = videos.account_id "
         "AND f.video_platform_id = videos.platform_id "
-        "WHERE videos.account_id = ? AND videos.removed_at IS NULL "
-        "AND substr(videos.published_at, 1, 10) <= ? "
+        "WHERE videos.account_id = %s AND videos.removed_at IS NULL "
+        "AND (videos.published_at AT TIME ZONE 'UTC')::date <= %s "
         "AND (f.fetched_at IS NULL "
-        "OR (videos.published_at >= ? AND f.fetched_at < ?) OR f.fetched_at < ?) "
-        "ORDER BY f.fetched_at IS NOT NULL, videos.published_at DESC LIMIT ?",
+        "OR (videos.published_at >= %s AND f.fetched_at < %s) OR f.fetched_at < %s) "
+        "ORDER BY f.fetched_at IS NOT NULL, videos.published_at DESC LIMIT %s",
         (account_id, end, young_since, recent_before, old_before, MAX_VIDEOS_PER_SYNC),
     ).fetchall()
 
@@ -119,16 +121,16 @@ def _start(published_at: str) -> str:
     return (datetime.fromisoformat(published_at[:10]) - timedelta(days=1)).date().isoformat()
 
 
-def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) -> None:
+def sync_account(conn: Connection, settings: Settings, account_id: int) -> None:
     """Fetch the search terms of one connected account. Raises google.GoogleError."""
     vault = studio._require_configured(settings)
     row = conn.execute(
-        "SELECT * FROM google_connections WHERE account_id = ?", (account_id,)
+        "SELECT * FROM google_connections WHERE account_id = %s", (account_id,)
     ).fetchone()
     if row is None:
         return
     has_videos = conn.execute(
-        "SELECT 1 FROM videos WHERE account_id = ? AND removed_at IS NULL LIMIT 1",
+        "SELECT 1 FROM videos WHERE account_id = %s AND removed_at IS NULL LIMIT 1",
         (account_id,),
     ).fetchone()
     if has_videos is None:
@@ -154,20 +156,18 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
         _store(conn, account_id, video["platform_id"], rows)
 
 
-def _record(
-    conn: sqlite3.Connection, account_id: int, error: str | None, *, synced: bool = True
-) -> None:
+def _record(conn: Connection, account_id: int, error: str | None, *, synced: bool = True) -> None:
     """Keep how the last sync went; `synced_at` moves only when a sync worked."""
     with transaction(conn):
         conn.execute(
-            "INSERT INTO search_term_syncs (account_id, synced_at, error) VALUES (?, ?, ?) "
+            "INSERT INTO search_term_syncs (account_id, synced_at, error) VALUES (%s, %s, %s) "
             "ON CONFLICT (account_id) DO UPDATE SET error = excluded.error, "
-            "synced_at = coalesce(excluded.synced_at, synced_at)",
+            "synced_at = coalesce(excluded.synced_at, search_term_syncs.synced_at)",
             (account_id, _iso(_now()) if synced and not error else None, error),
         )
 
 
-def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = False) -> list[str]:
+def sync_all(conn: Connection, settings: Settings, *, force: bool = False) -> list[str]:
     """Sync every connected, active account whose channel keeps "Search terms" on.
 
     Returns the error messages of the accounts that failed; the others go on. Without
@@ -185,7 +185,8 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
         "FROM google_connections g JOIN accounts ON accounts.id = g.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         "LEFT JOIN search_term_syncs s ON s.account_id = g.account_id "
-        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL"
+        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+        "ORDER BY accounts.id"
     ).fetchall():
         if row["channel_id"] in off or row["needs_reconnect"]:
             continue
@@ -198,7 +199,8 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
                 with transaction(conn):
                     conn.execute(
-                        "UPDATE google_connections SET needs_reconnect = 1 WHERE account_id = ?",
+                        "UPDATE google_connections SET needs_reconnect = true WHERE "
+                        "account_id = %s",
                         (row["id"],),
                     )
                 message = "Google no longer accepts this connection. Connect again."
@@ -221,7 +223,7 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
 # --- Reading -----------------------------------------------------------------------------
 
 
-def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
+def list_by_channel(conn: Connection) -> list[dict]:
     """Every active channel with a YouTube account, with its top terms and each video's.
 
     `videos` maps a video's ViewFlare ID to its terms, most views first. Reads the
@@ -230,7 +232,7 @@ def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
     channels: dict[int, dict] = {}
     rows = conn.execute(
         "SELECT channels.id AS channel_id, channels.name, accounts.id AS account_id, "
-        "g.account_id IS NOT NULL AS connected, coalesce(g.needs_reconnect, 0) AS reconnect, "
+        "g.account_id IS NOT NULL AS connected, coalesce(g.needs_reconnect, false) AS reconnect, "
         "s.synced_at, s.error FROM accounts "
         "JOIN channels ON channels.id = accounts.channel_id "
         "LEFT JOIN google_connections g ON g.account_id = accounts.id "
@@ -260,10 +262,10 @@ def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
         account_id = channel.pop("_account")
         by_video: dict[str, list[dict]] = {}
         for row in conn.execute(
-            "SELECT coalesce(videos.id, '') AS video_id, t.term, t.views "
+            "SELECT coalesce(videos.id::text, '') AS video_id, t.term, t.views "
             "FROM search_terms t LEFT JOIN videos ON videos.account_id = t.account_id "
             "AND videos.platform_id = t.video_platform_id AND videos.removed_at IS NULL "
-            "WHERE t.account_id = ? AND (t.video_platform_id = '' OR videos.id IS NOT NULL) "
+            "WHERE t.account_id = %s AND (t.video_platform_id = '' OR videos.id IS NOT NULL) "
             "ORDER BY t.views DESC, t.term",
             (account_id,),
         ):

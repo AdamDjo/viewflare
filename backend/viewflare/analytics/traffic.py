@@ -12,7 +12,6 @@ the hourly refresh (the rest follow at the next syncs).
 from __future__ import annotations
 
 import logging
-import sqlite3
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
@@ -20,7 +19,7 @@ from viewflare.analytics import studio
 from viewflare.content import history
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, Row, lock, transaction
 from viewflare.core.vault import VaultError
 from viewflare.platforms import google
 
@@ -122,29 +121,32 @@ def fetch(token: str, start_date: str, end_date: str, video: str | None) -> list
     return found
 
 
-def _store(conn: sqlite3.Connection, account_id: int, video: str, rows: list) -> None:
+def _store(conn: Connection, account_id: int, video: str, rows: list) -> None:
     """Replace the split of a video (or the channel). An empty answer keeps the stored
     split: Google sometimes answers nothing for a while, and that must not erase it."""
     with transaction(conn):
+        lock(conn, f"traffic:{account_id}")  # a manual and a scheduled sync may overlap
         if rows:
             conn.execute(
-                "DELETE FROM traffic_views WHERE account_id = ? AND video_platform_id = ?",
+                "DELETE FROM traffic_views WHERE account_id = %s AND video_platform_id = %s",
                 (account_id, video),
             )
             conn.executemany(
                 "INSERT INTO traffic_views (account_id, video_platform_id, source, views) "
-                "VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET views = views + excluded.views",
+                "VALUES (%s, %s, %s, %s) "
+                "ON CONFLICT (account_id, video_platform_id, source) "
+                "DO UPDATE SET views = traffic_views.views + excluded.views",
                 [(account_id, video, code, views) for code, views in rows],
             )
         conn.execute(
             "INSERT INTO traffic_fetches (account_id, video_platform_id, fetched_at) "
-            "VALUES (?, ?, ?) ON CONFLICT (account_id, video_platform_id) "
+            "VALUES (%s, %s, %s) ON CONFLICT (account_id, video_platform_id) "
             "DO UPDATE SET fetched_at = excluded.fetched_at",
             (account_id, video, _iso(_now())),
         )
 
 
-def _due_videos(conn: sqlite3.Connection, account_id: int, end: str) -> list[sqlite3.Row]:
+def _due_videos(conn: Connection, account_id: int, end: str) -> list[Row]:
     """Videos to fetch now: never fetched first, then the newest; at most a batch."""
     now = _now()
     recent_before, old_before = _iso(now - studio.SYNC_EVERY), _iso(now - OLD_EVERY)
@@ -153,25 +155,25 @@ def _due_videos(conn: sqlite3.Connection, account_id: int, end: str) -> list[sql
         "SELECT videos.platform_id, videos.published_at FROM videos "
         "LEFT JOIN traffic_fetches f ON f.account_id = videos.account_id "
         "AND f.video_platform_id = videos.platform_id "
-        "WHERE videos.account_id = ? AND videos.removed_at IS NULL "
-        "AND substr(videos.published_at, 1, 10) <= ? "
+        "WHERE videos.account_id = %s AND videos.removed_at IS NULL "
+        "AND (videos.published_at AT TIME ZONE 'UTC')::date <= %s "
         "AND (f.fetched_at IS NULL "
-        "OR (videos.published_at >= ? AND f.fetched_at < ?) OR f.fetched_at < ?) "
-        "ORDER BY f.fetched_at IS NOT NULL, videos.published_at DESC LIMIT ?",
+        "OR (videos.published_at >= %s AND f.fetched_at < %s) OR f.fetched_at < %s) "
+        "ORDER BY f.fetched_at IS NOT NULL, videos.published_at DESC LIMIT %s",
         (account_id, end, young_since, recent_before, old_before, MAX_VIDEOS_PER_SYNC),
     ).fetchall()
 
 
-def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) -> None:
+def sync_account(conn: Connection, settings: Settings, account_id: int) -> None:
     """Fetch the traffic sources of one connected account. Raises google.GoogleError."""
     vault = studio._require_configured(settings)
     row = conn.execute(
-        "SELECT * FROM google_connections WHERE account_id = ?", (account_id,)
+        "SELECT * FROM google_connections WHERE account_id = %s", (account_id,)
     ).fetchone()
     if row is None:
         return
     oldest = conn.execute(
-        "SELECT min(published_at) FROM videos WHERE account_id = ? AND removed_at IS NULL",
+        "SELECT min(published_at) FROM videos WHERE account_id = %s AND removed_at IS NULL",
         (account_id,),
     ).fetchone()[0]
     if oldest is None:
@@ -200,17 +202,17 @@ def _start(published_at: str) -> str:
     return (datetime.fromisoformat(published_at[:10]) - timedelta(days=1)).date().isoformat()
 
 
-def _record(conn: sqlite3.Connection, account_id: int, error: str | None) -> None:
+def _record(conn: Connection, account_id: int, error: str | None) -> None:
     with transaction(conn):
         conn.execute(
-            "INSERT INTO traffic_syncs (account_id, synced_at, error) VALUES (?, ?, ?) "
+            "INSERT INTO traffic_syncs (account_id, synced_at, error) VALUES (%s, %s, %s) "
             "ON CONFLICT (account_id) DO UPDATE SET error = excluded.error, "
-            "synced_at = coalesce(excluded.synced_at, synced_at)",
+            "synced_at = coalesce(excluded.synced_at, traffic_syncs.synced_at)",
             (account_id, None if error else _iso(_now()), error),
         )
 
 
-def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = False) -> list[str]:
+def sync_all(conn: Connection, settings: Settings, *, force: bool = False) -> list[str]:
     """Sync every connected, active account whose channel keeps "Traffic sources" on.
 
     Returns the error messages of the accounts that failed; the others go on. Without
@@ -228,7 +230,8 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
         "FROM google_connections g JOIN accounts ON accounts.id = g.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         "LEFT JOIN traffic_syncs t ON t.account_id = g.account_id "
-        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL"
+        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+        "ORDER BY accounts.id"
     ).fetchall():
         if row["channel_id"] in off or row["needs_reconnect"]:
             continue
@@ -241,7 +244,8 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
                 with transaction(conn):
                     conn.execute(
-                        "UPDATE google_connections SET needs_reconnect = 1 WHERE account_id = ?",
+                        "UPDATE google_connections SET needs_reconnect = true WHERE "
+                        "account_id = %s",
                         (row["id"],),
                     )
                 message = "Google no longer accepts this connection. Connect again."
@@ -259,7 +263,7 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
 # --- Reading -----------------------------------------------------------------------------
 
 
-def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
+def list_by_channel(conn: Connection) -> list[dict]:
     """Every active channel with a YouTube account, with its split and each video's.
 
     `videos` maps a video's ViewFlare ID to its sources. Reads the database only.
@@ -267,7 +271,7 @@ def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
     channels: dict[int, dict] = {}
     rows = conn.execute(
         "SELECT channels.id AS channel_id, channels.name, accounts.id AS account_id, "
-        "g.account_id IS NOT NULL AS connected, coalesce(g.needs_reconnect, 0) AS reconnect, "
+        "g.account_id IS NOT NULL AS connected, coalesce(g.needs_reconnect, false) AS reconnect, "
         "t.synced_at, t.error FROM accounts "
         "JOIN channels ON channels.id = accounts.channel_id "
         "LEFT JOIN google_connections g ON g.account_id = accounts.id "
@@ -296,10 +300,11 @@ def list_by_channel(conn: sqlite3.Connection) -> list[dict]:
         account_id = channel.pop("_account")
         by_video: dict[str, list[tuple[str, int]]] = {}
         for row in conn.execute(
-            "SELECT coalesce(videos.id, '') AS video_id, t.source, t.views "
+            "SELECT coalesce(videos.id::text, '') AS video_id, t.source, t.views "
             "FROM traffic_views t LEFT JOIN videos ON videos.account_id = t.account_id "
             "AND videos.platform_id = t.video_platform_id AND videos.removed_at IS NULL "
-            "WHERE t.account_id = ? AND (t.video_platform_id = '' OR videos.id IS NOT NULL)",
+            "WHERE t.account_id = %s AND (t.video_platform_id = '' OR videos.id IS NOT NULL) "
+            "ORDER BY t.video_platform_id, t.source",
             (account_id,),
         ):
             by_video.setdefault(str(row["video_id"]), []).append((row["source"], row["views"]))
@@ -322,7 +327,7 @@ def _rate(impressions: int, clicks: float) -> dict:
 
 
 def reach_by_source(
-    conn: sqlite3.Connection,
+    conn: Connection,
     *,
     channel_id: int | None = None,
     video_id: int | None = None,
@@ -338,12 +343,12 @@ def reach_by_source(
     """
     if (channel_id is None) == (video_id is None):
         raise ValueError("Give a channel or a video.")
-    where = ["videos.id = ?" if video_id is not None else "accounts.channel_id = ?"]
+    where = ["videos.id = %s" if video_id is not None else "accounts.channel_id = %s"]
     where.append("accounts.platform = 'youtube'")
     values: list = [video_id if video_id is not None else channel_id]
     for day, operator in ((start, ">="), (end, "<=")):
         if day:
-            where.append(f"r.day {operator} ?")
+            where.append(f"r.day {operator} %s")
             values.append(day.replace("-", ""))  # stored as the report writes it
     groups: dict[str, dict[str, list]] = {"long": {}, "shorts": {}, "unknown": {}}
     for row in conn.execute(
@@ -353,7 +358,8 @@ def reach_by_source(
         "LEFT JOIN videos ON videos.account_id = r.account_id "
         "AND videos.platform_id = r.video_platform_id "
         f"WHERE accounts.archived_at IS NULL AND {' AND '.join(where)} "
-        "GROUP BY videos.format, videos.duration_seconds, r.source",
+        "GROUP BY videos.format, videos.duration_seconds, r.source "
+        "ORDER BY videos.format NULLS FIRST, videos.duration_seconds NULLS FIRST, r.source",
         values,
     ):
         short = history.is_short(row["format"], row["duration_seconds"])

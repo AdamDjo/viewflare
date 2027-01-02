@@ -20,7 +20,7 @@ def router(ctx: Context) -> APIRouter:
     @api.get("/tiktok", dependencies=[Depends(ctx.same_site_only)])
     def tiktok_status() -> dict:
         """Whether the app keys are set, the redirect URI to register, and each account."""
-        with open_db(settings.db_path) as conn:
+        with open_db(settings.database_url) as conn:
             return {
                 "configured": tiktok.configured(settings),
                 "redirect_uri": settings.tiktok_redirect_uri,
@@ -28,7 +28,7 @@ def router(ctx: Context) -> APIRouter:
             }
 
     def _begin(channel_id: int | None) -> dict[str, str]:
-        with open_db(settings.db_path) as conn:
+        with open_db(settings.database_url) as conn:
             try:
                 return {"url": tiktok.begin_connect(conn, settings, channel_id)}
             except tiktok.ConnectError as exc:
@@ -54,7 +54,7 @@ def router(ctx: Context) -> APIRouter:
         """Where TikTok sends the browser back. Always ends on Settings with a fixed outcome
         word, so no text from the address ever reaches the page."""
         channel = ""
-        with open_db(settings.db_path) as conn:
+        with open_db(settings.database_url) as conn:
             if error or not code or not state:
                 if state:
                     tiktok.cancel_connect(conn, state)
@@ -71,13 +71,13 @@ def router(ctx: Context) -> APIRouter:
         return RedirectResponse(f"/#/settings?tiktok={outcome}{channel}", status_code=303)
 
     def _first_sync(account_id: int) -> None:
-        with open_db(settings.db_path) as conn:
+        with open_db(settings.database_url) as conn:
             tiktok.sync_all(conn, settings, account_id)  # errors are kept on the account
 
     @api.delete("/accounts/{account_id}/tiktok", dependencies=[Depends(ctx.same_site_only)])
     def tiktok_disconnect(account_id: int) -> dict[str, bool]:
         """Forget a TikTok sign-in. The videos and their history stay."""
-        with open_db(settings.db_path) as conn:
+        with open_db(settings.database_url) as conn:
             if not switch.network_on(conn, "tiktok"):  # disconnecting tells TikTok
                 detail = {"field": None, "message": "TikTok is turned off in Settings."}
                 raise HTTPException(status_code=409, detail=detail)

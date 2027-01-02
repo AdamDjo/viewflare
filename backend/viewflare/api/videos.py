@@ -27,7 +27,7 @@ def router(ctx: Context) -> APIRouter:
 
         Reads the database only: it never spends API quota.
         """
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             return video_list.list_videos(
                 conn, query, scheduler.auto_refresh_status(conn, ctx.settings)
             )
@@ -38,7 +38,7 @@ def router(ctx: Context) -> APIRouter:
 
         Reads the database only: it never calls Google.
         """
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             return traffic.reach_by_source(conn, video_id=video_id)
 
     @api.get("/calendar")
@@ -54,13 +54,13 @@ def router(ctx: Context) -> APIRouter:
         """
         if not timedelta(0) < end - start <= timedelta(days=62):
             raise bad_request("end", "Ask for two months at most.")
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             return releases.build(conn, start, end, channel_id, network)
 
     @api.post("/videos/refresh")
     def refresh_videos() -> dict:
         """Fetch every video's public stats from YouTube now, then list the newest."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             if switch.network_on(conn, "youtube"):
                 api_key = ctx.current(conn).youtube_api_key
                 if not api_key:

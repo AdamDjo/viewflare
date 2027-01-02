@@ -6,13 +6,12 @@ per video, thins the old ones, then recomputes the figures the Videos table show
 
 from __future__ import annotations
 
-import sqlite3
 from bisect import bisect_left
 from collections import defaultdict
 from datetime import datetime
 from statistics import quantiles
 
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, transaction
 
 HOUR = 3600
 DAY = 24 * HOUR
@@ -63,31 +62,35 @@ def is_short(video_format: str | None, duration: int | None) -> bool | None:
     return None if duration is None else duration <= SHORT_MAX_SECONDS
 
 
-def record_snapshots(conn: sqlite3.Connection, account_id: int, taken_at: int) -> None:
+def record_snapshots(conn: Connection, account_id: int, taken_at: int) -> None:
     """Store the current counters of an account's listed videos. Runs in the caller's
     transaction."""
     conn.execute(
-        "INSERT OR REPLACE INTO video_snapshots "
+        "INSERT INTO video_snapshots "
         "(video_id, taken_at, views, likes, comments, reach, shares, saves, avg_watch_seconds) "
-        "SELECT id, ?, views, likes, comments, reach, shares, saves, avg_watch_seconds FROM videos "
-        "WHERE account_id = ? AND removed_at IS NULL",
+        "SELECT id, %s::bigint, views, likes, comments, reach, shares, saves, avg_watch_seconds "
+        "FROM videos WHERE account_id = %s AND removed_at IS NULL "
+        "ON CONFLICT (video_id, taken_at) DO UPDATE SET views = excluded.views, "
+        "likes = excluded.likes, comments = excluded.comments, reach = excluded.reach, "
+        "shares = excluded.shares, saves = excluded.saves, "
+        "avg_watch_seconds = excluded.avg_watch_seconds",
         (taken_at, account_id),
     )
 
 
-def thin_snapshots(conn: sqlite3.Connection, account_id: int, now: int) -> None:
+def thin_snapshots(conn: Connection, account_id: int, now: int) -> None:
     """Keep one snapshot a day for what is older than a week and past a video's first week."""
     conn.execute(
         "DELETE FROM video_snapshots WHERE video_id IN "
-        "(SELECT id FROM videos WHERE account_id = :account) "
-        "AND taken_at < :now - :detail "
-        "AND taken_at > (SELECT CAST(strftime('%s', published_at) AS INTEGER) + :detail "
+        "(SELECT id FROM videos WHERE account_id = %(account)s) "
+        "AND taken_at < %(now)s - %(detail)s "
+        "AND taken_at > (SELECT floor(extract(epoch FROM published_at))::bigint + %(detail)s "
         "FROM videos WHERE videos.id = video_snapshots.video_id) "
         "AND EXISTS (SELECT 1 FROM video_snapshots AS later "
         "WHERE later.video_id = video_snapshots.video_id "
         "AND later.taken_at > video_snapshots.taken_at "
         # A range on taken_at, so the index stops at the end of the day.
-        "AND later.taken_at < (video_snapshots.taken_at / :day + 1) * :day)",
+        "AND later.taken_at < (video_snapshots.taken_at / %(day)s + 1) * %(day)s)",
         {"account": account_id, "now": now, "detail": FULL_DETAIL, "day": DAY},
     )
 
@@ -149,7 +152,7 @@ def stands_out(score: float, low: float | None, high: float | None) -> int:
     return -1 if score <= SLOW_SHARE and (low is None or score < low) else 0
 
 
-def update_metrics(conn: sqlite3.Connection, account_id: int, now: int) -> None:
+def update_metrics(conn: Connection, account_id: int, now: int) -> None:
     """Recompute each listed video's 24-hour gain, rising flag and score from its history.
 
     Everything is computed before writing, so the database is locked only briefly.
@@ -158,7 +161,7 @@ def update_metrics(conn: sqlite3.Connection, account_id: int, now: int) -> None:
         row["id"]: (epoch(row["published_at"]), is_short(row["format"], row["duration_seconds"]))
         for row in conn.execute(
             "SELECT id, published_at, format, duration_seconds FROM videos "
-            "WHERE account_id = ? AND removed_at IS NULL",
+            "WHERE account_id = %s AND removed_at IS NULL ORDER BY id",
             (account_id,),
         )
     }
@@ -166,7 +169,7 @@ def update_metrics(conn: sqlite3.Connection, account_id: int, now: int) -> None:
     for row in conn.execute(
         "SELECT video_snapshots.video_id, taken_at, video_snapshots.views FROM video_snapshots "
         "JOIN videos ON videos.id = video_snapshots.video_id "
-        "WHERE videos.account_id = ? AND videos.removed_at IS NULL "
+        "WHERE videos.account_id = %s AND videos.removed_at IS NULL "
         "AND video_snapshots.views IS NOT NULL "
         "ORDER BY video_snapshots.video_id, taken_at",
         (account_id,),
@@ -210,7 +213,7 @@ def update_metrics(conn: sqlite3.Connection, account_id: int, now: int) -> None:
         results.append((gained, is_rising(age, views, gained), score, peers, low, high, video_id))
     with transaction(conn):
         conn.executemany(
-            "UPDATE videos SET views_24h = ?, rising = ?, score = ?, score_peers = ?, "
-            "score_low = ?, score_high = ? WHERE id = ?",
+            "UPDATE videos SET views_24h = %s, rising = %s, score = %s, score_peers = %s, "
+            "score_low = %s, score_high = %s WHERE id = %s",
             results,
         )

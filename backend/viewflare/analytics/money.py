@@ -13,13 +13,12 @@ from __future__ import annotations
 
 import logging
 import math
-import sqlite3
 from datetime import UTC, date, datetime, timedelta
 
 from viewflare.analytics import channel_analytics, partner, studio, verdict
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, Row, lock, transaction
 from viewflare.core.vault import VaultError
 from viewflare.platforms import google
 
@@ -47,7 +46,7 @@ def _iso(moment: datetime) -> str:
 
 
 def _marks(values: list) -> str:
-    return ", ".join("?" * len(values))
+    return ", ".join(["%s"] * len(values))
 
 
 # --- Fetching ----------------------------------------------------------------------------
@@ -116,21 +115,21 @@ def _not_a_partner(exc: google.GoogleError) -> bool:
     return exc.status == 403 and "forbidden" in str(exc).lower()
 
 
-def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) -> str | None:
+def sync_account(conn: Connection, settings: Settings, account_id: int) -> str | None:
     """Fetch the Partner Program figures and, where allowed, the revenue of one connected
     account. Returns what failed, without any figure."""
     vault = studio._require_configured(settings)
     row = conn.execute(
-        "SELECT * FROM google_connections WHERE account_id = ?", (account_id,)
+        "SELECT * FROM google_connections WHERE account_id = %s", (account_id,)
     ).fetchone()
     if row is None:
         return None
     wanted = conn.execute(
-        "SELECT 1 FROM revenue_access WHERE account_id = ?", (account_id,)
+        "SELECT 1 FROM revenue_access WHERE account_id = %s", (account_id,)
     ).fetchone()
     with transaction(conn):
         conn.execute(
-            "INSERT INTO money_syncs (account_id, tried_at) VALUES (?, ?) "
+            "INSERT INTO money_syncs (account_id, tried_at) VALUES (%s, %s) "
             "ON CONFLICT (account_id) DO UPDATE SET tried_at = excluded.tried_at",
             (account_id, _iso(_now())),
         )
@@ -150,25 +149,25 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
         log.warning("Watch hours failed (%s)", exc.status)
         with transaction(conn):
             conn.execute(
-                "UPDATE money_syncs SET watch_error = ? WHERE account_id = ?",
+                "UPDATE money_syncs SET watch_error = %s WHERE account_id = %s",
                 (failed, account_id),
             )
     else:
         with transaction(conn):
             conn.execute(
-                "UPDATE money_syncs SET watch_minutes = ?, short_views = ?, watch_error = NULL "
-                "WHERE account_id = ?",
+                "UPDATE money_syncs SET watch_minutes = %s, short_views = %s, watch_error = NULL "
+                "WHERE account_id = %s",
                 (minutes, shorts, account_id),
             )
 
     if not wanted or not google.has_revenue_scope(row["scope"]):
         return failed
-    refused = 0
+    refused = False
     try:
         start = (end - timedelta(days=REVENUE_DAYS - 1)).isoformat()
         found = fetch_revenue(token, start, end.isoformat())
     except google.GoogleError as exc:
-        refused = int(_not_a_partner(exc))
+        refused = _not_a_partner(exc)
         if refused:  # a state of the channel, not a failed refresh
             error = "Google refused revenue: is the channel in the Partner Program?"
         else:
@@ -177,25 +176,28 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
         # No row is no answer, never zero: what was stored stays.
         error = None if found else "Google has sent no revenue yet."
         with transaction(conn):
+            lock(conn, f"revenue_days:{account_id}")
             conn.executemany(
-                "DELETE FROM revenue_days WHERE account_id = ? AND day = ?",
+                "DELETE FROM revenue_days WHERE account_id = %s AND day = %s",
                 [(account_id, day) for day in {day for day, _, _ in found}],
             )
             conn.executemany(
-                "INSERT OR REPLACE INTO revenue_days "
-                "(account_id, day, format, revenue, currency) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO revenue_days "
+                "(account_id, day, format, revenue, currency) VALUES (%s, %s, %s, %s, %s) "
+                "ON CONFLICT (account_id, day, format) DO UPDATE SET "
+                "revenue = excluded.revenue, currency = excluded.currency",
                 [(account_id, *entry, CURRENCY) for entry in found],
             )
     with transaction(conn):
         conn.execute(
-            "UPDATE money_syncs SET revenue_error = ?, refused = ? WHERE account_id = ?",
+            "UPDATE money_syncs SET revenue_error = %s, refused = %s WHERE account_id = %s",
             (error, refused, account_id),
         )
     return failed
 
 
 def sync_all(
-    conn: sqlite3.Connection,
+    conn: Connection,
     settings: Settings,
     *,
     force: bool = False,
@@ -217,7 +219,8 @@ def sync_all(
         "FROM google_connections g JOIN accounts ON accounts.id = g.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         "LEFT JOIN money_syncs s ON s.account_id = g.account_id "
-        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL"
+        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+        "ORDER BY accounts.id"
     ).fetchall():
         if row["channel_id"] in off or row["needs_reconnect"]:
             continue
@@ -259,7 +262,7 @@ def _amount(field: str, text: str) -> float:
 
 
 def set_rpm(
-    conn: sqlite3.Connection, channel_id: int, currency: str, ranges: dict[str, tuple[str, str]]
+    conn: Connection, channel_id: int, currency: str, ranges: dict[str, tuple[str, str]]
 ) -> None:
     """Replace the typed ranges of a channel; a format with both ends empty has none."""
     if currency not in CURRENCIES:
@@ -275,17 +278,18 @@ def set_rpm(
             raise RpmError(f"{kind}_high", "Below the low value.")
         rows.append((channel_id, kind, low_value, high_value, currency))
     with transaction(conn):
-        conn.execute("DELETE FROM channel_rpm WHERE channel_id = ?", (channel_id,))
+        lock(conn, f"channel_rpm:{channel_id}")
+        conn.execute("DELETE FROM channel_rpm WHERE channel_id = %s", (channel_id,))
         conn.executemany(
             "INSERT INTO channel_rpm (channel_id, format, low, high, currency) "
-            "VALUES (?, ?, ?, ?, ?)",
+            "VALUES (%s, %s, %s, %s, %s)",
             rows,
         )
 
 
-def typed_rpm(conn: sqlite3.Connection, channel_id: int) -> dict:
+def typed_rpm(conn: Connection, channel_id: int) -> dict:
     rows = conn.execute(
-        "SELECT format, low, high, currency FROM channel_rpm WHERE channel_id = ?", (channel_id,)
+        "SELECT format, low, high, currency FROM channel_rpm WHERE channel_id = %s", (channel_id,)
     ).fetchall()
     return {
         "currency": rows[0]["currency"] if rows else CURRENCY,
@@ -297,30 +301,30 @@ def typed_rpm(conn: sqlite3.Connection, channel_id: int) -> dict:
 # --- Figures -----------------------------------------------------------------------------
 
 
-def _accounts(conn: sqlite3.Connection, channel_id: int) -> list[int]:
+def _accounts(conn: Connection, channel_id: int) -> list[int]:
     return [
         row["id"]
         for row in conn.execute(
-            "SELECT id FROM accounts WHERE channel_id = ? AND platform = 'youtube' "
+            "SELECT id FROM accounts WHERE channel_id = %s AND platform = 'youtube' "
             "AND platform_id IS NOT NULL AND archived_at IS NULL ORDER BY id",
             (channel_id,),
         )
     ]
 
 
-def _views(conn: sqlite3.Connection, accounts: list[int], start: str, end: str) -> dict[str, int]:
+def _views(conn: Connection, accounts: list[int], start: str, end: str) -> dict[str, int]:
     return {
         row[0]: row[1]
         for row in conn.execute(
             "SELECT format, SUM(views) FROM channel_analytics_days "
-            f"WHERE account_id IN ({_marks(accounts)}) AND day BETWEEN ? AND ? GROUP BY format",
+            f"WHERE account_id IN ({_marks(accounts)}) AND day BETWEEN %s AND %s GROUP BY format",
             [*accounts, start, end],
         )
         if row[1] is not None
     }
 
 
-def _revenue_span(conn: sqlite3.Connection, accounts: list[int]) -> tuple[str, str] | None:
+def _revenue_span(conn: Connection, accounts: list[int]) -> tuple[str, str] | None:
     """The first and last day every one of these accounts has revenue for."""
     rows = conn.execute(
         "SELECT MIN(day), MAX(day) FROM revenue_days "
@@ -332,18 +336,18 @@ def _revenue_span(conn: sqlite3.Connection, accounts: list[int]) -> tuple[str, s
     return max(row[0] for row in rows), min(row[1] for row in rows)
 
 
-def _revenue(conn: sqlite3.Connection, accounts: list[int], start: str, end: str) -> dict:
+def _revenue(conn: Connection, accounts: list[int], start: str, end: str) -> dict:
     return {
         row[0]: row[1]
         for row in conn.execute(
             "SELECT format, SUM(revenue) FROM revenue_days "
-            f"WHERE account_id IN ({_marks(accounts)}) AND day BETWEEN ? AND ? GROUP BY format",
+            f"WHERE account_id IN ({_marks(accounts)}) AND day BETWEEN %s AND %s GROUP BY format",
             [*accounts, start, end],
         )
     }
 
 
-def _lenders(conn: sqlite3.Connection) -> list[dict]:
+def _lenders(conn: Connection) -> list[dict]:
     """Channels whose real revenue can give an RPM to others: per format, the lowest and
     highest weekly RPM of weeks with enough views, from at least `verdict.MIN_WEEKS` of them.
     A channel that is off is left out of comparisons between channels."""
@@ -395,9 +399,7 @@ def _line(kind: str, views: int, **values) -> dict:
     } | values
 
 
-def _real_lines(
-    conn: sqlite3.Connection, accounts: list[int], since: str, until: str
-) -> list[dict]:
+def _real_lines(conn: Connection, accounts: list[int], since: str, until: str) -> list[dict]:
     earned = _revenue(conn, accounts, since, until)
     views = _views(conn, accounts, since, until)
 
@@ -475,7 +477,7 @@ def _total(lines: list[dict]) -> dict | None:
     }
 
 
-def _access(conn: sqlite3.Connection, accounts: list[int]) -> tuple[str, str | None, bool]:
+def _access(conn: Connection, accounts: list[int]) -> tuple[str, str | None, bool]:
     """Whether real revenue is turned on ('none' to connect first, 'off', 'on' or 'lost'),
     what Google said at the last try, and whether it refused."""
     if not accounts:
@@ -484,7 +486,7 @@ def _access(conn: sqlite3.Connection, accounts: list[int]) -> tuple[str, str | N
         "SELECT g.scope, g.needs_reconnect, r.account_id AS wanted, s.revenue_error, s.refused "
         "FROM google_connections g "
         "LEFT JOIN revenue_access r ON r.account_id = g.account_id "
-        "LEFT JOIN money_syncs s ON s.account_id = g.account_id WHERE g.account_id = ?",
+        "LEFT JOIN money_syncs s ON s.account_id = g.account_id WHERE g.account_id = %s",
         (accounts[0],),
     ).fetchone()
     if row is None:
@@ -497,8 +499,8 @@ def _access(conn: sqlite3.Connection, accounts: list[int]) -> tuple[str, str | N
 
 
 def _card(
-    conn: sqlite3.Connection,
-    channel: sqlite3.Row,
+    conn: Connection,
+    channel: Row,
     days: int,
     lenders: list[dict],
     off: bool,
@@ -563,7 +565,7 @@ def _card(
     return card
 
 
-def _revenue_earned(conn: sqlite3.Connection, accounts: list[int]) -> bool:
+def _revenue_earned(conn: Connection, accounts: list[int]) -> bool:
     return (
         conn.execute(
             "SELECT 1 FROM revenue_days "
@@ -575,7 +577,7 @@ def _revenue_earned(conn: sqlite3.Connection, accounts: list[int]) -> bool:
 
 
 def build(
-    conn: sqlite3.Connection, days: int, channel_id: int | None = None, today: date | None = None
+    conn: Connection, days: int, channel_id: int | None = None, today: date | None = None
 ) -> list[dict]:
     """The money figures of one channel, or of every one that is on and keeps "Money", in the
     order they were made. No figure is ever added across channels."""
@@ -584,8 +586,8 @@ def build(
     lenders = _lenders(conn)
     channels = conn.execute(
         "SELECT id, name, avatar_url FROM channels WHERE archived_at IS NULL "
-        "AND (?1 IS NULL OR id = ?1) ORDER BY id",
-        (channel_id,),
+        "AND (%s::bigint IS NULL OR id = %s) ORDER BY id",
+        (channel_id, channel_id),
     ).fetchall()
     cards = [_card(conn, c, days, lenders, c["id"] in off, today) for c in channels]
     if channel_id is not None:

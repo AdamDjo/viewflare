@@ -1,5 +1,6 @@
 """Rename, move, archive and restore: the account row and its history never change."""
 
+import database
 from fastapi.testclient import TestClient
 
 from viewflare.app import create_app
@@ -8,7 +9,7 @@ from viewflare.core.db import connect
 
 
 def make_client(tmp_path) -> TestClient:
-    app = create_app(Settings(db_path=tmp_path / "viewflare.db"))
+    app = create_app(Settings(database_url=database.URL, data_dir=tmp_path))
     return TestClient(app, base_url="http://localhost")
 
 
@@ -22,7 +23,7 @@ def add_channel(client: TestClient, name: str, tiktok: str) -> dict:
 
 def account_rows(tmp_path) -> list[tuple]:
     """Each account's identity: what statistics will be keyed on."""
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     rows = conn.execute(
         "SELECT id, platform, platform_id, handle, created_at FROM accounts ORDER BY id"
     ).fetchall()
@@ -118,7 +119,7 @@ def test_archive_and_restore_account(tmp_path):
 def test_archive_twice_keeps_the_first_date(tmp_path):
     with make_client(tmp_path) as client:
         channel = add_channel(client, "Lore", "lore")
-        conn = connect(tmp_path / "viewflare.db")
+        conn = connect(database.URL)
         conn.execute("UPDATE channels SET archived_at = '2026-01-01 00:00:00'")
         conn.commit()
         conn.close()
@@ -155,11 +156,11 @@ def test_account_of_archived_channel_still_cannot_join_another(tmp_path):
 
 def test_adding_an_archived_orphan_account_restores_it(tmp_path):
     with make_client(tmp_path) as client:
-        conn = connect(tmp_path / "viewflare.db")
+        conn = connect(database.URL)
         account_id = conn.execute(
             "INSERT INTO accounts (platform, handle, archived_at) "
-            "VALUES ('tiktok', '@lore', datetime('now'))"
-        ).lastrowid
+            "VALUES ('tiktok', '@lore', now()) RETURNING id"
+        ).fetchone()[0]
         conn.commit()
         conn.close()
         channel = add_channel(client, "Lore", "lore")
@@ -167,20 +168,20 @@ def test_adding_an_archived_orphan_account_restores_it(tmp_path):
 
 
 def set_unread(tmp_path, channel_id: int) -> None:
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         conn.execute(
             "UPDATE channels SET emails_unread = 4, emails_checked_at = '2026-12-06T10:00:00Z' "
-            "WHERE id = ?",
+            "WHERE id = %s",
             (channel_id,),
         )
     conn.close()
 
 
 def unread_columns(tmp_path, channel_id: int) -> tuple:
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     row = conn.execute(
-        "SELECT emails_unread, emails_checked_at FROM channels WHERE id = ?", (channel_id,)
+        "SELECT emails_unread, emails_checked_at FROM channels WHERE id = %s", (channel_id,)
     ).fetchone()
     conn.close()
     return tuple(row)
@@ -235,10 +236,10 @@ def test_email_suggestion_comes_from_the_description(tmp_path):
     with make_client(tmp_path) as client:
         channel = add_channel(client, "Lore", "lore")
         assert client.get("/api/channels").json()[0]["email_suggestion"] is None
-        conn = connect(tmp_path / "viewflare.db")
-        with conn:
+        conn = connect(database.URL)
+        with conn.transaction():
             conn.execute(
-                "UPDATE channels SET description = ? WHERE id = ?",
+                "UPDATE channels SET description = %s WHERE id = %s",
                 ("WoW stories. Business: (contact@lore.example.com), or hi@x.io", channel["id"]),
             )
         conn.close()

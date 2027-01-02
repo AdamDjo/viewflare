@@ -8,6 +8,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
+import database
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
@@ -109,7 +110,8 @@ def fake(monkeypatch) -> FakeTikTok:
 @pytest.fixture
 def settings(tmp_path) -> Settings:
     return Settings(
-        db_path=tmp_path / "viewflare.db",
+        database_url=database.URL,
+        data_dir=tmp_path,
         secret_key=Fernet.generate_key().decode(),
         tiktok_client_key="app-key",
         tiktok_client_secret=SECRET,
@@ -125,17 +127,19 @@ def client(settings):
 
 @pytest.fixture
 def conn(client, settings):
-    conn = connect(settings.db_path)
+    conn = connect(settings.database_url)
     yield conn
     conn.close()
 
 
 def channel_with(conn, name: str = "A", handle: str | None = "@studio") -> int:
-    with conn:
-        channel = conn.execute("INSERT INTO channels (name) VALUES (?)", (name,)).lastrowid
+    with conn.transaction():
+        channel = conn.execute(
+            "INSERT INTO channels (name) VALUES (%s) RETURNING id", (name,)
+        ).fetchone()[0]
         if handle:
             conn.execute(
-                "INSERT INTO accounts (channel_id, platform, handle) VALUES (?, 'tiktok', ?)",
+                "INSERT INTO accounts (channel_id, platform, handle) VALUES (%s, 'tiktok', %s)",
                 (channel, handle),
             )
     return channel
@@ -177,7 +181,7 @@ def status(client) -> dict:
 
 
 def expire_access(conn) -> None:
-    with conn:
+    with conn.transaction():
         conn.execute("UPDATE tiktok_connections SET access_expires_at = 0")
 
 
@@ -231,7 +235,7 @@ def test_an_unknown_or_replayed_state_is_refused(client, conn, fake):
 
 def test_an_old_state_is_refused(client, conn, fake):
     state = start(client, channel_with(conn))["state"]
-    with conn:
+    with conn.transaction():
         conn.execute("UPDATE tiktok_oauth_states SET created_at = created_at - 3600")
     assert back(client, state) == "/#/settings?tiktok=expired"
     assert fake.calls == []
@@ -325,7 +329,7 @@ def test_a_refused_renewal_asks_to_connect_again(client, conn, fake, settings):
 
 def test_an_expired_refresh_token_is_not_even_sent(client, conn, fake, settings):
     sign_in(client, channel_with(conn))
-    with conn:
+    with conn.transaction():
         conn.execute("UPDATE tiktok_connections SET access_expires_at = 0, refresh_expires_at = 0")
     calls = len(fake.calls)
     assert tiktok.sync_all(conn, settings) == [tiktok.RECONNECT]
@@ -365,7 +369,7 @@ def test_one_failing_account_does_not_stop_the_others(client, conn, fake, settin
     sign_in(client, channel_with(conn))
     fake.user = {"union_id": "u-2", "username": "second", "display_name": "Second"}
     sign_in(client)
-    with conn:
+    with conn.transaction():
         conn.execute("UPDATE tiktok_connections SET access_token = 'broken' WHERE account_id = 1")
         conn.execute("UPDATE tiktok_connections SET synced_at = NULL WHERE account_id = 2")
     assert tiktok.sync_all(conn, settings) == [tiktok.RECONNECT]
@@ -389,9 +393,9 @@ def test_the_switches_of_a_channel_apply(client, conn, fake, settings):
 
 def test_the_hourly_job_needs_no_youtube_key(client, conn, fake, settings):
     sign_in(client, channel_with(conn))
-    with conn:
+    with conn.transaction():
         conn.execute("UPDATE tiktok_connections SET synced_at = NULL")
-    scheduler.AutoRefresh(settings.db_path, "", settings).tick()
+    scheduler.AutoRefresh(settings.database_url, "", settings).tick()
     assert status(client)["synced_at"]
     assert rows(conn, "SELECT ok FROM job_runs WHERE job = 'tiktok'") == [{"ok": 1}]
     assert not tiktok.is_due(conn, settings, datetime.now(UTC))
@@ -424,12 +428,12 @@ def test_disconnect_renews_an_expired_token_to_revoke_it(client, conn, fake):
 def test_without_app_keys_nothing_calls_tiktok(fake, settings, missing):
     without = dataclasses.replace(settings, **{missing: ""})
     with TestClient(create_app(without), base_url="http://localhost") as client:
-        conn = connect(without.db_path)
+        conn = connect(without.database_url)
         channel = channel_with(conn)
         assert client.get("/api/tiktok").json()["configured"] is False
         assert client.post(f"/api/channels/{channel}/tiktok/connect").status_code == 400
         assert back(client, "made-up") == "/#/settings?tiktok=failed"
-        scheduler.AutoRefresh(without.db_path, "", without).tick()
+        scheduler.AutoRefresh(without.database_url, "", without).tick()
         conn.close()
     assert fake.calls == []
 
@@ -487,15 +491,16 @@ def test_the_keys_come_from_the_environment():
 
 
 def test_tiktok_videos_change_nothing_on_the_existing_pages(client, conn, fake, settings):
-    with conn:
+    with conn.transaction():
         channel = add_channel(conn, "A")
         conn.execute(
-            "INSERT INTO accounts (channel_id, platform, handle) VALUES (?, 'tiktok', ?)",
+            "INSERT INTO accounts (channel_id, platform, handle) VALUES (%s, 'tiktok', %s)",
             (channel, "@studio"),
         )
         # A finished YouTube run, so no answer depends on the time of the question.
         conn.execute(
-            "INSERT INTO job_runs (job, started_at, finished_at, ok) VALUES ('videos', ?, ?, 1)",
+            "INSERT INTO job_runs (job, started_at, finished_at, ok) "
+            "VALUES ('videos', %s, %s, true)",
             (iso(NOW), iso(NOW)),
         )
 

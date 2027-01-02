@@ -18,13 +18,13 @@ def router(ctx: Context) -> APIRouter:
 
     @api.get("/channels/{channel_id}/rpm")
     def get_rpm(channel_id: int) -> dict:
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             records.require(conn, channel_id)
             return money.typed_rpm(conn, channel_id)
 
     @api.put("/channels/{channel_id}/rpm", dependencies=[Depends(ctx.same_site_only)])
     def put_rpm(channel_id: int, update: RpmUpdate) -> dict:
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             records.require(conn, channel_id)
             ranges = {
                 kind: (value.low, value.high)

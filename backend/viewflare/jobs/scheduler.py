@@ -8,7 +8,6 @@ again before the hour is over.
 from __future__ import annotations
 
 import logging
-import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,7 +17,7 @@ from viewflare.channels import connections, instagram, tiktok
 from viewflare.content import videos
 from viewflare.core import switch
 from viewflare.core.config import Settings
-from viewflare.core.db import open_db, transaction
+from viewflare.core.db import Connection, open_db, transaction
 from viewflare.inbox import comments, emails
 from viewflare.jobs import discord
 from viewflare.platforms import discord_api
@@ -37,22 +36,22 @@ def _iso(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def last_run(conn: sqlite3.Connection) -> dict | None:
+def last_run(conn: Connection) -> dict | None:
     """The latest automatic refresh. `ok` and `finished_at` are None while it runs."""
     row = conn.execute(
-        "SELECT started_at, finished_at, ok, message FROM job_runs WHERE job = ?", (JOB,)
+        "SELECT started_at, finished_at, ok, message FROM job_runs WHERE job = %s", (JOB,)
     ).fetchone()
     if row is None:
         return None
     return dict(row) | {"ok": None if row["ok"] is None else bool(row["ok"])}
 
 
-def interval(conn: sqlite3.Connection) -> timedelta:
+def interval(conn: Connection) -> timedelta:
     """An hour; longer for libraries so large that hourly runs would outspend the daily quota."""
     return max(INTERVAL, timedelta(days=1) * videos.refresh_cost(conn) / videos.REFRESH_BUDGET)
 
 
-def next_run_at(conn: sqlite3.Connection, now: datetime | None = None) -> datetime:
+def next_run_at(conn: Connection, now: datetime | None = None) -> datetime:
     """When the next automatic refresh is due, counted from the start of the last one."""
     now = now or datetime.now(UTC)
     run = last_run(conn)
@@ -64,7 +63,7 @@ def next_run_at(conn: sqlite3.Connection, now: datetime | None = None) -> dateti
     return now if due > now + wait else max(due, now)
 
 
-def auto_refresh_status(conn: sqlite3.Connection, settings: Settings) -> dict:
+def auto_refresh_status(conn: Connection, settings: Settings) -> dict:
     """Whether stats refresh on their own, how the last automatic run went, and the next one."""
     settings = connections.effective(conn, settings)
     youtube_on = switch.network_on(conn, "youtube")  # the refresh told of here is YouTube's
@@ -84,13 +83,13 @@ def auto_refresh_status(conn: sqlite3.Connection, settings: Settings) -> dict:
     }
 
 
-def mark_interrupted(conn: sqlite3.Connection) -> None:
+def mark_interrupted(conn: Connection) -> None:
     """Close a run left open by an app that stopped in the middle of it."""
     with transaction(conn):
         conn.execute(
-            "UPDATE job_runs SET finished_at = ?, ok = 0, "
+            "UPDATE job_runs SET finished_at = %s, ok = false, "
             "message = 'ViewFlare stopped before this refresh finished.' "
-            "WHERE job IN (?, ?, ?, ?, ?) AND finished_at IS NULL",
+            "WHERE job IN (%s, %s, %s, %s, %s) AND finished_at IS NULL",
             (_iso(datetime.now(UTC)), JOB, emails.JOB, discord_api.JOB, instagram.JOB, tiktok.JOB),
         )
 
@@ -104,12 +103,14 @@ def _outcome(result: videos.RefreshResult) -> tuple[bool, str]:
     return False, f"{len(result.errors)} of {total} accounts failed: {result.errors[0]}"
 
 
-def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None = None) -> bool:
+def run_once(conn: Connection, api_key: str, settings: Settings | None = None) -> bool:
     """Refresh now and record how it went. False when another refresh is already running."""
     previous = last_run(conn)
     with transaction(conn):
         conn.execute(
-            "INSERT OR REPLACE INTO job_runs (job, started_at) VALUES (?, ?)",
+            "INSERT INTO job_runs (job, started_at) VALUES (%s, %s) "
+            "ON CONFLICT (job) DO UPDATE SET started_at = excluded.started_at, "
+            "finished_at = NULL, ok = NULL, message = NULL",
             (JOB, _iso(datetime.now(UTC))),
         )
     try:
@@ -139,11 +140,11 @@ def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None =
         # Someone clicked "Refresh videos": put the record back and try again at the next tick.
         with transaction(conn):
             if previous is None:
-                conn.execute("DELETE FROM job_runs WHERE job = ?", (JOB,))
+                conn.execute("DELETE FROM job_runs WHERE job = %s", (JOB,))
             else:
                 conn.execute(
-                    "UPDATE job_runs SET started_at = ?, finished_at = ?, ok = ?, message = ? "
-                    "WHERE job = ?",
+                    "UPDATE job_runs SET started_at = %s, finished_at = %s, ok = %s, message = %s "
+                    "WHERE job = %s",
                     (*(previous[k] for k in ("started_at", "finished_at", "ok", "message")), JOB),
                 )
         return False
@@ -212,7 +213,7 @@ def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None =
             message += f" Scheduled videos failed: {schedule_errors[0]}"
     with transaction(conn):
         conn.execute(
-            "UPDATE job_runs SET finished_at = ?, ok = ?, message = ? WHERE job = ?",
+            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE job = %s",
             (_iso(datetime.now(UTC)), ok, message, JOB),
         )
     return True
@@ -221,15 +222,15 @@ def run_once(conn: sqlite3.Connection, api_key: str, settings: Settings | None =
 class AutoRefresh:
     """Runs `run_once` on a background thread whenever the hour is up."""
 
-    def __init__(self, db_path: Path, api_key: str = "", settings: Settings | None = None):
-        self.db_path = db_path
+    def __init__(self, database_url: Path, api_key: str = "", settings: Settings | None = None):
+        self.database_url = database_url
         self.api_key = api_key
         self.settings = settings
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="auto-refresh", daemon=True)
 
     def start(self) -> None:
-        with open_db(self.db_path) as conn:
+        with open_db(self.database_url) as conn:
             mark_interrupted(conn)
         self._thread.start()
 
@@ -240,7 +241,7 @@ class AutoRefresh:
 
     def tick(self) -> None:
         """Refresh if the next automatic run is due."""
-        with open_db(self.db_path) as conn:
+        with open_db(self.database_url) as conn:
             now = datetime.now(UTC)
             # Google and the mailbox may have been set up in Settings since the last tick.
             settings = connections.effective(conn, self.settings) if self.settings else None

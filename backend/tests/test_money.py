@@ -6,6 +6,7 @@ import logging
 from datetime import date, timedelta
 from urllib.parse import parse_qs, urlparse
 
+import database
 import pytest
 from test_studio import SCOPE, FakeGoogle, client, seed, settings_for, sign_in
 
@@ -31,8 +32,12 @@ class Db:
     def run(self, sql: str, *values) -> int:
         conn = connect(self.path)
         try:
-            with conn:
-                return conn.execute(sql, values).lastrowid
+            with conn.transaction():
+                returns_id = sql.startswith(
+                    ("INSERT INTO channels", "INSERT INTO accounts", "INSERT INTO videos")
+                )
+                cursor = conn.execute(sql + " RETURNING id" * returns_id, values or None)
+                return cursor.fetchone()[0] if returns_id else 0
         finally:
             conn.close()
 
@@ -44,10 +49,10 @@ class Db:
             conn.close()
 
     def channel(self, name="Lore", *, subscribers=100, scope=SCOPE) -> tuple[int, int]:
-        channel = self.run("INSERT INTO channels (name) VALUES (?)", name)
+        channel = self.run("INSERT INTO channels (name) VALUES (%s)", name)
         account = self.run(
             "INSERT INTO accounts (channel_id, platform, platform_id, subscribers) "
-            "VALUES (?, 'youtube', ?, ?)",
+            "VALUES (%s, 'youtube', %s, %s)",
             channel,
             f"UC{name}",
             subscribers,
@@ -55,7 +60,7 @@ class Db:
         if scope:
             self.run(
                 "INSERT INTO google_connections (account_id, refresh_token, scope) "
-                "VALUES (?, 'x', ?)",
+                "VALUES (%s, 'x', %s)",
                 account,
                 scope,
             )
@@ -65,7 +70,7 @@ class Db:
         for back in range(skip, days):
             self.run(
                 "INSERT INTO channel_analytics_days (account_id, day, format, views, "
-                "watch_minutes, subscribers_gained, subscribers_lost) VALUES (?,?,?,?,?,?,0)",
+                "watch_minutes, subscribers_gained, subscribers_lost) VALUES (%s,%s,%s,%s,%s,%s,0)",
                 account,
                 day(back),
                 format,
@@ -77,7 +82,7 @@ class Db:
     def revenue(self, account, days, amount, *, format="video", late=0):
         for back in range(late, days):
             self.run(
-                "INSERT INTO revenue_days VALUES (?, ?, ?, ?, 'USD')",
+                "INSERT INTO revenue_days VALUES (%s, %s, %s, %s, 'USD')",
                 account,
                 day(back),
                 format,
@@ -101,7 +106,7 @@ class Db:
 
 @pytest.fixture
 def db(client, tmp_path):
-    return Db(tmp_path / "viewflare.db")
+    return Db(database.URL)
 
 
 def lines(card: dict) -> dict:
@@ -204,7 +209,7 @@ def test_a_channel_that_is_off_lends_no_rpm(db):
     db.views(paid, 84, views=1000)
     db.revenue(paid, 84, 2.0)
     db.views(account, 28)
-    db.run("UPDATE channels SET off_at = datetime('now') WHERE id = ?", paid_channel)
+    db.run("UPDATE channels SET off_at = now() WHERE id = %s", paid_channel)
     assert lines(db.build(channel_id=channel)[0])["video"]["source"] is None
 
 
@@ -245,11 +250,11 @@ def test_a_channel_that_is_off_keeps_its_figures_without_date_and_leaves_overvie
     db.views(account, 100, minutes=1200, gained=1)
     db.run(
         "INSERT INTO money_syncs (account_id, tried_at, watch_minutes, short_views) "
-        "VALUES (?, 'x', 234000, 0)",
+        "VALUES (%s, now(), 234000, 0)",
         account,
     )
     assert db.build()[0]["partner"]["tiers"][1]["date"]
-    db.run("UPDATE channels SET off_at = datetime('now') WHERE id = ?", channel)
+    db.run("UPDATE channels SET off_at = now() WHERE id = %s", channel)
     assert db.build() == []
     (card,) = db.build(channel_id=channel)
     assert card["off"] and card["lines"]
@@ -259,7 +264,7 @@ def test_a_channel_that_is_off_keeps_its_figures_without_date_and_leaves_overvie
 def test_money_turned_off_for_a_channel(db):
     channel, account = db.channel()
     db.views(account, 28)
-    db.run("INSERT INTO channel_features VALUES (?, 'money', 0)", channel)
+    db.run("INSERT INTO channel_features VALUES (%s, 'money', false)", channel)
     assert db.build() == []
     (card,) = db.build(channel_id=channel)
     assert card["state"] == "feature_off" and card["lines"] == [] and card["partner"] is None
@@ -285,8 +290,10 @@ def progress(db, account, *, today=TODAY, forecast=True):
 
 def watched(db, account, hours, shorts=0):
     db.run(
-        "INSERT OR REPLACE INTO money_syncs (account_id, tried_at, watch_minutes, short_views) "
-        "VALUES (?, 'x', ?, ?)",
+        "INSERT INTO money_syncs (account_id, tried_at, watch_minutes, short_views) "
+        "VALUES (%s, now(), %s, %s) "
+        "ON CONFLICT (account_id) DO UPDATE SET tried_at = excluded.tried_at, "
+        "watch_minutes = excluded.watch_minutes, short_views = excluded.short_views",
         account,
         hours * 60,
         shorts,
@@ -592,7 +599,7 @@ def test_revenue_never_reaches_the_logs(db, fake, tmp_path, granted, caplog):
 
 def test_money_off_or_studio_off_asks_google_nothing(db, fake, tmp_path, granted):
     for feature in ("money", "studio_metrics"):
-        db.run("INSERT INTO channel_features VALUES (?, ?, 0)", granted, feature)
+        db.run("INSERT INTO channel_features VALUES (%s, %s, false)", granted, feature)
         fake.calls.clear()
         assert sync(db, tmp_path) == [] and fake.calls == []
         db.run("DELETE FROM channel_features")

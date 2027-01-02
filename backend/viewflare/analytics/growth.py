@@ -14,13 +14,13 @@ A figure Google did not give is None, never 0. Reads the database only.
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
 from datetime import date, timedelta
 
 from viewflare.analytics import channel_analytics, traffic, verdict
 from viewflare.content import history
 from viewflare.core import features, switch
+from viewflare.core.db import Connection, Row
 
 # A fall, or a rise, smaller than this reads as steady.
 MOVE = verdict.STEADY
@@ -89,7 +89,7 @@ def _day(day: date) -> str:
 
 
 def _marks(values: list) -> str:
-    return ", ".join("?" * len(values))
+    return ", ".join(["%s"] * len(values))
 
 
 def _kind(format: str | None, duration: int | None) -> str | None:
@@ -100,7 +100,7 @@ def _kind(format: str | None, duration: int | None) -> str | None:
     return "shorts" if short else "long"
 
 
-def _videos(conn: sqlite3.Connection, accounts: list[int]) -> list[Video]:
+def _videos(conn: Connection, accounts: list[int]) -> list[Video]:
     return [
         Video(
             id=row["id"],
@@ -117,15 +117,14 @@ def _videos(conn: sqlite3.Connection, accounts: list[int]) -> list[Video]:
             "SELECT v.id, v.title, v.platform_id, v.format, v.duration_seconds, v.published_at, "
             "v.views, v.removed_at, s.avg_view_percentage, s.subscribers_gained FROM videos v "
             "LEFT JOIN video_studio_stats s ON s.video_id = v.id "
-            f"WHERE v.account_id IN ({_marks(accounts)})",
+            f"WHERE v.account_id IN ({_marks(accounts)}) "
+            "ORDER BY v.account_id, v.published_at, v.id",
             accounts,
         )
     ]
 
 
-def _reach_window(
-    conn: sqlite3.Connection, table: str, accounts: list[int], days: int
-) -> Window | None:
+def _reach_window(conn: Connection, table: str, accounts: list[int], days: int) -> Window | None:
     """Like `channel_analytics.window`, for a reach report. It ends on the last day every
     account has a row for, so a day Google has not reported is never counted as nothing."""
     spans = conn.execute(
@@ -146,7 +145,7 @@ def _sum(values: list) -> int | float | None:
     return None if any(value is None for value in values) else sum(values)
 
 
-def _weighted(rows: list[sqlite3.Row]) -> float | None:
+def _weighted(rows: list[Row]) -> float | None:
     """The share watched (percent) over several days, each day weighted by its views."""
     known = [r for r in rows if r["avg_view_percentage"] is not None and r["views"]]
     weight = sum(r["views"] for r in known)
@@ -175,7 +174,7 @@ def _cell(
     }
 
 
-def _weeks(conn: sqlite3.Connection, accounts: list[int], window: Window, days: int) -> dict:
+def _weeks(conn: Connection, accounts: list[int], window: Window, days: int) -> dict:
     """The usual of each count for `days` days: views and net subscribers from the daily
     figures of the weeks before the period."""
     since = window.start - timedelta(days=verdict.USUAL_WEEKS * 7)
@@ -183,7 +182,7 @@ def _weeks(conn: sqlite3.Connection, accounts: list[int], window: Window, days: 
     net: dict[str, int | None] = {}
     for row in conn.execute(
         f"SELECT * FROM channel_analytics_days WHERE account_id IN ({_marks(accounts)}) "
-        "AND day >= ? AND day < ?",
+        "AND day >= %s AND day < %s",
         [*accounts, since.isoformat(), window.start.isoformat()],
     ):
         day = row["day"]
@@ -204,7 +203,7 @@ def _weeks(conn: sqlite3.Connection, accounts: list[int], window: Window, days: 
     }
 
 
-def _usual_shown(conn: sqlite3.Connection, accounts: list[int], window: Window, days: int) -> dict:
+def _usual_shown(conn: Connection, accounts: list[int], window: Window, days: int) -> dict:
     """The usual impressions of `days` days, per format."""
     since = window.start - timedelta(days=verdict.USUAL_WEEKS * 7)
     daily: dict[str, dict] = {kind: {} for kind in FORMATS}
@@ -212,7 +211,7 @@ def _usual_shown(conn: sqlite3.Connection, accounts: list[int], window: Window, 
         "SELECT r.day, r.impressions, v.format, v.duration_seconds FROM video_reach_days r "
         "LEFT JOIN videos v ON v.account_id = r.account_id AND v.platform_id = "
         f"r.video_platform_id WHERE r.account_id IN ({_marks(accounts)}) "
-        "AND r.day >= ? AND r.day < ?",
+        "AND r.day >= %s AND r.day < %s",
         [*accounts, since.strftime("%Y%m%d"), window.start.strftime("%Y%m%d")],
     ):
         kind = _kind(row["format"], row["duration_seconds"])
@@ -223,19 +222,19 @@ def _usual_shown(conn: sqlite3.Connection, accounts: list[int], window: Window, 
     return {kind: None if value is None else round(value) for kind, value in found.items()}
 
 
-def _analytics(conn: sqlite3.Connection, accounts: list[int], window: Window) -> list[dict]:
+def _analytics(conn: Connection, accounts: list[int], window: Window) -> list[dict]:
     """The rows of both periods, by period: [earlier, later]."""
     periods: list[list] = [[], []]
     for row in conn.execute(
         f"SELECT * FROM channel_analytics_days WHERE account_id IN ({_marks(accounts)}) "
-        "AND day BETWEEN ? AND ?",
+        "AND day BETWEEN %s AND %s",
         [*accounts, window.before.isoformat(), window.end.isoformat()],
     ):
         periods[window.part(row["day"])].append(row)
     return periods
 
 
-def _reach(conn: sqlite3.Connection, accounts: list[int], window: Window) -> tuple[dict, dict]:
+def _reach(conn: Connection, accounts: list[int], window: Window) -> tuple[dict, dict]:
     """Impressions and clicks: per format as [earlier, later], and per video for the later
     period."""
     totals = {kind: [[0, 0.0], [0, 0.0]] for kind in FORMATS}
@@ -244,7 +243,7 @@ def _reach(conn: sqlite3.Connection, accounts: list[int], window: Window) -> tup
         "SELECT r.day, r.video_platform_id, r.impressions, r.clicks, v.format, "
         "v.duration_seconds FROM video_reach_days r LEFT JOIN videos v "
         "ON v.account_id = r.account_id AND v.platform_id = r.video_platform_id "
-        f"WHERE r.account_id IN ({_marks(accounts)}) AND r.day BETWEEN ? AND ?",
+        f"WHERE r.account_id IN ({_marks(accounts)}) AND r.day BETWEEN %s AND %s",
         [*accounts, window.before.strftime("%Y%m%d"), window.end.strftime("%Y%m%d")],
     ):
         kind = _kind(row["format"], row["duration_seconds"])
@@ -265,7 +264,7 @@ def _rated_clicks(reach: dict | None, kind: str) -> list[float]:
 
 
 def _funnel(
-    conn: sqlite3.Connection,
+    conn: Connection,
     accounts: list[int],
     views_window: Window | None,
     reach_window: Window | None,
@@ -624,7 +623,7 @@ def _notes(views: Window | None, reach: Window | None, days: int) -> list[str]:
 
 
 def _sources(
-    conn: sqlite3.Connection,
+    conn: Connection,
     channel_id: int,
     accounts: list[int],
     videos: list[Video],
@@ -639,7 +638,8 @@ def _sources(
     rows: dict[str, list] = {kind: [] for kind in FORMATS}
     for row in conn.execute(
         "SELECT video_platform_id, source, views FROM traffic_views "
-        f"WHERE account_id IN ({_marks(accounts)}) AND video_platform_id != ?",
+        f"WHERE account_id IN ({_marks(accounts)}) AND video_platform_id != %s "
+        "ORDER BY account_id, video_platform_id, source",
         [*accounts, traffic.CHANNEL],
     ):
         kind = kinds.get(row["video_platform_id"])
@@ -656,7 +656,7 @@ def _sources(
         else:
             failed = conn.execute(
                 f"SELECT error FROM reach_source_jobs WHERE account_id IN ({_marks(accounts)}) "
-                "AND error IS NOT NULL",
+                "AND error IS NOT NULL ORDER BY account_id",
                 accounts,
             ).fetchone()
             note = (
@@ -677,9 +677,9 @@ def _sources(
 
 
 def _channel(
-    conn: sqlite3.Connection,
-    channel: sqlite3.Row,
-    accounts: list[sqlite3.Row],
+    conn: Connection,
+    channel: Row,
+    accounts: list[Row],
     enabled: dict[str, bool],
     days: int,
 ) -> tuple[dict, list[Move], list[tuple[Move, dict]], dict]:
@@ -732,8 +732,8 @@ def _channel(
     return card, moves, actions, by_video
 
 
-def _channels(conn: sqlite3.Connection, days: int, channel_id: int | None) -> list[tuple]:
-    where = "AND id = ? " if channel_id is not None else ""
+def _channels(conn: Connection, days: int, channel_id: int | None) -> list[tuple]:
+    where = "AND id = %s " if channel_id is not None else ""
     channels = conn.execute(
         f"SELECT id, name, avatar_url FROM channels WHERE archived_at IS NULL {where}"
         "ORDER BY created_at, id",
@@ -741,7 +741,7 @@ def _channels(conn: sqlite3.Connection, days: int, channel_id: int | None) -> li
     ).fetchall()
     states = features.enabled_for_many(conn, [channel["id"] for channel in channels])
     accounts = conn.execute(
-        "SELECT a.id, a.channel_id, coalesce(g.needs_reconnect, 0) AS needs_reconnect, "
+        "SELECT a.id, a.channel_id, coalesce(g.needs_reconnect, false) AS needs_reconnect, "
         "g.account_id IS NOT NULL AS connected FROM accounts a "
         "LEFT JOIN google_connections g ON g.account_id = a.id "
         "WHERE a.platform = 'youtube' AND a.platform_id IS NOT NULL "
@@ -776,7 +776,7 @@ def _figures_only(card: dict) -> dict:
     return card | {"off": True, "actions": []}
 
 
-def build(conn: sqlite3.Connection, days: int, channel_id: int | None = None) -> list[dict]:
+def build(conn: Connection, days: int, channel_id: int | None = None) -> list[dict]:
     """The growth figures of one channel, or of every one that is on, in the order they were
     made. A channel that is off, asked for by itself, has its figures without conclusions."""
     off = switch.off_channels(conn)
@@ -823,7 +823,7 @@ def _highlight(
 
 
 def highlights(
-    conn: sqlite3.Connection,
+    conn: Connection,
     days: int,
     *,
     moment: int | None,

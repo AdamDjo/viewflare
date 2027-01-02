@@ -8,7 +8,6 @@ Reads stored data only: it never calls a platform.
 
 from __future__ import annotations
 
-import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -16,6 +15,7 @@ from viewflare.analytics import overview, video_verdict
 from viewflare.content import history
 from viewflare.content.history import DAY
 from viewflare.core import switch
+from viewflare.core.db import Connection, Row
 
 # The networks handled here, in the order pages show them.
 NETWORKS = ("instagram", "tiktok")
@@ -32,7 +32,7 @@ _LISTED = (
 )
 
 
-def available(conn: sqlite3.Connection) -> dict[int, list[str]]:
+def available(conn: Connection) -> dict[int, list[str]]:
     """The networks with something to show, by channel ID, YouTube first. Never one that is
     off."""
     off = switch.off_networks(conn)
@@ -67,27 +67,27 @@ def _figure(series: list[_Series], now: int, days: int) -> tuple[int | None, boo
     return value, complete
 
 
-def summaries(conn: sqlite3.Connection, now: int, days: int) -> dict[int, list[dict]]:
+def summaries(conn: Connection, now: int, days: int) -> dict[int, list[dict]]:
     """Each channel's Instagram and TikTok figures over `days`, by channel ID. A metric a
     network gives for none of the posts is left out, never shown as 0."""
     off = switch.off_networks(conn)
-    marks = ",".join("?" * len(NETWORKS))
+    marks = ",".join(["%s"] * len(NETWORKS))
     where = (
         "FROM videos JOIN accounts ON accounts.id = videos.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         f"WHERE accounts.platform IN ({marks}) AND accounts.archived_at IS NULL "
         "AND channels.archived_at IS NULL AND videos.removed_at IS NULL"
     )
-    posts: dict[tuple[int, str], list[sqlite3.Row]] = defaultdict(list)
+    posts: dict[tuple[int, str], list[Row]] = defaultdict(list)
     for row in conn.execute(
         "SELECT videos.id, videos.account_id, accounts.channel_id, accounts.platform, "
         "videos.published_at, videos.synced_at, videos.views, videos.likes, videos.comments, "
-        f"videos.shares, videos.saves {where}",
+        f"videos.shares, videos.saves {where} ORDER BY videos.id",
         NETWORKS,
     ):
         if row["platform"] not in off:
             posts[row["channel_id"], row["platform"]].append(row)
-    points: dict[int, list[sqlite3.Row]] = defaultdict(list)
+    points: dict[int, list[Row]] = defaultdict(list)
     for row in conn.execute(
         "SELECT video_id, taken_at, views, likes, comments, shares, saves FROM video_snapshots "
         f"WHERE video_id IN (SELECT videos.id {where}) ORDER BY video_id, taken_at",
@@ -144,15 +144,13 @@ _KINDS = {
 }
 
 
-def judge(
-    conn: sqlite3.Connection, account_ids: list[int], now: int
-) -> dict[int, video_verdict.Verdict]:
+def judge(conn: Connection, account_ids: list[int], now: int) -> dict[int, video_verdict.Verdict]:
     """The verdict of every listed Instagram or TikTok post of these accounts, by video ID:
     its views against the latest settled posts of its channel, network and format, under the
     same minimum as YouTube. Channels that are off have none."""
     off = switch.off_channels(conn)
     hidden = switch.off_networks(conn)
-    marks = ",".join("?" * len(account_ids)) or "NULL"
+    marks = ",".join(["%s"] * len(account_ids)) or "NULL"
     groups: dict[tuple[int, str, str | None], list[tuple[int, int, int | None]]]
     groups = defaultdict(list)
     for row in conn.execute(
@@ -160,7 +158,7 @@ def judge(
         "videos.published_at, videos.views FROM videos "
         "JOIN accounts ON accounts.id = videos.account_id "
         f"WHERE videos.account_id IN ({marks}) AND videos.removed_at IS NULL "
-        "ORDER BY videos.published_at DESC",
+        "ORDER BY videos.published_at DESC, videos.id",
         account_ids,
     ):
         if row["channel_id"] not in off and row["platform"] not in hidden:

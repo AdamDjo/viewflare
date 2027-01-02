@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import sqlite3
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -12,12 +11,11 @@ from pydantic import BaseModel, Field
 from viewflare.analytics import networks, studio, video_verdict
 from viewflare.content import history, videos
 from viewflare.core import switch
+from viewflare.core.db import Connection
 
 VIDEOS_PER_PAGE = 50
 # Figures about the last 24 hours, hidden once the last refresh is too old to speak of them.
-_FRESH = (
-    f"videos.synced_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-{history.STALE_AFTER} seconds')"
-)
+_FRESH = f"videos.synced_at >= now() - make_interval(secs => {history.STALE_AFTER})"
 VIEWS_24H = f"CASE WHEN {_FRESH} THEN videos.views_24h END"
 # Sort keys the Videos table offers, mapped to columns: never put user text in SQL.
 VIDEO_SORTS = {
@@ -64,7 +62,7 @@ class VideoQuery(BaseModel):
     per_page: int = Field(VIDEOS_PER_PAGE, ge=1, le=100)
 
 
-def _video_channels(conn: sqlite3.Connection) -> list[dict]:
+def _video_channels(conn: Connection) -> list[dict]:
     """Active channels with something to list, with each account's refresh status: a connected
     YouTube account, or an Instagram or TikTok account with posts."""
     channels: dict[int, dict] = {}
@@ -114,7 +112,7 @@ def _video_url(platform: str, handle: str | None, platform_id: str) -> str | Non
     return None
 
 
-def list_videos(conn: sqlite3.Connection, query: VideoQuery, auto_refresh: dict) -> dict:
+def list_videos(conn: Connection, query: VideoQuery, auto_refresh: dict) -> dict:
     """One page of videos across the active accounts, filtered and sorted.
 
     Hidden counts (NULL) always sort last, whatever the order. Figures of two networks are
@@ -132,20 +130,20 @@ def list_videos(conn: sqlite3.Connection, query: VideoQuery, auto_refresh: dict)
     youtube_ids = [account["id"] for account in chosen if account["platform"] == "youtube"]
     listed_networks = {account["platform"] for account in chosen if account["video_count"]}
     where = [
-        f"videos.account_id IN ({','.join('?' * len(account_ids)) or 'NULL'})",
+        f"videos.account_id IN ({','.join(['%s'] * len(account_ids)) or 'NULL'})",
         "videos.removed_at IS NULL",
     ]
     params: list = list(account_ids)
     if query.video_id is not None:
-        where.append("videos.id = ?")
+        where.append("videos.id = %s")
         params.append(query.video_id)
     if query.q.strip():
         escaped = query.q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        where.append("videos.title LIKE ? ESCAPE '\\'")
+        where.append("videos.title ILIKE %s ESCAPE '\\'")
         params.append(f"%{escaped}%")
     if query.period != "all":
-        where.append("videos.published_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)")
-        params.append(f"-{VIDEO_PERIODS[query.period]} days")
+        where.append("videos.published_at >= now() - make_interval(days => %s)")
+        params.append(VIDEO_PERIODS[query.period])
     now = int(datetime.now(UTC).timestamp())
     verdicts = video_verdict.judge(conn, youtube_ids, now, _FRESH)
     others = [i for i in account_ids if i not in youtube_ids]
@@ -172,7 +170,7 @@ def list_videos(conn: sqlite3.Connection, query: VideoQuery, auto_refresh: dict)
         "long": [r["id"] for r in matching if r["short"] == 0 and r["account_id"] in youtube_ids],
     }
     if query.show != "all":
-        where.append(f"videos.id IN ({','.join('?' * len(chips[query.show])) or 'NULL'})")
+        where.append(f"videos.id IN ({','.join(['%s'] * len(chips[query.show])) or 'NULL'})")
         params.extend(chips[query.show])
     condition = " AND ".join(where)
 
@@ -194,7 +192,7 @@ def list_videos(conn: sqlite3.Connection, query: VideoQuery, auto_refresh: dict)
         "JOIN accounts ON accounts.id = videos.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         f"WHERE {condition} ORDER BY ({column}) IS NULL, ({column}) {direction}, "
-        f"videos.published_at {direction}, videos.id {direction} LIMIT ? OFFSET ?",
+        f"videos.published_at {direction}, videos.id {direction} LIMIT %s OFFSET %s",
         [*params, query.per_page, (query.page - 1) * query.per_page],
     ).fetchall()
     found = []

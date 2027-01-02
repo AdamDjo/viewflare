@@ -7,17 +7,17 @@ encrypted and are never returned or logged. Without the app keys nothing calls T
 
 from __future__ import annotations
 
-import json
 import logging
-import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
+
+from psycopg import IntegrityError
 
 from viewflare.content import history
 from viewflare.content.videos import REMOVED_KEPT_DAYS
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, Row, transaction
 from viewflare.core.vault import Vault, VaultError
 from viewflare.platforms import tiktok_api
 from viewflare.platforms.tiktok_api import TikTokError
@@ -65,7 +65,7 @@ def configured(settings: Settings) -> bool:
     )
 
 
-def _require_on(conn: sqlite3.Connection) -> None:
+def _require_on(conn: Connection) -> None:
     if not switch.network_on(conn, "tiktok"):
         raise ConnectError("TikTok is turned off in Settings.")
 
@@ -79,7 +79,7 @@ def _require_configured(settings: Settings) -> Vault:
 # --- Connect and disconnect --------------------------------------------------------------
 
 
-def begin_connect(conn: sqlite3.Connection, settings: Settings, channel_id: int | None) -> str:
+def begin_connect(conn: Connection, settings: Settings, channel_id: int | None) -> str:
     """TikTok's sign-in URL, for a channel or (without `channel_id`) for a new one."""
     _require_on(conn)
     _require_configured(settings)
@@ -89,16 +89,16 @@ def begin_connect(conn: sqlite3.Connection, settings: Settings, channel_id: int 
     now = _now()
     with transaction(conn):
         conn.execute(
-            "DELETE FROM tiktok_oauth_states WHERE created_at < ?", (now - STATE_MAX_AGE_SECONDS,)
+            "DELETE FROM tiktok_oauth_states WHERE created_at < %s", (now - STATE_MAX_AGE_SECONDS,)
         )
         conn.execute(
             "DELETE FROM tiktok_oauth_states WHERE state NOT IN "
-            "(SELECT state FROM tiktok_oauth_states ORDER BY created_at DESC LIMIT ?)",
+            "(SELECT state FROM tiktok_oauth_states ORDER BY created_at DESC LIMIT %s)",
             (MAX_PENDING_STATES - 1,),
         )
         conn.execute(
             "INSERT INTO tiktok_oauth_states (state, channel_id, code_verifier, created_at) "
-            "VALUES (?, ?, ?, ?)",
+            "VALUES (%s, %s, %s, %s)",
             (state, channel_id, verifier, now),
         )
     return tiktok_api.authorization_url(
@@ -106,22 +106,22 @@ def begin_connect(conn: sqlite3.Connection, settings: Settings, channel_id: int 
     )
 
 
-def _need_open_channel(conn: sqlite3.Connection, channel_id: int) -> None:
-    row = conn.execute("SELECT archived_at FROM channels WHERE id = ?", (channel_id,)).fetchone()
+def _need_open_channel(conn: Connection, channel_id: int) -> None:
+    row = conn.execute("SELECT archived_at FROM channels WHERE id = %s", (channel_id,)).fetchone()
     if row is None:
         raise ConnectError("This channel no longer exists.")
     if row["archived_at"] is not None:
         raise ConnectError("Restore this channel first.")
 
 
-def cancel_connect(conn: sqlite3.Connection, state: str) -> None:
+def cancel_connect(conn: Connection, state: str) -> None:
     """Forget a sign-in the user gave up on."""
     with transaction(conn):
-        conn.execute("DELETE FROM tiktok_oauth_states WHERE state = ?", (state,))
+        conn.execute("DELETE FROM tiktok_oauth_states WHERE state = %s", (state,))
 
 
 def finish_connect(
-    conn: sqlite3.Connection, settings: Settings, state: str, code: str
+    conn: Connection, settings: Settings, state: str, code: str
 ) -> tuple[str, int, int]:
     """Handle TikTok's reply: check the state, exchange the code, store the tokens.
 
@@ -133,7 +133,7 @@ def finish_connect(
     vault = _require_configured(settings)
     with transaction(conn):  # single use, and atomic: two callbacks can't both take the same state
         row = conn.execute(
-            "DELETE FROM tiktok_oauth_states WHERE state = ? "
+            "DELETE FROM tiktok_oauth_states WHERE state = %s "
             "RETURNING channel_id, code_verifier, created_at",
             (state,),
         ).fetchone()
@@ -164,18 +164,18 @@ def finish_connect(
                 conn
             ):  # the channel (if new), the account and its tokens are saved together
                 return _store_connection(conn, vault, row["channel_id"], profile, tokens)
-        except sqlite3.IntegrityError:
+        except IntegrityError:
             raise ConnectError("This account was just added elsewhere.", "in_use") from None
     except ConnectError:
         _forget(conn, settings, tokens)
         raise
 
 
-def _forget(conn: sqlite3.Connection, settings: Settings, tokens: tiktok_api.Tokens) -> None:
+def _forget(conn: Connection, settings: Settings, tokens: tiktok_api.Tokens) -> None:
     """Revoke a refused sign-in, unless it is of an account that is connected: TikTok could
     drop the working sign-in with it."""
     if not conn.execute(
-        "SELECT 1 FROM tiktok_connections WHERE open_id = ?", (tokens.open_id,)
+        "SELECT 1 FROM tiktok_connections WHERE open_id = %s", (tokens.open_id,)
     ).fetchone():
         tiktok_api.revoke(
             settings.tiktok_client_key, settings.tiktok_client_secret, tokens.access_token
@@ -183,7 +183,7 @@ def _forget(conn: sqlite3.Connection, settings: Settings, tokens: tiktok_api.Tok
 
 
 def _store_connection(
-    conn: sqlite3.Connection,
+    conn: Connection,
     vault: Vault,
     channel_id: int | None,
     profile: tiktok_api.Profile,
@@ -196,7 +196,7 @@ def _store_connection(
     if channel_id is not None:
         _need_open_channel(conn, channel_id)
         linked = conn.execute(
-            "SELECT id, platform_id, handle FROM accounts WHERE channel_id = ? "
+            "SELECT id, platform_id, handle FROM accounts WHERE channel_id = %s "
             "AND platform = 'tiktok' AND archived_at IS NULL ORDER BY id",
             (channel_id,),
         ).fetchall()
@@ -216,8 +216,8 @@ def _store_connection(
     holder = conn.execute(
         "SELECT a.id, a.channel_id, a.archived_at, c.name FROM accounts a "
         "LEFT JOIN channels c ON c.id = a.channel_id WHERE a.platform = 'tiktok' "
-        "AND (a.platform_id = ? OR (a.platform_id IS NULL AND lower(a.handle) = lower(?))) "
-        "ORDER BY a.platform_id IS NULL, a.channel_id IS NOT ?",
+        "AND (a.platform_id = %s OR (a.platform_id IS NULL AND lower(a.handle) = lower(%s))) "
+        "ORDER BY a.platform_id IS NULL, a.channel_id IS DISTINCT FROM %s",
         (profile.user_id, handle, channel_id),
     ).fetchone()
     if holder is not None and holder["channel_id"] is not None:
@@ -229,28 +229,34 @@ def _store_connection(
     outcome = "connected" if account_id is not None else "linked"
     if channel_id is None:
         channel_id = conn.execute(
-            "INSERT INTO channels (name) VALUES (?)",
+            "INSERT INTO channels (name) VALUES (%s) RETURNING id",
             ((profile.display_name or profile.username)[:100],),
-        ).lastrowid
+        ).fetchone()[0]
         outcome = "added"
     if account_id is None and holder is not None:  # left without a channel: take it back
         account_id = holder["id"]
     if account_id is None:
         account_id = conn.execute(
             "INSERT INTO accounts (channel_id, platform, platform_id, handle, url) "
-            "VALUES (?, 'tiktok', ?, ?, ?)",
+            "VALUES (%s, 'tiktok', %s, %s, %s) RETURNING id",
             (channel_id, profile.user_id, handle, url),
-        ).lastrowid
+        ).fetchone()[0]
     conn.execute(
-        "UPDATE accounts SET channel_id = ?, platform_id = ?, handle = ?, url = ?, "
-        "archived_at = NULL WHERE id = ?",
+        "UPDATE accounts SET channel_id = %s, platform_id = %s, handle = %s, url = %s, "
+        "archived_at = NULL WHERE id = %s",
         (channel_id, profile.user_id, handle, url, account_id),
     )
     now = _now()
     conn.execute(
-        "INSERT OR REPLACE INTO tiktok_connections (account_id, open_id, access_token, "
+        "INSERT INTO tiktok_connections (account_id, open_id, access_token, "
         "refresh_token, access_expires_at, refresh_expires_at, scope, connected_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+        "ON CONFLICT (account_id) DO UPDATE SET open_id = excluded.open_id, "
+        "access_token = excluded.access_token, refresh_token = excluded.refresh_token, "
+        "access_expires_at = excluded.access_expires_at, "
+        "refresh_expires_at = excluded.refresh_expires_at, scope = excluded.scope, "
+        "connected_at = excluded.connected_at, "
+        "needs_reconnect = false, synced_at = NULL, error = NULL",
         (
             account_id,
             tokens.open_id,
@@ -265,11 +271,11 @@ def _store_connection(
     return outcome, channel_id, account_id
 
 
-def disconnect(conn: sqlite3.Connection, settings: Settings, account_id: int) -> None:
+def disconnect(conn: Connection, settings: Settings, account_id: int) -> None:
     """Forget the tokens, and ask TikTok to forget them too. The videos and history stay."""
     with transaction(conn):
         row = conn.execute(
-            "DELETE FROM tiktok_connections WHERE account_id = ? "
+            "DELETE FROM tiktok_connections WHERE account_id = %s "
             "RETURNING access_token, refresh_token, access_expires_at",
             (account_id,),
         ).fetchone()
@@ -290,7 +296,7 @@ def disconnect(conn: sqlite3.Connection, settings: Settings, account_id: int) ->
     tiktok_api.revoke(settings.tiktok_client_key, settings.tiktok_client_secret, token)
 
 
-def states(conn: sqlite3.Connection) -> dict[int, dict]:
+def states(conn: Connection) -> dict[int, dict]:
     """What the pages may show of each connected account, by account ID. Never a token."""
     paused = features.disabled_channels(conn, "video_stats")
     off = not switch.network_on(conn, "tiktok")
@@ -317,12 +323,12 @@ def states(conn: sqlite3.Connection) -> dict[int, dict]:
 _ACTIVE = (
     "SELECT t.*, a.channel_id FROM tiktok_connections t "
     "JOIN accounts a ON a.id = t.account_id JOIN channels c ON c.id = a.channel_id "
-    "WHERE t.needs_reconnect = 0 AND a.archived_at IS NULL AND c.archived_at IS NULL "
+    "WHERE NOT t.needs_reconnect AND a.archived_at IS NULL AND c.archived_at IS NULL "
     "ORDER BY t.account_id"
 )
 
 
-def is_due(conn: sqlite3.Connection, settings: Settings, now: datetime) -> bool:
+def is_due(conn: Connection, settings: Settings, now: datetime) -> bool:
     if not configured(settings) or not switch.network_on(conn, "tiktok"):
         return False
     accounts = conn.execute(_ACTIVE).fetchall()
@@ -334,31 +340,31 @@ def is_due(conn: sqlite3.Connection, settings: Settings, now: datetime) -> bool:
         for a in accounts
     ):
         return True  # just connected
-    run = conn.execute("SELECT started_at FROM job_runs WHERE job = ?", (JOB,)).fetchone()
+    run = conn.execute("SELECT started_at FROM job_runs WHERE job = %s", (JOB,)).fetchone()
     if run is None:
         return True
     since = now - datetime.fromisoformat(run["started_at"])
     return since >= INTERVAL or since < timedelta(0)
 
 
-def run_once(conn: sqlite3.Connection, settings: Settings) -> None:
+def run_once(conn: Connection, settings: Settings) -> None:
     """Refresh every connected account and record how it went."""
     with transaction(conn):
         conn.execute(
-            "INSERT OR REPLACE INTO job_runs (job, started_at) VALUES (?, ?)",
+            "INSERT INTO job_runs (job, started_at) VALUES (%s, %s) "
+            "ON CONFLICT (job) DO UPDATE SET started_at = excluded.started_at, "
+            "finished_at = NULL, ok = NULL, message = NULL",
             (JOB, _iso(datetime.now(UTC))),
         )
     errors = sync_all(conn, settings)
     with transaction(conn):
         conn.execute(
-            "UPDATE job_runs SET finished_at = ?, ok = ?, message = ? WHERE job = ?",
+            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE job = %s",
             (_iso(datetime.now(UTC)), not errors, errors[0] if errors else None, JOB),
         )
 
 
-def sync_all(
-    conn: sqlite3.Connection, settings: Settings, account_id: int | None = None
-) -> list[str]:
+def sync_all(conn: Connection, settings: Settings, account_id: int | None = None) -> list[str]:
     """Refresh the connected accounts, or one. An account that fails never stops the others."""
     if not configured(settings):
         return []
@@ -390,15 +396,15 @@ def sync_all(
                 reconnect = False
             with transaction(conn):
                 conn.execute(
-                    "UPDATE tiktok_connections SET error = ?, needs_reconnect = ? "
-                    "WHERE account_id = ? AND connected_at = ?",
-                    (error, int(reconnect), row["account_id"], row["connected_at"]),
+                    "UPDATE tiktok_connections SET error = %s, needs_reconnect = %s "
+                    "WHERE account_id = %s AND connected_at = %s",
+                    (error, reconnect, row["account_id"], row["connected_at"]),
                 )
             errors.append(error)
     return errors
 
 
-def _renew(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row) -> str:
+def _renew(conn: Connection, settings: Settings, row: Row) -> str:
     """A new access token, saved at once with the refresh token that now replaces the old one."""
     vault = Vault(settings.secret_key)
     if row["refresh_expires_at"] <= _now():
@@ -411,9 +417,9 @@ def _renew(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row) -> st
     now = _now()
     with transaction(conn):
         saved = conn.execute(
-            "UPDATE tiktok_connections SET access_token = ?, refresh_token = ?, "
-            "access_expires_at = ?, refresh_expires_at = ?, scope = ? "
-            "WHERE account_id = ? AND refresh_token = ?",
+            "UPDATE tiktok_connections SET access_token = %s, refresh_token = %s, "
+            "access_expires_at = %s, refresh_expires_at = %s, scope = %s "
+            "WHERE account_id = %s AND refresh_token = %s",
             (
                 vault.encrypt(tokens.access_token),
                 vault.encrypt(tokens.refresh_token),
@@ -429,7 +435,7 @@ def _renew(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row) -> st
     return tokens.access_token
 
 
-def _sync_account(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row) -> None:
+def _sync_account(conn: Connection, settings: Settings, row: Row) -> None:
     account_id, channel_id = row["account_id"], row["channel_id"]
     if not features.is_enabled(conn, channel_id, "video_stats"):
         return
@@ -449,14 +455,14 @@ def _sync_account(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row
     _store(conn, account_id, videos, now, features.is_enabled(conn, channel_id, "stats_history"))
     with transaction(conn):
         conn.execute(
-            "UPDATE tiktok_connections SET synced_at = ?, error = NULL "
-            "WHERE account_id = ? AND connected_at = ?",
+            "UPDATE tiktok_connections SET synced_at = %s, error = NULL "
+            "WHERE account_id = %s AND connected_at = %s",
             (_iso(now), account_id, row["connected_at"]),
         )
 
 
 def _store(
-    conn: sqlite3.Connection,
+    conn: Connection,
     account_id: int,
     videos: list[tiktok_api.Video],
     now: datetime,
@@ -467,7 +473,7 @@ def _store(
         conn.executemany(
             "INSERT INTO videos (account_id, platform_id, media_type, title, published_at, "
             "thumbnail_url, duration_seconds, views, likes, comments, shares, synced_at) "
-            "VALUES (?, ?, 'video', ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "VALUES (%s, %s, 'video', %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (account_id, platform_id) DO UPDATE SET title = excluded.title, "
             "published_at = excluded.published_at, thumbnail_url = excluded.thumbnail_url, "
             "duration_seconds = excluded.duration_seconds, views = excluded.views, "
@@ -491,14 +497,14 @@ def _store(
             ],
         )
         conn.execute(
-            "UPDATE videos SET removed_at = coalesce(removed_at, ?) WHERE account_id = ? "
-            "AND platform_id NOT IN (SELECT value FROM json_each(?))",
-            (synced_at, account_id, json.dumps([v.video_id for v in videos])),
+            "UPDATE videos SET removed_at = coalesce(removed_at, %s) WHERE account_id = %s "
+            "AND platform_id <> ALL(%s::text[])",
+            (synced_at, account_id, [v.video_id for v in videos]),
         )
         conn.execute(
-            "DELETE FROM videos WHERE account_id = ? "
-            "AND removed_at < strftime('%Y-%m-%dT%H:%M:%SZ', ?, ?)",
-            (account_id, synced_at, f"-{REMOVED_KEPT_DAYS} days"),
+            "DELETE FROM videos WHERE account_id = %s "
+            "AND removed_at < %s::timestamptz - make_interval(days => %s)",
+            (account_id, synced_at, REMOVED_KEPT_DAYS),
         )
         if keep_history:
             taken_at = int(now.timestamp())

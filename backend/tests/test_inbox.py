@@ -2,6 +2,7 @@
 
 import logging
 
+import database
 import pytest
 from fastapi.testclient import TestClient
 from test_emails import FAKE_PASSWORD, SETTINGS, FakeImap, message, setup_channels, unread
@@ -106,7 +107,7 @@ def test_only_the_newest_are_listed_and_the_count_stays_exact(tmp_path, fake_ima
 
 def test_a_channel_with_the_feature_off_is_not_read(tmp_path, fake_imap):
     conn, lore, raid, _ = setup_channels(tmp_path)
-    with conn:
+    with conn.transaction():
         features.set_enabled(conn, lore, {emails.FEATURE: False})
     fake_imap.inbox = [message(To="lore.media@example.com"), message(To="raid.media@example.com")]
     found = read(conn)
@@ -117,7 +118,7 @@ def test_a_channel_with_the_feature_off_is_not_read(tmp_path, fake_imap):
 def test_no_mailbox_and_no_address_never_sign_in(tmp_path, fake_imap):
     conn, *_ = setup_channels(tmp_path)
     assert read(conn, Settings())["state"] == "not_set_up"
-    with conn:
+    with conn.transaction():
         conn.execute("UPDATE channels SET email_alias = NULL")
     assert read(conn)["state"] == "ok"
     assert fake_imap.instances == []
@@ -146,7 +147,8 @@ def test_the_api_reads_the_mailbox_and_counts_what_waits(tmp_path, fake_imap):
     setup_channels(tmp_path)
     fake_imap.inbox = [message(To="lore.media@example.com", Subject="Hi")]
     settings = Settings(
-        db_path=tmp_path / "viewflare.db",
+        database_url=database.URL,
+        data_dir=tmp_path,
         imap_host="h",
         imap_user="me",
         imap_password=FAKE_PASSWORD,
@@ -163,12 +165,12 @@ def test_the_api_reads_the_mailbox_and_counts_what_waits(tmp_path, fake_imap):
 def test_comments_waiting_is_unknown_until_read(tmp_path):
     conn, lore, raid, plain = setup_channels(tmp_path)
     assert comments.waiting(conn) is None
-    with conn:
+    with conn.transaction():
         conn.execute(
-            "UPDATE accounts SET comments_synced_at = '2026-12-01T00:00:00Z' WHERE channel_id = ?",
+            "UPDATE accounts SET comments_synced_at = '2026-12-01T00:00:00Z' WHERE channel_id = %s",
             (lore,),
         )
     assert comments.waiting(conn) == 0
-    with conn:
+    with conn.transaction():
         features.set_enabled(conn, lore, {comments.FEATURE: False})
     assert comments.waiting(conn) is None

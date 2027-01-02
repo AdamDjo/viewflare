@@ -2,6 +2,7 @@
 
 from datetime import date
 
+import database
 import pytest
 from test_videos import LORE, FakeYouTube, add_channel, make_client, video_item
 
@@ -20,7 +21,7 @@ def fake(monkeypatch):
 
 
 def refresh(tmp_path):
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     try:
         scheduler.videos.refresh_youtube_videos(conn, "test-key")
     finally:
@@ -28,7 +29,7 @@ def refresh(tmp_path):
 
 
 def rows(tmp_path, sql, params=()):
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     try:
         return [dict(r) for r in conn.execute(sql, params)]
     finally:
@@ -73,8 +74,8 @@ def test_a_new_title_and_a_new_thumbnail_are_recorded_once(tmp_path, fake):
 def test_nothing_is_recorded_when_the_feature_is_off_for_the_channel(tmp_path, fake):
     with make_client(tmp_path):
         channel = add_channel(tmp_path, "Lore", LORE)
-        conn = connect(tmp_path / "viewflare.db")
-        with conn:
+        conn = connect(database.URL)
+        with conn.transaction():
             features.set_enabled(conn, channel, {"change_log": False})
         conn.close()
         refresh(tmp_path)
@@ -142,19 +143,19 @@ def test_ctr_says_not_enough_data_when_a_side_is_missing(days):
 
 
 def add_google(tmp_path, with_days=True):
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         account = conn.execute("SELECT id FROM accounts").fetchone()["id"]
         conn.execute(
             "INSERT INTO google_connections (account_id, refresh_token, scope) "
-            "VALUES (?, 'x', 'y')",
+            "VALUES (%s, 'x', 'y')",
             (account,),
         )
         if with_days:
             # Google writes days as 20261201: the day of the change is 2026-12-10.
             for d, clicks in ((8, 50), (9, 50), (11, 90), (12, 90), (13, 90)):
                 conn.execute(
-                    "INSERT INTO video_reach_days VALUES (?, 'v1', ?, 1000, ?)",
+                    "INSERT INTO video_reach_days VALUES (%s, 'v1', %s, 1000, %s)",
                     (account, f"202612{d:02d}", clicks),
                 )
         conn.execute("UPDATE video_changes SET detected_at = '2026-12-10T08:00:00Z'")
@@ -206,8 +207,8 @@ def test_a_channel_without_changes_or_with_the_feature_off_is_not_listed(tmp_pat
         rename(fake, title="A better title")
         refresh(tmp_path)
         assert len(client.get("/api/changes").json()["channels"]) == 1
-        conn = connect(tmp_path / "viewflare.db")
-        with conn:
+        conn = connect(database.URL)
+        with conn.transaction():
             features.set_enabled(conn, channel, {"change_log": False})
         conn.close()
         assert client.get("/api/changes").json() == {"channels": []}

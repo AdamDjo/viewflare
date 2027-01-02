@@ -9,13 +9,13 @@ from __future__ import annotations
 import http.client
 import json
 import re
-import sqlite3
 from collections.abc import Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from viewflare import __version__
+from viewflare.core.db import Connection
 
 JOB = "discord"
 DEFAULT_TIME = "08:00"
@@ -123,15 +123,15 @@ def send(webhook_url: str, text: str, opener: Opener | None = None) -> None:
         raise DiscordError("Discord could not be reached.") from None
 
 
-def last_run(conn: sqlite3.Connection) -> dict | None:
+def last_run(conn: Connection) -> dict | None:
     row = conn.execute(
-        "SELECT started_at, finished_at, ok, message FROM job_runs WHERE job = ?", (JOB,)
+        "SELECT started_at, finished_at, ok, message FROM job_runs WHERE job = %s", (JOB,)
     ).fetchone()
     if row is None:
         return None
     return dict(row) | {"ok": None if row["ok"] is None else bool(row["ok"])}
 
 
-def forget_last_run(conn: sqlite3.Connection) -> None:
+def forget_last_run(conn: Connection) -> None:
     """Drop the record of the last send and its error. Runs in the caller's transaction."""
-    conn.execute("DELETE FROM job_runs WHERE job = ?", (JOB,))
+    conn.execute("DELETE FROM job_runs WHERE job = %s", (JOB,))

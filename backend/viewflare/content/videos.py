@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import sqlite3
 import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -11,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from viewflare.content import changes, history
 from viewflare.core import features, switch
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, transaction
 from viewflare.platforms import youtube
 
 # The YouTube Data API gives each project 10,000 units a day, reset at midnight Pacific time.
@@ -49,25 +47,25 @@ def quota_day(now: datetime | None = None) -> str:
     return (now or datetime.now(UTC)).astimezone(QUOTA_TIMEZONE).date().isoformat()
 
 
-def quota_used(conn: sqlite3.Connection, platform: str = "youtube") -> int:
+def quota_used(conn: Connection, platform: str = "youtube") -> int:
     row = conn.execute(
-        "SELECT units FROM api_usage WHERE platform = ? AND day = ?", (platform, quota_day())
+        "SELECT units FROM api_usage WHERE platform = %s AND day = %s", (platform, quota_day())
     ).fetchone()
     return row["units"] if row else 0
 
 
-def record_usage(conn: sqlite3.Connection, units: int, platform: str = "youtube") -> None:
+def record_usage(conn: Connection, units: int, platform: str = "youtube") -> None:
     """Count units as spent, committed at once: a failed call still costs quota."""
     with transaction(conn):
         conn.execute(
-            "INSERT INTO api_usage (platform, day, units) VALUES (?, ?, ?) "
-            "ON CONFLICT (platform, day) DO UPDATE SET units = units + excluded.units",
+            "INSERT INTO api_usage (platform, day, units) VALUES (%s, %s, %s) "
+            "ON CONFLICT (platform, day) DO UPDATE SET units = api_usage.units + excluded.units",
             (platform, quota_day(), units),
         )
 
 
 def _store(
-    conn: sqlite3.Connection,
+    conn: Connection,
     account_id: int,
     videos: list[youtube.YouTubeVideo],
     keep_history: bool = True,
@@ -87,7 +85,7 @@ def _store(
         conn.executemany(
             "INSERT INTO videos (account_id, platform_id, title, published_at, thumbnail_url, "
             "duration_seconds, views, likes, comments, synced_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (account_id, platform_id) DO UPDATE SET title = excluded.title, "
             "published_at = excluded.published_at, thumbnail_url = excluded.thumbnail_url, "
             "duration_seconds = excluded.duration_seconds, "
@@ -112,28 +110,28 @@ def _store(
         if keep_changes:
             changes.record(conn, account_id, found, synced_at)
         conn.execute(
-            "UPDATE videos SET removed_at = coalesce(removed_at, ?) WHERE account_id = ? "
-            "AND platform_id NOT IN (SELECT value FROM json_each(?))",
-            (synced_at, account_id, json.dumps([video.video_id for video in videos])),
+            "UPDATE videos SET removed_at = coalesce(removed_at, %s) WHERE account_id = %s "
+            "AND platform_id <> ALL(%s::text[])",
+            (synced_at, account_id, [video.video_id for video in videos]),
         )
         conn.execute(
-            "DELETE FROM videos WHERE account_id = ? "
-            "AND removed_at < strftime('%Y-%m-%dT%H:%M:%SZ', ?, ?)",
-            (account_id, synced_at, f"-{REMOVED_KEPT_DAYS} days"),
+            "DELETE FROM videos WHERE account_id = %s "
+            "AND removed_at < %s::timestamptz - make_interval(days => %s)",
+            (account_id, synced_at, REMOVED_KEPT_DAYS),
         )
         taken_at = int(now.timestamp())
         if keep_history:
             history.record_snapshots(conn, account_id, taken_at)
             history.thin_snapshots(conn, account_id, taken_at)
         conn.execute(
-            "UPDATE accounts SET videos_synced_at = ?, videos_error = NULL WHERE id = ?",
+            "UPDATE accounts SET videos_synced_at = %s, videos_error = NULL WHERE id = %s",
             (synced_at, account_id),
         )
     if keep_history:
         history.update_metrics(conn, account_id, taken_at)
 
 
-def refresh_cost(conn: sqlite3.Connection) -> int:
+def refresh_cost(conn: Connection) -> int:
     """About how many quota units one refresh of every active YouTube account takes."""
     rows = conn.execute(
         "SELECT accounts.channel_id, "
@@ -152,7 +150,7 @@ def refresh_cost(conn: sqlite3.Connection) -> int:
             "JOIN accounts ON accounts.id = g.account_id "
             "JOIN channels ON channels.id = accounts.channel_id "
             "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
-            "AND g.needs_reconnect = 0"
+            "AND NOT g.needs_reconnect"
         )
     )
     # The uploads playlist, then a page and its stats for every 50 videos.
@@ -164,7 +162,7 @@ def refresh_cost(conn: sqlite3.Connection) -> int:
 
 
 def refresh_youtube_videos(
-    conn: sqlite3.Connection, api_key: str, budget: int = REFRESH_BUDGET
+    conn: Connection, api_key: str, budget: int = REFRESH_BUDGET
 ) -> RefreshResult:
     """Fetch the videos of every active YouTube account and store their public stats.
 
@@ -215,7 +213,7 @@ def refresh_youtube_videos(
                 )
                 with transaction(conn):
                     conn.execute(
-                        "UPDATE accounts SET videos_error = ? WHERE id = ?",
+                        "UPDATE accounts SET videos_error = %s WHERE id = %s",
                         (message, account["id"]),
                     )
                 result.errors.append(message)
@@ -229,7 +227,7 @@ def refresh_youtube_videos(
             )
             with transaction(conn):
                 conn.execute(
-                    "UPDATE accounts SET subscribers = ? WHERE id = ?",
+                    "UPDATE accounts SET subscribers = %s WHERE id = %s",
                     (subscribers[0], account["id"]),
                 )
             result.refreshed += 1

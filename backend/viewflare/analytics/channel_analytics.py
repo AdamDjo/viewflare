@@ -13,14 +13,13 @@ The `creatorContentType` dimension goes with `day` and with `video` in one query
 from __future__ import annotations
 
 import logging
-import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlencode
 
 from viewflare.analytics import studio, verdict
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, lock, transaction
 from viewflare.core.vault import VaultError
 from viewflare.platforms import google
 
@@ -73,21 +72,22 @@ def _report(token: str, params: dict) -> list:
 # --- Reading -----------------------------------------------------------------------------
 
 
-def _last_day(conn: sqlite3.Connection, account_id: int) -> str:
+def _last_day(conn: Connection, account_id: int) -> str:
     """The last day Google had figures for when this account was last synced. A day without
     activity has no row, so the account's own last row can be older: the days Google answered
     any account with, at that date or before, were available to this one too."""
     return conn.execute(
         "SELECT MAX(d.day) FROM channel_analytics_days d "
         "LEFT JOIN channel_analytics_syncs s ON s.account_id = d.account_id "
-        "WHERE d.account_id = ?1 OR substr(s.synced_at, 1, 10) <= ("
-        "SELECT substr(synced_at, 1, 10) FROM channel_analytics_syncs WHERE account_id = ?1)",
-        (account_id,),
+        "WHERE d.account_id = %s OR (s.synced_at AT TIME ZONE 'UTC')::date <= ("
+        "SELECT (synced_at AT TIME ZONE 'UTC')::date FROM channel_analytics_syncs WHERE "
+        "account_id = %s)",
+        (account_id, account_id),
     ).fetchone()[0]
 
 
 def window(
-    conn: sqlite3.Connection, account_ids: list[int], days: int
+    conn: Connection, account_ids: list[int], days: int
 ) -> tuple[date, date, date, date] | None:
     """The two periods of `days` days these accounts have figures for: the first day of their
     history, the first day of the earlier period, and the first and last day of the later one.
@@ -95,7 +95,7 @@ def window(
     """
     if not account_ids:
         return None
-    marks = ", ".join("?" * len(account_ids))
+    marks = ", ".join(["%s"] * len(account_ids))
     firsts = conn.execute(
         "SELECT MIN(day) FROM channel_analytics_days "
         f"WHERE account_id IN ({marks}) GROUP BY account_id",
@@ -109,7 +109,7 @@ def window(
     return first, start - timedelta(days=days), start, end
 
 
-def period_figures(conn: sqlite3.Connection, account_ids: list[int], days: int) -> dict | None:
+def period_figures(conn: Connection, account_ids: list[int], days: int) -> dict | None:
     """Views and net subscribers of the last `days` days Google knows about, and the views
     `days` days usually bring (see `verdict.usual`). None unless every one of these accounts
     has figures from Google.
@@ -121,12 +121,12 @@ def period_figures(conn: sqlite3.Connection, account_ids: list[int], days: int) 
     if found is None:
         return None
     first, _, start, end = found
-    marks = ", ".join("?" * len(account_ids))
+    marks = ", ".join(["%s"] * len(account_ids))
     since = start - timedelta(days=verdict.USUAL_WEEKS * 7)
     rows = conn.execute(
         "SELECT day, SUM(views) AS views, SUM(subscribers_gained) AS gained, "
         "SUM(subscribers_lost) AS lost FROM channel_analytics_days "
-        f"WHERE account_id IN ({marks}) AND day BETWEEN ? AND ? GROUP BY day",
+        f"WHERE account_id IN ({marks}) AND day BETWEEN %s AND %s GROUP BY day ORDER BY day",
         [*account_ids, since.isoformat(), end.isoformat()],
     ).fetchall()
     current = [row for row in rows if row["day"] >= start.isoformat()]
@@ -212,27 +212,30 @@ def fetch_formats(token: str, video_ids: list[str], start: str, end: str) -> dic
     return found
 
 
-def _store_days(conn: sqlite3.Connection, account_id: int, rows: list[dict]) -> None:
+def _store_days(conn: Connection, account_id: int, rows: list[dict]) -> None:
     """Replace the days Google answered about. A day missing from the answer keeps its rows:
     Google sometimes answers nothing for a while, and that must not erase them."""
     columns = ["day", "format", *METRICS.values()]
     with transaction(conn):
+        lock(conn, f"analytics_days:{account_id}")
         conn.executemany(
-            "DELETE FROM channel_analytics_days WHERE account_id = ? AND day = ?",
+            "DELETE FROM channel_analytics_days WHERE account_id = %s AND day = %s",
             [(account_id, day) for day in {row["day"] for row in rows}],
         )
         conn.executemany(
-            f"INSERT OR REPLACE INTO channel_analytics_days (account_id, {', '.join(columns)}) "
-            f"VALUES (?, {', '.join('?' * len(columns))})",
+            f"INSERT INTO channel_analytics_days (account_id, {', '.join(columns)}) "
+            f"VALUES (%s, {', '.join(['%s'] * len(columns))}) "
+            "ON CONFLICT (account_id, day, format) DO UPDATE SET "
+            + ", ".join(f"{column} = excluded.{column}" for column in METRICS.values()),
             [(account_id, *(row[column] for column in columns)) for row in rows],
         )
 
 
-def _sync_formats(conn: sqlite3.Connection, token: str, account_id: int, end: str) -> None:
+def _sync_formats(conn: Connection, token: str, account_id: int, end: str) -> None:
     """Ask the format of the videos YouTube has not told it for yet."""
     videos = conn.execute(
         "SELECT platform_id, published_at FROM videos "
-        "WHERE account_id = ? AND removed_at IS NULL AND format IS NULL",
+        "WHERE account_id = %s AND removed_at IS NULL AND format IS NULL",
         (account_id,),
     ).fetchall()
     if not videos:
@@ -245,12 +248,12 @@ def _sync_formats(conn: sqlite3.Connection, token: str, account_id: int, end: st
     formats = fetch_formats(token, [v["platform_id"] for v in videos], start, end)
     with transaction(conn):
         conn.executemany(
-            "UPDATE videos SET format = ? WHERE account_id = ? AND platform_id = ?",
+            "UPDATE videos SET format = %s WHERE account_id = %s AND platform_id = %s",
             [(found, account_id, video) for video, found in formats.items()],
         )
 
 
-def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) -> None:
+def sync_account(conn: Connection, settings: Settings, account_id: int) -> None:
     """Fetch the days and video formats of one connected account. Raises google.GoogleError."""
     vault = studio._require_configured(settings)
     row = conn.execute(
@@ -258,7 +261,7 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
         "SELECT 1 FROM channel_analytics_days d WHERE d.account_id = g.account_id"
         ") AS has_days FROM google_connections g "
         "LEFT JOIN channel_analytics_syncs s ON s.account_id = g.account_id "
-        "WHERE g.account_id = ?",
+        "WHERE g.account_id = %s",
         (account_id,),
     ).fetchone()
     if row is None:
@@ -275,18 +278,19 @@ def sync_account(conn: sqlite3.Connection, settings: Settings, account_id: int) 
     _sync_formats(conn, token, account_id, yesterday.isoformat())
 
 
-def _record(conn: sqlite3.Connection, account_id: int, error: str | None) -> None:
+def _record(conn: Connection, account_id: int, error: str | None) -> None:
     """Keep how the last sync went; `synced_at` moves only when a sync worked."""
     with transaction(conn):
         conn.execute(
-            "INSERT INTO channel_analytics_syncs (account_id, synced_at, error) VALUES (?, ?, ?) "
+            "INSERT INTO channel_analytics_syncs (account_id, synced_at, error) VALUES (%s, "
+            "%s, %s) "
             "ON CONFLICT (account_id) DO UPDATE SET error = excluded.error, "
-            "synced_at = coalesce(excluded.synced_at, synced_at)",
+            "synced_at = coalesce(excluded.synced_at, channel_analytics_syncs.synced_at)",
             (account_id, None if error else _iso(_now()), error),
         )
 
 
-def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = False) -> list[str]:
+def sync_all(conn: Connection, settings: Settings, *, force: bool = False) -> list[str]:
     """Sync every connected, active account whose channel keeps "Studio metrics" on.
 
     Returns the error messages of the accounts that failed; the others go on. Without
@@ -304,7 +308,8 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
         "FROM google_connections g JOIN accounts ON accounts.id = g.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         "LEFT JOIN channel_analytics_syncs s ON s.account_id = g.account_id "
-        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL"
+        "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
+        "ORDER BY accounts.id"
     ).fetchall():
         if row["channel_id"] in off or row["needs_reconnect"]:
             continue
@@ -317,7 +322,8 @@ def sync_all(conn: sqlite3.Connection, settings: Settings, *, force: bool = Fals
             if isinstance(exc, google.GoogleError) and exc.needs_reconnect:
                 with transaction(conn):
                     conn.execute(
-                        "UPDATE google_connections SET needs_reconnect = 1 WHERE account_id = ?",
+                        "UPDATE google_connections SET needs_reconnect = true WHERE "
+                        "account_id = %s",
                         (row["id"],),
                     )
                 message = "Google no longer accepts this connection. Connect again."

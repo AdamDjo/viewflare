@@ -27,10 +27,18 @@ You need [Git](https://git-scm.com) and [Docker](https://docs.docker.com/get-sta
 ```sh
 git clone https://github.com/AdamDjo/viewflare
 cd viewflare
+cp .env.example .env
+```
+
+In `.env`, set `POSTGRES_PASSWORD` to a long password of your own, then:
+
+```sh
 docker compose up -d
 ```
 
-The first start builds the app and takes a few minutes. Then open http://localhost:8000: the setup assistant guides you. No `.env` file is needed. To change a setting (port, time zone...), copy `.env.example` to `.env`, fill it in and run `docker compose up -d` again; wrap a value that contains `$` in single quotes. Inside Docker, `VIEWFLARE_HOST` and `VIEWFLARE_DB_PATH` are fixed by `compose.yaml`.
+It starts ViewFlare and its PostgreSQL database, which only ViewFlare can reach. The first start builds the app and takes a few minutes. Then open http://localhost:8000: the setup assistant guides you. To change a setting (port, time zone...), fill it in `.env` and run `docker compose up -d` again; wrap a value that contains `$` in single quotes. Inside Docker, `VIEWFLARE_HOST`, `VIEWFLARE_DATA_DIR` and `VIEWFLARE_DATABASE_URL` are fixed by `compose.yaml`. The database keeps the password it was created with: changing `POSTGRES_PASSWORD` later locks ViewFlare out.
+
+> **Coming from an earlier version?** ViewFlare moved from SQLite to PostgreSQL, and **SQLite data is not carried over**: it starts with an empty database, and channels are added and connected again. The old `viewflare.db` file is left where it is, untouched.
 
 - **Update**: back up first, then `git pull` and `docker compose up -d --build`. Your data is kept.
 - **Stop**: `docker compose stop` (start again with `docker compose start`). ViewFlare also restarts with Docker unless you stopped it.
@@ -38,23 +46,33 @@ The first start builds the app and takes a few minutes. Then open http://localho
 
 ### Back up and restore
 
-The database and the key that decrypts your tokens (`secret.key`) are in one Docker volume, `viewflare_data`. Back up into a folder outside the project, a new one each time, and keep it private: it gives access to your connected accounts.
+Your data is in the PostgreSQL database; the key that decrypts your tokens (`secret.key`) is in the app's volume. A backup needs both. Keep it outside the project, a new folder each time, and private: it gives access to your connected accounts.
 
 ```sh
-docker compose stop
-docker compose cp viewflare:/data/. ../viewflare-backup
-docker compose start
+mkdir ../viewflare-backup
+docker compose exec db pg_dump -U viewflare -d viewflare -Fc -f /tmp/viewflare.dump
+docker compose cp db:/tmp/viewflare.dump ../viewflare-backup/viewflare.dump
+docker compose cp viewflare:/data/secret.key ../viewflare-backup/secret.key
+docker compose exec db rm /tmp/viewflare.dump
 ```
+
+(With `VIEWFLARE_SECRET_KEY` in `.env` there is no `secret.key` file: keep a copy of `.env` instead.)
 
 To restore, which **replaces** the current data:
 
 ```sh
-docker compose stop
-docker compose run --rm --no-deps --user root -v ../viewflare-backup:/backup:ro viewflare sh -c "test -f /backup/viewflare.db && find /data -mindepth 1 -delete && cp -a /backup/. /data/ && chown -R viewflare:viewflare /data && chmod -R go-rwx /data"
+docker compose up -d
+docker compose stop viewflare
+docker compose cp ../viewflare-backup/viewflare.dump db:/tmp/viewflare.dump
+docker compose exec db dropdb -U viewflare --force viewflare
+docker compose exec db createdb -U viewflare viewflare
+docker compose exec db pg_restore -U viewflare -d viewflare --single-transaction --exit-on-error /tmp/viewflare.dump
+docker compose exec db rm /tmp/viewflare.dump
+docker compose run --rm --no-deps --user root -v ../viewflare-backup:/backup:ro viewflare sh -c "cp /backup/secret.key /data/secret.key && chown viewflare:viewflare /data/secret.key && chmod 600 /data/secret.key"
 docker compose up -d
 ```
 
-On a new machine, run `docker compose create --build` before these commands. To move an install that ran without Docker, stop it, then restore from a copy of its `data/` folder the same way.
+On a new machine, create `.env` first, then run the same commands.
 
 ### On a server (VPS)
 
@@ -65,7 +83,7 @@ On a new machine, run `docker compose create --build` before these commands. To 
 
 ## Project layout
 
-- `backend/`: the Python app (FastAPI and SQLite) in `backend/viewflare/`, its tests in `backend/tests/`.
+- `backend/`: the Python app (FastAPI and PostgreSQL) in `backend/viewflare/`, its tests in `backend/tests/`.
   - `app.py` builds the app and `__main__.py` starts it.
   - `api/`: the routes, one file per area.
   - `core/`: settings, database, encryption, switches.
@@ -83,7 +101,7 @@ Imports go one way, and `backend/tests/test_layout.py` checks it: `core/` import
 
 ## Quick start
 
-Install [Python](https://www.python.org/downloads/) 3.12 or newer and [Node.js](https://nodejs.org) 24 or newer. Then, from the project folder:
+Install [Python](https://www.python.org/downloads/) 3.12 or newer, [Node.js](https://nodejs.org) 24 or newer and [Docker](https://docs.docker.com/get-started/get-docker/), which runs the development database. Then, from the project folder:
 
 **Once, on a new machine:**
 
@@ -104,7 +122,9 @@ Open http://localhost:5173. Press Ctrl+C to stop. Keys and accounts are added in
 
 `npm run dev` starts two programs, both reloading when you change the code: the API (Python, http://127.0.0.1:8000/api, interactive docs at `/api/docs`) and the web interface (Vite, port 5173, which forwards `/api` to the API). `npm run dev:api` and `npm run dev:web` start one of them.
 
-`npm run dev` uses its own database, `data/dev.db`, so development never touches the real one (`data/viewflare.db`, used by `python -m viewflare`). `VIEWFLARE_DB_PATH` overrides both. A `.env` file is optional: copy `.env.example` only for a server or to override what Settings holds.
+`npm run dev` first starts a PostgreSQL database in Docker (`compose.dev.yaml`, on `127.0.0.1:54329`, apart from the database of `docker compose up`), then the app on your computer. The database keeps running when you stop the app: `docker compose -f compose.dev.yaml stop` stops it. `VIEWFLARE_DATABASE_URL` points to another database instead. A `.env` file is optional: copy `.env.example` only for a server or to override what Settings holds.
+
+To run without Docker (`python -m viewflare`), set `VIEWFLARE_DATABASE_URL` to your own PostgreSQL database.
 
 ### Setup assistant
 
@@ -130,7 +150,7 @@ Open **Settings > Connections > Google > Set up**. The window lists the steps wi
 4. Download the JSON file Google offers and drop it in the window (or paste the client ID and secret).
 This is done once for the whole Google project. Then, to add a channel, click **Add a channel > YouTube > Connect with Google**, sign in and pick the channel on Google's screen: it is added (name, avatar, banner, description) and connected in one go. A channel already in ViewFlare is recognised by its YouTube ID and just gets connected, with its history kept; an archived one is connected but not restored. To connect a channel added earlier by link, choose **Connect Google** beside its account in Settings. A channel without YouTube gets it from its "..." menu, **Add a network**. For a brand channel, pick it on Google's account screen.
 
-The client secret and the Google tokens are stored encrypted in the database. The encryption key is created on first start in `data/secret.key` (outside Git, private to your user): back it up, because without it channels have to be connected again (it sits next to the database, so a backup of `data/` holds both). On Windows the file inherits the folder permissions. A `VIEWFLARE_SECRET_KEY` in `.env` replaces that file.
+The client secret and the Google tokens are stored encrypted in the database. The encryption key is created on first start in `data/secret.key` (outside Git, private to your user): back it up, because without it channels have to be connected again (back it up together with the database). On Windows the file inherits the folder permissions. A `VIEWFLARE_SECRET_KEY` in `.env` replaces that file.
 
 **For servers**, `.env` still works and wins over what is saved in Settings: set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (and `GOOGLE_REDIRECT_URI` if the address differs from `http://localhost:8000/api/google/callback`). Settings then shows "set in .env" and is read-only for them.
 
@@ -182,7 +202,10 @@ In `frontend/`, `npm run build` writes the interface into `backend/viewflare/web
 
 ### Checks
 
+The tests run on the PostgreSQL of `npm run db`, in databases of their own that they drop afterwards (`VIEWFLARE_TEST_SERVER` names another server).
+
 ```sh
+npm run db
 ruff check . && ruff format --check . && pytest
 cd frontend && npm run lint && npm run build
 ```

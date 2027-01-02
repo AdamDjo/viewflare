@@ -28,7 +28,7 @@ def router(ctx: Context) -> APIRouter:
     def _connect_instagram(
         channel_id: int | None, body: InstagramToken, background: BackgroundTasks
     ) -> dict:
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             if channel_id is not None:
                 records.require(conn, channel_id)
             try:
@@ -45,13 +45,13 @@ def router(ctx: Context) -> APIRouter:
         return {"connected": True, "channel": channel[0] if channel else None}
 
     def _first_instagram_sync(account_id: int) -> None:
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             instagram.sync_all(conn, ctx.current(conn), account_id)  # errors are kept per account
 
     @api.delete("/accounts/{account_id}/instagram", dependencies=[Depends(ctx.same_site_only)])
     def instagram_disconnect(account_id: int) -> dict[str, bool]:
         """Forget an Instagram token. The posts and their history stay."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             instagram.disconnect(conn, account_id)
             return {"connected": False}
 

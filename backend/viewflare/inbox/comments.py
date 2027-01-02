@@ -8,12 +8,11 @@ that have comments are looked at, so a channel costs at most RECENT_VIDEOS units
 from __future__ import annotations
 
 import re
-import sqlite3
 from datetime import UTC, datetime
 
 from viewflare.content import videos
 from viewflare.core import features, switch
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, Row, lock, transaction
 from viewflare.platforms import youtube
 
 FEATURE = "comments_to_answer"
@@ -61,7 +60,7 @@ def needs_answer(thread: youtube.CommentThread, owner_id: str) -> bool:
 
 
 def _store(
-    conn: sqlite3.Connection,
+    conn: Connection,
     account_id: int,
     fetched: dict[str, list[youtube.CommentThread]],
     window: list[str],
@@ -69,14 +68,16 @@ def _store(
     """Replace the stored comments of the fetched videos, and drop those of videos that left
     the window. One transaction."""
     with transaction(conn):
+        lock(conn, f"comments:{account_id}")  # a manual and a scheduled sync may overlap
         for video_id, threads in fetched.items():
             conn.execute(
-                "DELETE FROM comments_to_answer WHERE account_id = ? AND video_platform_id = ?",
+                "DELETE FROM comments_to_answer WHERE account_id = %s AND video_platform_id = %s",
                 (account_id, video_id),
             )
             conn.executemany(
                 "INSERT INTO comments_to_answer (account_id, comment_id, video_platform_id, "
-                "author, text, published_at, likes, is_question) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "author, text, published_at, likes, is_question) VALUES (%s, %s, %s, %s, %s, "
+                "%s, %s, %s)",
                 [
                     (
                         account_id,
@@ -86,20 +87,20 @@ def _store(
                         t.text,
                         t.published_at,
                         t.likes,
-                        int(is_question(t.text)),
+                        is_question(t.text),
                     )
                     for t in threads
                 ],
             )
-        marks = ",".join("?" * len(window)) or "NULL"
+        marks = ",".join(["%s"] * len(window)) or "NULL"
         conn.execute(
-            "DELETE FROM comments_to_answer WHERE account_id = ? "
+            "DELETE FROM comments_to_answer WHERE account_id = %s "
             f"AND video_platform_id NOT IN ({marks})",
             [account_id, *window],
         )
 
 
-def sync_account(conn: sqlite3.Connection, account: sqlite3.Row, api_key: str, budget: int) -> None:
+def sync_account(conn: Connection, account: Row, api_key: str, budget: int) -> None:
     """Fetch and store the comments to answer of one YouTube account.
 
     Raises youtube.YouTubeError (QuotaExceeded included) when the fetch fails; the error is
@@ -118,8 +119,8 @@ def sync_account(conn: sqlite3.Connection, account: sqlite3.Row, api_key: str, b
     window = [
         row["platform_id"]
         for row in conn.execute(
-            "SELECT platform_id FROM videos WHERE account_id = ? AND removed_at IS NULL "
-            "AND comments > 0 ORDER BY published_at DESC LIMIT ?",
+            "SELECT platform_id FROM videos WHERE account_id = %s AND removed_at IS NULL "
+            "AND comments > 0 ORDER BY published_at DESC, id LIMIT %s",
             (account["id"], RECENT_VIDEOS),
         )
     ]
@@ -136,20 +137,18 @@ def sync_account(conn: sqlite3.Connection, account: sqlite3.Row, api_key: str, b
         )
         with transaction(conn):
             conn.execute(
-                "UPDATE accounts SET comments_error = ? WHERE id = ?", (message, account["id"])
+                "UPDATE accounts SET comments_error = %s WHERE id = %s", (message, account["id"])
             )
         raise youtube.YouTubeError(message) from exc
     _store(conn, account["id"], fetched, window)
     with transaction(conn):
         conn.execute(
-            "UPDATE accounts SET comments_synced_at = ?, comments_error = NULL WHERE id = ?",
+            "UPDATE accounts SET comments_synced_at = %s, comments_error = NULL WHERE id = %s",
             (datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), account["id"]),
         )
 
 
-def sync_all(
-    conn: sqlite3.Connection, api_key: str, budget: int = videos.REFRESH_BUDGET
-) -> list[str]:
+def sync_all(conn: Connection, api_key: str, budget: int = videos.REFRESH_BUDGET) -> list[str]:
     """Refresh the comments of every active YouTube account whose channel has the feature on.
 
     Returns the error of each account that failed; the others go on.
@@ -176,27 +175,27 @@ def sync_all(
 
 
 def counts(
-    conn: sqlite3.Connection, channel_id: int | None = None, skip: set[int] = frozenset()
+    conn: Connection, channel_id: int | None = None, skip: set[int] = frozenset()
 ) -> tuple[int, int]:
     """(comments to answer, of which questions) over the channels that have the feature on,
     or over one of them. `skip` leaves channels out, which the Inbox never does."""
     if not switch.network_on(conn, "youtube"):
         return 0, 0
     off = features.disabled_channels(conn, FEATURE) | skip
-    marks = ",".join("?" * len(off))
+    marks = ",".join(["%s"] * len(off))
     row = conn.execute(
-        "SELECT count(*) AS total, coalesce(sum(c.is_question), 0) AS questions "
+        "SELECT count(*) AS total, count(*) FILTER (WHERE c.is_question) AS questions "
         "FROM comments_to_answer c JOIN accounts ON accounts.id = c.account_id "
         "JOIN channels ON channels.id = accounts.channel_id "
         "WHERE accounts.archived_at IS NULL AND channels.archived_at IS NULL "
         + (f"AND accounts.channel_id NOT IN ({marks}) " if off else "")
-        + ("AND accounts.channel_id = ?" if channel_id is not None else ""),
+        + ("AND accounts.channel_id = %s" if channel_id is not None else ""),
         [*off, *([channel_id] if channel_id is not None else [])],
     ).fetchone()
     return row["total"], row["questions"]
 
 
-def waiting(conn: sqlite3.Connection) -> int | None:
+def waiting(conn: Connection) -> int | None:
     """Comments to answer for the menu; None while no counted channel has been read."""
     if not switch.network_on(conn, "youtube"):
         return None
@@ -212,7 +211,7 @@ def waiting(conn: sqlite3.Connection) -> int | None:
     return counts(conn)[0]
 
 
-def list_by_channel(conn: sqlite3.Connection, video_id: int | None = None) -> list[dict]:
+def list_by_channel(conn: Connection, video_id: int | None = None) -> list[dict]:
     """Every active channel with its comments to answer: questions first, then newest. With
     `video_id`, only the comments of that video are counted and listed."""
     if not switch.network_on(conn, "youtube"):
@@ -255,9 +254,9 @@ def list_by_channel(conn: sqlite3.Connection, video_id: int | None = None) -> li
             "AND v.platform_id = c.video_platform_id) AS video_id, "
             "(SELECT title FROM videos v WHERE v.account_id = c.account_id "
             "AND v.platform_id = c.video_platform_id) AS video_title "
-            "FROM comments_to_answer c WHERE c.account_id = ? "
-            "AND (? IS NULL OR c.video_platform_id = "
-            "(SELECT platform_id FROM videos WHERE id = ? AND account_id = c.account_id)) "
+            "FROM comments_to_answer c WHERE c.account_id = %s "
+            "AND (%s::bigint IS NULL OR c.video_platform_id = "
+            "(SELECT platform_id FROM videos WHERE id = %s AND account_id = c.account_id)) "
             "ORDER BY c.is_question DESC, c.published_at DESC",
             (row["account_id"], video_id, video_id),
         ):

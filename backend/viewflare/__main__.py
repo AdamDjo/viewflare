@@ -7,21 +7,20 @@ import sys
 from pathlib import Path
 
 import uvicorn
-from dotenv import load_dotenv
 from uvicorn._subprocess import get_subprocess
 from uvicorn.supervisors.basereload import BaseReload
 
 from viewflare.app import create_app
 from viewflare.core.config import load_settings
 
-DEV_DB_PATH = "data/dev.db"
 
-
-def use_dev_database() -> None:
-    """Development never touches the real database, unless VIEWFLARE_DB_PATH says which one."""
-    load_dotenv(Path.cwd() / ".env", override=False)
-    if not os.environ.get("VIEWFLARE_DB_PATH", "").strip():
-        os.environ["VIEWFLARE_DB_PATH"] = DEV_DB_PATH
+def require_database_url() -> None:
+    """Outside development, never fall back on the development database without saying so."""
+    if not os.environ.get("VIEWFLARE_DATABASE_URL", "").strip():
+        raise SystemExit(
+            "ViewFlare cannot start: set VIEWFLARE_DATABASE_URL to your PostgreSQL database "
+            "(see .env.example), or use `docker compose up`."
+        )
 
 
 def restart_worker(reloader: BaseReload) -> None:
@@ -38,9 +37,9 @@ def restart_worker(reloader: BaseReload) -> None:
 
 def main() -> None:
     reload = "--reload" in sys.argv[1:]
-    if reload:
-        use_dev_database()
-    settings = load_settings()
+    settings = load_settings()  # also reads .env
+    if not reload:
+        require_database_url()
     print(f"ViewFlare API running on http://{settings.host}:{settings.port}/api")
     if not settings.is_local_only:
         print(

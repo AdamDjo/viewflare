@@ -2,6 +2,7 @@
 
 from datetime import UTC, date, datetime, timedelta
 
+import database as test_database
 import pytest
 
 # One clock: `make_video` dates everything from this NOW.
@@ -104,17 +105,17 @@ def test_channels_needing_attention_come_first():
 def connect_google(conn, account_id: int, synced: str, rows: dict[str, tuple]) -> None:
     """A Google connection with `{day: (views, gained, lost)}`."""
     conn.execute(
-        "INSERT INTO google_connections (account_id, refresh_token, scope) VALUES (?, 'x', 'y')",
+        "INSERT INTO google_connections (account_id, refresh_token, scope) VALUES (%s, 'x', 'y')",
         (account_id,),
     )
     conn.execute(
-        "INSERT INTO channel_analytics_syncs (account_id, synced_at) VALUES (?, ?)",
+        "INSERT INTO channel_analytics_syncs (account_id, synced_at) VALUES (%s, %s)",
         (account_id, synced),
     )
     conn.executemany(
         "INSERT INTO channel_analytics_days "
         "(account_id, day, format, views, subscribers_gained, subscribers_lost) "
-        "VALUES (?, ?, 'video', ?, ?, ?)",
+        "VALUES (%s, %s, 'video', %s, %s, %s)",
         [(account_id, found, *values) for found, values in rows.items()],
     )
 
@@ -124,7 +125,7 @@ def database(tmp_path):
     with make_client(tmp_path):
         first = add_channel(tmp_path, "Lore", LORE)
         second = add_channel(tmp_path, "Other", "UC-other")
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(test_database.URL)
     accounts = dict(conn.execute("SELECT channel_id, id FROM accounts").fetchall())
     yield conn, accounts[first], accounts[second]
     conn.close()

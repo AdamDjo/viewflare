@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
+import database
 import test_studio
 
 from viewflare.analytics import channel_analytics
@@ -19,7 +20,7 @@ def _day(back: int) -> str:
 
 
 def _sync(tmp_path, **kwargs) -> list[str]:
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     try:
         return channel_analytics.sync_all(conn, test_studio.settings_for(tmp_path), **kwargs)
     finally:
@@ -43,8 +44,8 @@ def _formats(tmp_path) -> dict[str, str | None]:
 
 
 def _set(tmp_path, sql: str, *values) -> None:
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         conn.execute(sql, values)
     conn.close()
 

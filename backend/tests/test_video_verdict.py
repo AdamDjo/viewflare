@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+import database
 import pytest
 from fastapi.testclient import TestClient
 
@@ -100,7 +101,7 @@ def iso(age: timedelta) -> str:
 def add_video(conn, account: int, name: str, *, seconds: int, views: int) -> None:
     conn.execute(
         "INSERT INTO videos (account_id, platform_id, title, published_at, duration_seconds, "
-        "views, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "views, synced_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
         (account, name, name, iso(timedelta(days=20)), seconds, views, iso(timedelta())),
     )
 
@@ -108,22 +109,26 @@ def add_video(conn, account: int, name: str, *, seconds: int, views: int) -> Non
 @pytest.fixture
 def client(tmp_path):
     """A channel with six long videos, one of them slow, and six Shorts, one rising."""
-    path = tmp_path / "viewflare.db"
-    with TestClient(create_app(Settings(db_path=path)), base_url="http://localhost") as client:
+    path = database.URL
+    with TestClient(
+        create_app(Settings(database_url=path, data_dir=tmp_path)), base_url="http://localhost"
+    ) as client:
         conn = connect(path)
-        with conn:
-            channel = conn.execute("INSERT INTO channels (name) VALUES ('Lore')").lastrowid
+        with conn.transaction():
+            channel = conn.execute(
+                "INSERT INTO channels (name) VALUES ('Lore') RETURNING id"
+            ).fetchone()[0]
             account = conn.execute(
                 "INSERT INTO accounts (channel_id, platform, platform_id) "
-                "VALUES (?, 'youtube', 'UC1')",
+                "VALUES (%s, 'youtube', 'UC1') RETURNING id",
                 (channel,),
-            ).lastrowid
+            ).fetchone()[0]
             for name, views in (*((f"long{n}", 1000) for n in range(1, 6)), ("slow", 100)):
                 add_video(conn, account, name, seconds=600, views=views)
             # The Shorts have far fewer views than the long videos: they are not slow for it.
             for name in ("short1", "short2", "short3", "short4", "short5", "rising"):
                 add_video(conn, account, name, seconds=30, views=200)
-            conn.execute("UPDATE videos SET rising = 1 WHERE platform_id = 'rising'")
+            conn.execute("UPDATE videos SET rising = true WHERE platform_id = 'rising'")
             conn.execute(
                 "INSERT INTO video_studio_stats (video_id, ctr, impressions, "
                 "avg_view_percentage, updated_at) "
@@ -171,8 +176,8 @@ def test_the_table_gets_the_share_watched_and_sorts_on_it(client):
 def test_reach_of_one_video_by_source(client, tmp_path):
     video = listed(client, "q=long1")["videos"][0]["id"]
     assert client.get(f"/api/videos/{video}/reach").json()["long"]["sources"] == []
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         conn.execute(
             "INSERT INTO google_connections (account_id, refresh_token, scope) VALUES (1, 'x', 'x')"
         )
@@ -188,18 +193,18 @@ def test_reach_of_one_video_by_source(client, tmp_path):
 
 def test_comments_and_changes_of_one_video(client, tmp_path):
     videos = {v["title"]: v["id"] for v in listed(client)["videos"]}
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         for name in ("long1", "slow"):
             conn.execute(
                 "INSERT INTO comments_to_answer (account_id, comment_id, video_platform_id, "
                 "author, text, published_at, likes, is_question) "
-                "VALUES (1, ?, ?, 'Ann', 'How?', ?, 0, 1)",
+                "VALUES (1, %s, %s, 'Ann', 'How?', %s, 0, true)",
                 (f"c-{name}", name, iso(timedelta(days=1))),
             )
             conn.execute(
                 "INSERT INTO video_changes (video_id, field, old_value, new_value, "
-                "detected_at) VALUES (?, 'title', 'a', 'b', ?)",
+                "detected_at) VALUES (%s, 'title', 'a', 'b', %s)",
                 (videos[name], iso(timedelta(days=1))),
             )
     conn.close()
@@ -237,8 +242,8 @@ def test_a_verdict_carries_its_number_and_an_honest_next_step(figures, number, s
 
 @pytest.mark.parametrize("order", ["desc", "asc"])
 def test_sorting_on_new_subscribers_puts_unknown_last(client, tmp_path, order):
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         conn.execute("UPDATE video_studio_stats SET subscribers_gained = 3")
     conn.close()
     assert listed(client, f"sort=subs&order={order}")["videos"][0]["title"] == "long1"
@@ -246,8 +251,8 @@ def test_sorting_on_new_subscribers_puts_unknown_last(client, tmp_path, order):
 
 def test_no_24h_column_while_no_listed_video_has_the_figure(client, tmp_path):
     assert listed(client)["has_24h"] is False
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         conn.execute("UPDATE videos SET views_24h = 3 WHERE platform_id = 'long1'")
     conn.close()
     assert listed(client)["has_24h"] is True

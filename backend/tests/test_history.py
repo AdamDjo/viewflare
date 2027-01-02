@@ -3,6 +3,7 @@
 import time
 from datetime import UTC, datetime, timedelta
 
+import database as test_database
 import pytest
 from fastapi.testclient import TestClient
 from test_videos import LORE, RAID, FakeYouTube, add_channel, ids, make_client, video_item
@@ -10,7 +11,6 @@ from test_videos import LORE, RAID, FakeYouTube, add_channel, ids, make_client, 
 from viewflare.app import create_app
 from viewflare.content import history, videos
 from viewflare.content.history import DAY, HOUR
-from viewflare.core import db
 from viewflare.core.config import Settings
 from viewflare.core.db import connect, init_db
 from viewflare.jobs import scheduler
@@ -41,9 +41,9 @@ def fake_youtube(monkeypatch):
 
 @pytest.fixture
 def conn(tmp_path):
-    init_db(tmp_path / "viewflare.db")
-    connection = connect(tmp_path / "viewflare.db")
-    with connection:
+    init_db(test_database.URL)
+    connection = connect(test_database.URL)
+    with connection.transaction():
         connection.execute("INSERT INTO accounts (platform, platform_id) VALUES ('youtube', 'UC1')")
     yield connection
     connection.close()
@@ -53,14 +53,14 @@ def add_video(
     conn, name: str, age: int, snapshots: dict[int, int | None], duration: int = 600
 ) -> int:
     """A video released `age` seconds ago, with views at `{seconds before NOW: views}`."""
-    with conn:
+    with conn.transaction():
         video_id = conn.execute(
             "INSERT INTO videos (account_id, platform_id, title, published_at, "
-            "duration_seconds, synced_at) VALUES (1, ?, ?, ?, ?, ?)",
+            "duration_seconds, synced_at) VALUES (1, %s, %s, %s, %s, %s) RETURNING id",
             (name, name, iso(NOW - age), duration, iso(NOW)),
-        ).lastrowid
+        ).fetchone()[0]
         conn.executemany(
-            "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (?, ?, ?)",
+            "INSERT INTO video_snapshots (video_id, taken_at, views) VALUES (%s, %s, %s)",
             [(video_id, NOW - ago, views) for ago, views in snapshots.items()],
         )
     return video_id
@@ -68,7 +68,7 @@ def add_video(
 
 def metrics(conn, video_id: int):
     history.update_metrics(conn, 1, NOW)
-    return conn.execute("SELECT * FROM videos WHERE id = ?", (video_id,)).fetchone()
+    return conn.execute("SELECT * FROM videos WHERE id = %s", (video_id,)).fetchone()
 
 
 def snapshots(conn, platform_id: str) -> list[int]:
@@ -76,7 +76,7 @@ def snapshots(conn, platform_id: str) -> list[int]:
         row[0]
         for row in conn.execute(
             "SELECT video_snapshots.views FROM video_snapshots JOIN videos ON videos.id = video_id "
-            "WHERE platform_id = ? ORDER BY taken_at",
+            "WHERE platform_id = %s ORDER BY taken_at",
             (platform_id,),
         )
     ]
@@ -85,8 +85,8 @@ def snapshots(conn, platform_id: str) -> list[int]:
 def age_history(path, seconds: int) -> None:
     """Pretend every stored snapshot was taken `seconds` earlier."""
     connection = connect(path)
-    with connection:
-        connection.execute("UPDATE video_snapshots SET taken_at = taken_at - ?", (seconds,))
+    with connection.transaction():
+        connection.execute("UPDATE video_snapshots SET taken_at = taken_at - %s", (seconds,))
     connection.close()
 
 
@@ -102,11 +102,11 @@ def refresh_a_day_ago(client, path) -> None:
 def test_every_refresh_adds_a_snapshot(tmp_path, fake_youtube):
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
-        refresh_a_day_ago(client, tmp_path / "viewflare.db")
+        refresh_a_day_ago(client, test_database.URL)
         fake_youtube.uploads[LORE][0]["statistics"]["viewCount"] = "1120"
         body = client.post("/api/videos/refresh").json()
 
-    connection = connect(tmp_path / "viewflare.db")
+    connection = connect(test_database.URL)
     assert snapshots(connection, "one") == [1000, 1000, 1120]
     likes = connection.execute("SELECT count(likes) FROM video_snapshots").fetchone()[0]
     connection.close()
@@ -128,7 +128,7 @@ def test_first_refresh_has_nothing_to_compare_yet(tmp_path, fake_youtube):
 def test_sort_by_the_last_24_hours_puts_unknown_last(tmp_path, fake_youtube):
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
-        refresh_a_day_ago(client, tmp_path / "viewflare.db")
+        refresh_a_day_ago(client, test_database.URL)
         fake_youtube.uploads[LORE][1]["statistics"]["viewCount"] = "900"
         add_channel(tmp_path, "Raid", RAID)
         client.post("/api/videos/refresh")
@@ -143,10 +143,10 @@ def test_figures_about_now_are_hidden_when_the_last_refresh_is_old(tmp_path, fak
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
         client.post("/api/videos/refresh")
-        connection = connect(tmp_path / "viewflare.db")
-        with connection:
+        connection = connect(test_database.URL)
+        with connection.transaction():
             connection.execute(
-                "UPDATE videos SET views_24h = 500, rising = 1, synced_at = ?",
+                "UPDATE videos SET views_24h = 500, rising = true, synced_at = %s",
                 (iso(NOW - history.STALE_AFTER - HOUR),),
             )
         connection.close()
@@ -159,17 +159,17 @@ def test_a_removed_video_keeps_its_history_if_it_comes_back(tmp_path, fake_youtu
     with make_client(tmp_path) as client:
         add_channel(tmp_path, "Lore", LORE)
         client.post("/api/videos/refresh")
-        age_history(tmp_path / "viewflare.db", HOUR)
+        age_history(test_database.URL, HOUR)
         fake_youtube.missing = {"two"}
         gone = client.post("/api/videos/refresh").json()
         fake_youtube.missing = set()
-        age_history(tmp_path / "viewflare.db", HOUR)
+        age_history(test_database.URL, HOUR)
         back = client.post("/api/videos/refresh").json()
 
     assert ids(gone) == ["one"]
     assert gone["total"] == gone["channels"][0]["accounts"][0]["video_count"] == 1
     assert sorted(ids(back)) == ["one", "two"]
-    connection = connect(tmp_path / "viewflare.db")
+    connection = connect(test_database.URL)
     assert snapshots(connection, "two") == [200, 200]
     connection.close()
 
@@ -180,10 +180,10 @@ def test_a_video_gone_for_a_month_is_deleted_with_its_history(tmp_path, fake_you
         client.post("/api/videos/refresh")
         fake_youtube.missing = {"two"}
         client.post("/api/videos/refresh")
-        connection = connect(tmp_path / "viewflare.db")
-        with connection:
+        connection = connect(test_database.URL)
+        with connection.transaction():
             connection.execute(
-                "UPDATE videos SET removed_at = ? WHERE removed_at IS NOT NULL",
+                "UPDATE videos SET removed_at = %s WHERE removed_at IS NOT NULL",
                 (iso(NOW - (videos.REMOVED_KEPT_DAYS + 1) * DAY),),
             )
         client.post("/api/videos/refresh")
@@ -202,11 +202,11 @@ def test_moving_an_account_keeps_its_history(tmp_path, fake_youtube):
         add_channel(tmp_path, "Lore", LORE)
         other = add_channel(tmp_path, "Other", None)
         client.post("/api/videos/refresh")
-        age_history(tmp_path / "viewflare.db", HOUR)
+        age_history(test_database.URL, HOUR)
         client.patch("/api/accounts/1", json={"channel_id": other})
         client.post("/api/videos/refresh")
 
-    connection = connect(tmp_path / "viewflare.db")
+    connection = connect(test_database.URL)
     assert snapshots(connection, "one") == [1000, 1000]
     connection.close()
 
@@ -220,7 +220,7 @@ def test_old_snapshots_are_thinned_to_one_a_day(conn):
     # Released that same day: its first week is kept hour by hour.
     young = add_video(conn, "young", NOW - day, old)
 
-    with conn:
+    with conn.transaction():
         history.thin_snapshots(conn, 1, NOW)
 
     assert snapshots(conn, "old") == [109, 1, 2]
@@ -296,28 +296,11 @@ def test_a_hidden_count_has_no_figures(conn):
     assert (row["views_24h"], row["rising"], row["score"]) == (None, 0, None)
 
 
-def test_migration_6_starts_the_history_from_the_stored_stats(tmp_path):
-    path = tmp_path / "viewflare.db"
-    connection = connect(path)
-    db.migrate(connection, db.MIGRATIONS[:5])
-    with connection:
-        connection.execute("INSERT INTO accounts (platform, platform_id) VALUES ('youtube', 'UC1')")
-        connection.execute(
-            "INSERT INTO videos (account_id, platform_id, title, published_at, views, synced_at) "
-            "VALUES (1, 'v', 'v', '2026-01-01T00:00:00Z', 42, '2026-02-01T00:00:00Z')"
-        )
-    db.migrate(connection)
-
-    row = connection.execute("SELECT taken_at, views FROM video_snapshots").fetchone()
-    assert tuple(row) == (history.epoch("2026-02-01T00:00:00Z"), 42)
-    connection.close()
-
-
 @pytest.fixture
 def database(tmp_path, fake_youtube):
-    init_db(tmp_path / "viewflare.db")
+    init_db(test_database.URL)
     add_channel(tmp_path, "Lore", LORE)
-    connection = connect(tmp_path / "viewflare.db")
+    connection = connect(test_database.URL)
     yield connection
     connection.close()
 
@@ -366,22 +349,22 @@ def test_an_automatic_run_waits_while_a_manual_refresh_runs(database):
 
 
 def test_the_schedule_is_hourly_and_survives_a_restart(tmp_path, database, fake_youtube):
-    refresher = scheduler.AutoRefresh(tmp_path / "viewflare.db", "test-key")
+    refresher = scheduler.AutoRefresh(test_database.URL, "test-key")
     refresher.tick()
     refresher.tick()
     assert fake_youtube.calls.count("channels") == 1
 
-    with database:
-        database.execute("UPDATE job_runs SET started_at = ?", (iso(NOW - HOUR - 60),))
-    scheduler.AutoRefresh(tmp_path / "viewflare.db", "test-key").tick()
+    with database.transaction():
+        database.execute("UPDATE job_runs SET started_at = %s", (iso(NOW - HOUR - 60),))
+    scheduler.AutoRefresh(test_database.URL, "test-key").tick()
     assert fake_youtube.calls.count("channels") == 2
 
 
 def test_a_clock_moved_back_does_not_stall_the_schedule(database):
     now = datetime.now(UTC)
-    with database:
+    with database.transaction():
         database.execute(
-            "INSERT INTO job_runs (job, started_at) VALUES ('videos', ?)",
+            "INSERT INTO job_runs (job, started_at) VALUES ('videos', %s)",
             (iso(NOW + 30 * DAY),),
         )
 
@@ -398,9 +381,9 @@ def test_automatic_runs_stay_within_the_daily_budget(database, fake_youtube):
 
 
 def test_a_run_cut_short_is_marked_when_the_app_starts_again(database):
-    with database:
+    with database.transaction():
         database.execute(
-            "INSERT INTO job_runs (job, started_at) VALUES ('videos', ?)", (iso(NOW - 60),)
+            "INSERT INTO job_runs (job, started_at) VALUES ('videos', %s)", (iso(NOW - 60),)
         )
 
     scheduler.mark_interrupted(database)
@@ -412,10 +395,13 @@ def test_a_run_cut_short_is_marked_when_the_app_starts_again(database):
 
 def test_the_app_refreshes_on_its_own_when_enabled(tmp_path, fake_youtube, monkeypatch):
     monkeypatch.setattr(scheduler, "START_DELAY_SECONDS", 0)
-    init_db(tmp_path / "viewflare.db")
+    init_db(test_database.URL)
     add_channel(tmp_path, "Lore", LORE)
     settings = Settings(
-        db_path=tmp_path / "viewflare.db", youtube_api_key="test-key", auto_refresh=True
+        database_url=test_database.URL,
+        data_dir=tmp_path,
+        youtube_api_key="test-key",
+        auto_refresh=True,
     )
 
     with TestClient(create_app(settings), base_url="http://localhost") as client:
@@ -439,7 +425,10 @@ def test_the_app_refreshes_on_its_own_when_enabled(tmp_path, fake_youtube, monke
 )
 def test_the_page_says_why_automatic_refresh_is_off(tmp_path, fake_youtube, api_key, auto, reason):
     settings = Settings(
-        db_path=tmp_path / "viewflare.db", youtube_api_key=api_key, auto_refresh=auto
+        database_url=test_database.URL,
+        data_dir=tmp_path,
+        youtube_api_key=api_key,
+        auto_refresh=auto,
     )
 
     with TestClient(create_app(settings), base_url="http://localhost") as client:
@@ -464,9 +453,9 @@ def test_refresh_cost_matches_the_quota_spent(database):
 
 
 def test_pages_can_read_while_a_refresh_writes(tmp_path, database):
-    reader = connect(tmp_path / "viewflare.db")
-    with database:
-        database.execute("BEGIN EXCLUSIVE")
+    reader = connect(test_database.URL)
+    with database.transaction():
+        database.execute("LOCK TABLE channels IN EXCLUSIVE MODE")
         database.execute("UPDATE channels SET name = 'Busy'")
         assert reader.execute("SELECT name FROM channels").fetchone()[0] == "Lore"
     reader.close()

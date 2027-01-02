@@ -1,10 +1,10 @@
 """The daily Discord summary: built from stored data, sent to a fake webhook only."""
 
 import json
-import sqlite3
 from datetime import UTC, datetime, timedelta
 from urllib.error import HTTPError, URLError
 
+import database
 import pytest
 from fastapi.testclient import TestClient
 from test_videos import add_channel
@@ -67,37 +67,37 @@ NOW = datetime(2026, 12, 6, 9, 0, tzinfo=UTC)
 
 def add_video(conn, channel_id, platform_id, title, views_24h, *, rising=False, synced=NOW):
     account = conn.execute(
-        "SELECT id FROM accounts WHERE channel_id = ?", (channel_id,)
+        "SELECT id FROM accounts WHERE channel_id = %s", (channel_id,)
     ).fetchone()[0]
-    with conn:
+    with conn.transaction():
         conn.execute(
             "INSERT INTO videos (account_id, platform_id, title, published_at, views, "
-            "synced_at, views_24h, rising) VALUES (?, ?, ?, ?, 100, ?, ?, ?)",
+            "synced_at, views_24h, rising) VALUES (%s, %s, %s, %s, 100, %s, %s, %s)",
             (account, platform_id, title, "2026-12-01T00:00:00Z", iso(synced), views_24h, rising),
         )
 
 
 def add_comment(conn, channel_id, comment_id, *, question=False):
     account = conn.execute(
-        "SELECT id FROM accounts WHERE channel_id = ?", (channel_id,)
+        "SELECT id FROM accounts WHERE channel_id = %s", (channel_id,)
     ).fetchone()[0]
-    with conn:
+    with conn.transaction():
         conn.execute(
             "INSERT INTO comments_to_answer (account_id, comment_id, video_platform_id, author, "
-            "text, published_at, is_question) VALUES (?, ?, 'v1', 'a', 'hi', ?, ?)",
-            (account, comment_id, iso(NOW), int(question)),
+            "text, published_at, is_question) VALUES (%s, %s, 'v1', 'a', 'hi', %s, %s)",
+            (account, comment_id, iso(NOW), question),
         )
 
 
 @pytest.fixture
 def channels(tmp_path):
-    init_db(tmp_path / "viewflare.db")
+    init_db(database.URL)
     lore = add_channel(tmp_path, "Lore", "UC1")
     raid = add_channel(tmp_path, "Raid", "UC2")
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         conn.execute(
-            "UPDATE channels SET email_alias = 'lore@example.com', emails_unread = 2 WHERE id = ?",
+            "UPDATE channels SET email_alias = 'lore@example.com', emails_unread = 2 WHERE id = %s",
             (lore,),
         )
     yield conn, lore, raid
@@ -173,7 +173,7 @@ def test_summary_lists_growing_videos_comments_and_emails(channels):
 
 def test_a_channel_with_the_summary_off_is_left_out(channels):
     conn, lore, raid = channels
-    with conn:
+    with conn.transaction():
         features.set_enabled(conn, raid, {"discord_summary": False})
         features.set_enabled(conn, lore, {"unread_emails": False, "comments_to_answer": False})
     add_comment(conn, lore, "c1")
@@ -195,8 +195,8 @@ def test_a_long_summary_stays_within_discord_limit(channels):
     conn, lore, _ = channels
     for index in range(40):
         name = f"Channel {index} " + "x" * 60
-        with conn:
-            conn.execute("INSERT INTO channels (name) VALUES (?)", (name,))
+        with conn.transaction():
+            conn.execute("INSERT INTO channels (name) VALUES (%s)", (name,))
     text = discord.preview(conn, NOW)["text"]
     assert len(text) <= discord.MAX_CHARS
     assert text.endswith("…more in ViewFlare.")
@@ -237,9 +237,9 @@ def test_due_once_a_day_from_the_set_time(channels):
     assert discord.is_due(conn, "08:00", local(10, 30))
     # Missed by more than a few hours: wait for tomorrow rather than send it in the evening.
     assert not discord.is_due(conn, "08:00", local(11, 0))
-    with conn:
+    with conn.transaction():
         conn.execute(
-            "INSERT INTO job_runs (job, started_at) VALUES (?, ?)",
+            "INSERT INTO job_runs (job, started_at) VALUES (%s, %s)",
             (discord_api.JOB, iso(local(8, 1).astimezone(UTC))),
         )
     assert not discord.is_due(conn, "08:00", local(9, 0))
@@ -266,9 +266,9 @@ def test_nothing_is_sent_without_a_webhook(channels, webhook):
 
 
 def test_the_scheduler_sends_at_the_set_time(tmp_path, webhook, monkeypatch):
-    db = tmp_path / "viewflare.db"
+    db = database.URL
     init_db(db)
-    settings = Settings(db_path=db, discord_webhook_url=WEBHOOK)
+    settings = Settings(database_url=db, data_dir=tmp_path, discord_webhook_url=WEBHOOK)
     refresher = scheduler.AutoRefresh(db, "", settings)
     monkeypatch.setattr(discord, "is_due", lambda conn, at, now=None: at == "08:00")
     refresher.tick()
@@ -279,7 +279,7 @@ def test_the_scheduler_sends_at_the_set_time(tmp_path, webhook, monkeypatch):
 
 
 def make_client(tmp_path, **overrides):
-    settings = Settings(db_path=tmp_path / "data" / "viewflare.db", **overrides)
+    settings = Settings(database_url=database.URL, data_dir=tmp_path / "data", **overrides)
     return TestClient(create_app(settings), base_url="http://localhost")
 
 
@@ -303,7 +303,7 @@ def test_save_the_webhook_encrypted_and_never_show_it(tmp_path, webhook):
         # A blank URL keeps the saved one and only changes the time.
         assert client.put("/api/connections/discord", json={"time": "09:00"}).status_code == 200
     raw = (
-        sqlite3.connect(tmp_path / "data" / "viewflare.db")
+        connect(database.URL)
         .execute("SELECT value, secret FROM app_settings WHERE key = 'discord_webhook_url'")
         .fetchone()
     )
@@ -380,9 +380,9 @@ def test_changes_from_another_page_are_refused(tmp_path, webhook):
 
 def test_a_failed_send_is_tried_again_later_the_same_day(channels):
     conn, *_ = channels
-    with conn:
+    with conn.transaction():
         conn.execute(
-            "INSERT INTO job_runs (job, started_at, finished_at, ok) VALUES (?, ?, ?, 0)",
+            "INSERT INTO job_runs (job, started_at, finished_at, ok) VALUES (%s, %s, %s, false)",
             (discord_api.JOB, iso(local(8, 0).astimezone(UTC)), iso(local(8, 0).astimezone(UTC))),
         )
     assert not discord.is_due(conn, "08:00", local(8, 5))
@@ -404,10 +404,10 @@ def test_a_bad_env_webhook_never_shows_up_in_errors(tmp_path, webhook):
 
 def test_the_test_message_stays_within_discord_limit(tmp_path, webhook):
     with make_client(tmp_path) as client:
-        conn = connect(tmp_path / "data" / "viewflare.db")
-        with conn:
+        conn = connect(database.URL)
+        with conn.transaction():
             for index in range(40):
-                conn.execute("INSERT INTO channels (name) VALUES (?)", (f"C{index} " + "x" * 60,))
+                conn.execute("INSERT INTO channels (name) VALUES (%s)", (f"C{index} " + "x" * 60,))
         conn.close()
         client.post("/api/connections/discord/test", json={"webhook_url": WEBHOOK})
     content = webhook.sent[0]["body"]["content"]

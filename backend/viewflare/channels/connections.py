@@ -11,12 +11,11 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import sqlite3
 from datetime import UTC, datetime
 
 from viewflare.core import switch
 from viewflare.core.config import DEFAULT_IMAP_PORT, Settings
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, transaction
 from viewflare.core.vault import Vault, VaultError
 from viewflare.inbox import emails
 from viewflare.platforms import discord_api
@@ -68,7 +67,7 @@ def _vault(settings: Settings) -> Vault | None:
     return Vault(settings.secret_key) if settings.secret_key else None
 
 
-def read_stored(conn: sqlite3.Connection, settings: Settings) -> dict[str, str]:
+def read_stored(conn: Connection, settings: Settings) -> dict[str, str]:
     """Stored values, decrypted. A secret that cannot be read (changed key) is left out."""
     vault = _vault(settings)
     values: dict[str, str] = {}
@@ -87,7 +86,7 @@ def read_stored(conn: sqlite3.Connection, settings: Settings) -> dict[str, str]:
     return values
 
 
-def save(conn: sqlite3.Connection, settings: Settings, values: dict[str, str]) -> None:
+def save(conn: Connection, settings: Settings, values: dict[str, str]) -> None:
     vault = _vault(settings)
     if vault is None:
         raise SetupError("ViewFlare has no secret key to protect the values with.")
@@ -98,15 +97,17 @@ def save(conn: sqlite3.Connection, settings: Settings, values: dict[str, str]) -
                 raise KeyError(key)
             secret = key in SECRET_KEYS
             conn.execute(
-                "INSERT OR REPLACE INTO app_settings (key, value, secret, updated_at) "
-                "VALUES (?, ?, ?, ?)",
-                (key, vault.encrypt(value) if secret else value, int(secret), now),
+                "INSERT INTO app_settings (key, value, secret, updated_at) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT (key) DO UPDATE SET "
+                "value = excluded.value, secret = excluded.secret, "
+                "updated_at = excluded.updated_at",
+                (key, vault.encrypt(value) if secret else value, secret, now),
             )
 
 
-def forget(conn: sqlite3.Connection, keys: tuple[str, ...]) -> None:
+def forget(conn: Connection, keys: tuple[str, ...]) -> None:
     with transaction(conn):
-        conn.executemany("DELETE FROM app_settings WHERE key = ?", [(key,) for key in keys])
+        conn.executemany("DELETE FROM app_settings WHERE key = %s", [(key,) for key in keys])
 
 
 # --- Resolution: .env first, then what was saved in the app ------------------------------
@@ -120,7 +121,7 @@ def imap_source(settings: Settings) -> str | None:
     return "env" if settings.imap_configured else None
 
 
-def effective(conn: sqlite3.Connection, settings: Settings) -> Settings:
+def effective(conn: Connection, settings: Settings) -> Settings:
     """The settings to use now: `.env` values as they are, the saved ones where `.env` is empty."""
     stored = read_stored(conn, settings)
     changes: dict[str, object] = {}
@@ -144,14 +145,15 @@ def effective(conn: sqlite3.Connection, settings: Settings) -> Settings:
 # --- What the pages may see: states and non-secret fields only ---------------------------
 
 
-def _google_problem(conn: sqlite3.Connection) -> str | None:
+def _google_problem(conn: Connection) -> str | None:
     broken = conn.execute(
-        "SELECT COUNT(*) FROM google_connections WHERE needs_reconnect = 1"
+        "SELECT COUNT(*) FROM google_connections WHERE needs_reconnect"
     ).fetchone()[0]
     if broken:
         return "A channel must be connected to Google again."
     failed = conn.execute(
-        "SELECT studio_error FROM google_connections WHERE studio_error IS NOT NULL LIMIT 1"
+        "SELECT studio_error FROM google_connections WHERE studio_error IS NOT NULL "
+        "ORDER BY account_id LIMIT 1"
     ).fetchone()
     return failed["studio_error"] if failed else None
 
@@ -161,17 +163,17 @@ LOST_MESSAGE = (
 )
 
 
-def _unreadable_secrets(conn: sqlite3.Connection, settings: Settings) -> set[str]:
+def _unreadable_secrets(conn: Connection, settings: Settings) -> set[str]:
     """Keys of saved secrets that exist but cannot be decrypted with the current key."""
     readable = read_stored(conn, settings)
     return {
         row["key"]
-        for row in conn.execute("SELECT key FROM app_settings WHERE secret = 1")
+        for row in conn.execute("SELECT key FROM app_settings WHERE secret")
         if row["key"] not in readable
     }
 
 
-def status(conn: sqlite3.Connection, base: Settings) -> dict:
+def status(conn: Connection, base: Settings) -> dict:
     """The state of both connections. Never a secret: only whether one is set."""
     now = effective(conn, base)
     stored = read_stored(conn, base)
@@ -232,7 +234,7 @@ def summary_time(stored: dict[str, str]) -> str:
 
 
 def _discord(
-    conn: sqlite3.Connection,
+    conn: Connection,
     base: Settings,
     now: Settings,
     stored: dict[str, str],
@@ -255,7 +257,7 @@ def _discord(
     }
 
 
-def channel_states(conn: sqlite3.Connection) -> list[dict]:
+def channel_states(conn: Connection) -> list[dict]:
     """Each active channel with a known YouTube account: is it connected to Google?"""
     states: dict[int, dict] = {}
     for row in conn.execute(
@@ -369,7 +371,7 @@ def clean_mailbox(user: str, host: str, port: int) -> tuple[str, str, int]:
 
 
 def password_to_try(
-    conn: sqlite3.Connection, settings: Settings, typed: str, host: str, port: int, user: str
+    conn: Connection, settings: Settings, typed: str, host: str, port: int, user: str
 ) -> str:
     """The mailbox password typed in the form, or else the saved one. Empty when there is none."""
     stored = read_stored(conn, settings)

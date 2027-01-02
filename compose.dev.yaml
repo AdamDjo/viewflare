@@ -1,0 +1,27 @@
+# The development database only: `npm run dev` starts it, the app itself runs on your computer.
+# The tests use the same server, in databases of their own. On this computer only, with a
+# throwaway password: never use this file for a real install (see compose.yaml).
+
+name: viewflare-dev
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: viewflare
+      POSTGRES_PASSWORD: viewflare
+      POSTGRES_DB: viewflare_dev
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - data:/var/lib/postgresql
+    healthcheck:
+      # Over TCP: the server that only listens on a socket while initialising does not count.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "viewflare", "-d", "viewflare_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  data:

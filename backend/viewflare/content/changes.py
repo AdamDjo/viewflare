@@ -11,11 +11,11 @@ it, over the same number of days on each side.
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import date, timedelta
 
 from viewflare.analytics import studio
 from viewflare.core import features
+from viewflare.core.db import Connection
 from viewflare.platforms import youtube
 
 FEATURE = "change_log"
@@ -26,12 +26,12 @@ CTR_DAYS = 7
 LIST_LIMIT = 30
 
 
-def known_values(conn: sqlite3.Connection, account_id: int) -> dict[str, tuple[str, str | None]]:
+def known_values(conn: Connection, account_id: int) -> dict[str, tuple[str, str | None]]:
     """The title and thumbnail now stored for each video of an account, by platform ID."""
     return {
         row["platform_id"]: (row["title"], row["thumbnail_url"])
         for row in conn.execute(
-            "SELECT platform_id, title, thumbnail_url FROM videos WHERE account_id = ?",
+            "SELECT platform_id, title, thumbnail_url FROM videos WHERE account_id = %s",
             (account_id,),
         )
     }
@@ -58,7 +58,7 @@ def find_changes(
 
 
 def record(
-    conn: sqlite3.Connection,
+    conn: Connection,
     account_id: int,
     found: list[tuple[str, str, str, str]],
     detected_at: str,
@@ -66,7 +66,7 @@ def record(
     """Store the changes. Runs in the caller's transaction, after the videos are stored."""
     conn.executemany(
         "INSERT INTO video_changes (video_id, field, old_value, new_value, detected_at) "
-        "SELECT id, ?, ?, ?, ? FROM videos WHERE account_id = ? AND platform_id = ?",
+        "SELECT id, %s, %s, %s, %s FROM videos WHERE account_id = %s AND platform_id = %s",
         [(field, old, new, detected_at, account_id, video) for video, field, old, new in found],
     )
 
@@ -107,13 +107,13 @@ def ctr_around(
 
 
 def _reach_days(
-    conn: sqlite3.Connection, account_id: int, video_platform_id: str
+    conn: Connection, account_id: int, video_platform_id: str
 ) -> dict[date, tuple[int, float]]:
     """The daily impressions and clicks of a video. Google writes days as 20261201."""
     days = {}
     for row in conn.execute(
         "SELECT day, impressions, clicks FROM video_reach_days "
-        "WHERE account_id = ? AND video_platform_id = ?",
+        "WHERE account_id = %s AND video_platform_id = %s",
         (account_id, video_platform_id),
     ):
         try:
@@ -123,7 +123,7 @@ def _reach_days(
     return days
 
 
-def list_by_channel(conn: sqlite3.Connection, video_id: int | None = None) -> list[dict]:
+def list_by_channel(conn: Connection, video_id: int | None = None) -> list[dict]:
     """Every active channel that keeps the change log on, with its latest changes, or with
     those of one video."""
     off = features.disabled_channels(conn, FEATURE)
@@ -148,8 +148,8 @@ def list_by_channel(conn: sqlite3.Connection, video_id: int | None = None) -> li
         for row in conn.execute(
             "SELECT c.id, c.field, c.old_value, c.new_value, c.detected_at, v.platform_id, "
             "v.id AS video_id, v.title FROM video_changes c JOIN videos v ON v.id = c.video_id "
-            "WHERE v.account_id = ? AND (? IS NULL OR v.id = ?) "
-            "ORDER BY c.detected_at DESC, c.id DESC LIMIT ?",
+            "WHERE v.account_id = %s AND (%s::bigint IS NULL OR v.id = %s) "
+            "ORDER BY c.detected_at DESC, c.id DESC LIMIT %s",
             (account["id"], video_id, video_id, LIST_LIMIT),
         ):
             if has_studio:
@@ -157,7 +157,7 @@ def list_by_channel(conn: sqlite3.Connection, video_id: int | None = None) -> li
                     date.fromisoformat(other["detected_at"][:10])
                     for other in conn.execute(
                         "SELECT detected_at FROM video_changes WHERE video_id = "
-                        "(SELECT id FROM videos WHERE account_id = ? AND platform_id = ?)",
+                        "(SELECT id FROM videos WHERE account_id = %s AND platform_id = %s)",
                         (account["id"], row["platform_id"]),
                     )
                 ]

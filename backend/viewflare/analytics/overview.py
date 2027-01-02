@@ -6,7 +6,6 @@ a platform. A figure the history cannot support yet is None, never a guess.
 
 from __future__ import annotations
 
-import sqlite3
 from bisect import bisect_left
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -17,6 +16,7 @@ from viewflare.analytics.launch_history import estimates as launch_estimates
 from viewflare.content import history
 from viewflare.content.history import DAY, HOUR
 from viewflare.core import features, switch
+from viewflare.core.db import Connection, Row
 from viewflare.inbox import comments, emails
 
 WEEK = 7 * DAY
@@ -144,9 +144,7 @@ def _change(current: tuple[int | None, bool], previous: tuple[int | None, bool])
     return round(current[0] / previous[0] - 1, 3)
 
 
-def _load_videos(
-    conn: sqlite3.Connection, now: int, history_since: int | None = None
-) -> list[Video]:
+def _load_videos(conn: Connection, now: int, history_since: int | None = None) -> list[Video]:
     """Every listed video of the active YouTube accounts, with its history."""
     if not switch.network_on(conn, "youtube"):
         return []
@@ -162,7 +160,7 @@ def _load_videos(
         "videos.title, videos.thumbnail_url, videos.published_at, videos.duration_seconds, "
         "videos.format, "
         f"videos.views, videos.views_24h, videos.rising, videos.score, "
-        f"videos.score_low, videos.score_high, videos.synced_at {active}"
+        f"videos.score_low, videos.score_high, videos.synced_at {active} ORDER BY videos.id"
     ):
         synced = history.epoch(row["synced_at"])
         fresh = now - synced <= history.STALE_AFTER
@@ -184,7 +182,7 @@ def _load_videos(
             score_high=row["score_high"],
             synced=synced,
         )
-    recent = "AND video_snapshots.taken_at >= ? " if history_since is not None else ""
+    recent = "AND video_snapshots.taken_at >= %s " if history_since is not None else ""
     for row in conn.execute(
         "SELECT video_snapshots.video_id, taken_at, video_snapshots.views FROM video_snapshots "
         "JOIN videos AS listed ON listed.id = video_snapshots.video_id "
@@ -278,7 +276,7 @@ def _key_refused(error: str) -> bool:
 
 
 def _problems(
-    accounts: list[sqlite3.Row], auto_refresh: dict, off: set[int] = frozenset()
+    accounts: list[Row], auto_refresh: dict, off: set[int] = frozenset()
 ) -> tuple[list[dict], list[dict]]:
     """Technical problems: those that break the figures now, and the milder ones. A channel in
     `off` gets no line of its own; what concerns the whole app is said all the same."""
@@ -290,7 +288,7 @@ def _problems(
     if refused:
         urgent.append(_problem("YouTube refused your API key", refused))
     # One line per error: a lost network or a spent quota hits every account at once.
-    by_error: dict[str, list[sqlite3.Row]] = {}
+    by_error: dict[str, list[Row]] = {}
     for account in failed:
         if account["channel_id"] not in off and not _key_refused(account["videos_error"]):
             by_error.setdefault(account["videos_error"], []).append(account)
@@ -317,7 +315,7 @@ def _problems(
 
 def _today(
     videos: list[Video],
-    accounts: list[sqlite3.Row],
+    accounts: list[Row],
     names: dict[int, str],
     auto_refresh: dict,
     now: int,
@@ -549,9 +547,9 @@ def _off_card(card: dict) -> dict:
 
 
 def _card(
-    conn: sqlite3.Connection,
-    channel: sqlite3.Row,
-    accounts: list[sqlite3.Row],
+    conn: Connection,
+    channel: Row,
+    accounts: list[Row],
     videos: list[Video],
     now: int,
     *,
@@ -612,7 +610,7 @@ def monthly_change(videos: list[Video], now: int, current: tuple[int | None, boo
     return _change(current, total_gain(videos, now - 2 * MONTH, now - MONTH))
 
 
-def _active_channels(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+def _active_channels(conn: Connection) -> list[Row]:
     return conn.execute(
         f"SELECT id, name, {switch.avatar_sql(conn)}, emails_unread FROM channels "
         "WHERE archived_at IS NULL "
@@ -620,7 +618,7 @@ def _active_channels(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def _youtube_accounts(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+def _youtube_accounts(conn: Connection) -> list[Row]:
     if not switch.network_on(conn, "youtube"):
         return []
     return conn.execute(
@@ -633,7 +631,7 @@ def _youtube_accounts(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def channel_menu(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> list[dict]:
+def channel_menu(conn: Connection, auto_refresh: dict, now: int) -> list[dict]:
     """The active channels for the shared filter, each flagged when the Today list would
     have something to do for it."""
     channels = _active_channels(conn)
@@ -671,7 +669,7 @@ def channel_menu(conn: sqlite3.Connection, auto_refresh: dict, now: int) -> list
 
 
 def build(
-    conn: sqlite3.Connection,
+    conn: Connection,
     auto_refresh: dict,
     now: int,
     channel_id: int | None = None,

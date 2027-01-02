@@ -1,4 +1,7 @@
-"""SQLite database: connection and schema migrations.
+"""PostgreSQL database: connection, transactions and schema migrations.
+
+Every access goes through `open_db` and `transaction`. A connection is in autocommit mode, so a
+read never leaves a transaction open: only a `transaction` block starts one.
 
 Each migration is one file in `viewflare/migrations/`, named `<id>_<short_name>.py`, with an
 `SQL` string. The database remembers which ones ran, by name, in `schema_migrations`; the
@@ -12,37 +15,22 @@ import importlib
 import logging
 import pkgutil
 import re
-import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+
+import psycopg
+from psycopg.adapt import Loader
+from psycopg.pq import TransactionStatus
+from psycopg.types.string import StrDumperUnknown, TextLoader
 
 from viewflare import migrations as migrations_package
 
 logger = logging.getLogger(__name__)
 
 NAME_PATTERN = re.compile(r"^[0-9]{8}_[0-9]{4}_[a-z0-9_]+$")
-
-# The migrations that were a numbered list before they became files. A database made by that
-# code only stores a number N (`PRAGMA user_version`): it is carried over by recording the
-# first N of these names as applied. Frozen: never add to it.
-LEGACY_NAMES: tuple[str, ...] = (
-    "0001_channels",
-    "0002_youtube_details_handles",
-    "0003_archive_account",
-    "0004_videos_and_quota",
-    "0005_video_length",
-    "0006_history_and_trends",
-    "0007_subscriber_count",
-    "0008_channel_features",
-    "0009_google_studio",
-    "0010_comments_to_answer",
-    "0011_unread_emails",
-    "0012_change_log",
-    "0013_app_settings",
-    "0014_google_oauth_intent",
-)
+MIGRATION_LOCK = "viewflare.migrate"
+CONNECT_TIMEOUT_SECONDS = 5
 
 
 @dataclass(frozen=True)
@@ -55,7 +43,7 @@ def load_migrations() -> list[Migration]:
     """Every migration file, sorted by name. Works from the source tree and once installed."""
     found = []
     for module in pkgutil.iter_modules(migrations_package.__path__):
-        if module.name not in LEGACY_NAMES and not NAME_PATTERN.match(module.name):
+        if not NAME_PATTERN.match(module.name):
             raise RuntimeError(
                 f"Migration file '{module.name}' is badly named: "
                 "use <YYYYMMDD>_<HHMM>_<short_name>.py (see CONTRIBUTING.md)."
@@ -68,19 +56,86 @@ def load_migrations() -> list[Migration]:
 MIGRATIONS: list[Migration] = load_migrations()
 
 
-def connect(db_path: Path) -> sqlite3.Connection:
-    """Open the database, creating its folder if needed."""
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
+class Row(tuple):
+    """A result row, read by column name or by position. `dict(row)` gives its columns."""
+
+    _index: dict[str, int]
+
+    def __getitem__(self, key):
+        return super().__getitem__(self._index[key] if isinstance(key, str) else key)
+
+    def keys(self) -> list[str]:
+        return list(self._index)
+
+
+def _rows(cursor):
+    index = {column.name: position for position, column in enumerate(cursor.description or ())}
+
+    def make(values: Sequence) -> Row:
+        row = Row(values)
+        row._index = index
+        return row
+
+    return make
+
+
+class _MomentLoader(Loader):
+    """A `timestamptz` as the app writes and serves moments: 2026-12-05T10:00:00Z."""
+
+    def load(self, data) -> str:
+        # The session runs in UTC, so PostgreSQL sends "2026-12-05 10:00:00+00".
+        return bytes(data).decode().removesuffix("+00").replace(" ", "T") + "Z"
+
+
+class _TextDumper(StrDumperUnknown):
+    """PostgreSQL text cannot hold the NUL character, which a comment or a title sent by a
+    platform may contain: it is left out, so that one of them never stops a sync."""
+
+    def dump(self, obj: str):
+        return super().dump(obj.replace("\x00", ""))
+
+
+class _NumberLoader(Loader):
+    """`numeric`, the type of a sum of `bigint`: an int or a float, never a Decimal."""
+
+    def load(self, data) -> int | float:
+        text = bytes(data).decode()
+        return int(text) if text.lstrip("-").isdigit() else float(text)
+
+
+class Connection(psycopg.Connection):
+    """A psycopg connection with the two shortcuts the app uses."""
+
+    def executemany(self, query: str, params: Iterable[Sequence]) -> None:
+        with self.cursor() as cursor:
+            cursor.executemany(query, params)
+
+    @property
+    def in_transaction(self) -> bool:
+        return self.info.transaction_status != TransactionStatus.IDLE
+
+
+def connect(database_url: str) -> Connection:
+    """Open the database."""
+    conn = Connection.connect(
+        database_url,
+        autocommit=True,
+        row_factory=_rows,
+        connect_timeout=CONNECT_TIMEOUT_SECONDS,
+        options="-c TimeZone=UTC -c DateStyle=ISO",
+    )
+    conn.adapters.register_dumper(str, _TextDumper)
+    conn.adapters.register_loader("timestamptz", _MomentLoader)
+    conn.adapters.register_loader("numeric", _NumberLoader)
+    # JSON is read back as text: the code that wrote it parses it.
+    conn.adapters.register_loader("jsonb", TextLoader)
     return conn
 
 
 @contextmanager
-def open_db(db_path: Path) -> Iterator[sqlite3.Connection]:
+def open_db(database_url: str) -> Iterator[Connection]:
     """A connection to the database, closed when the block ends."""
-    conn = connect(db_path)
+    conn = connect(database_url)
     try:
         yield conn
     finally:
@@ -88,64 +143,68 @@ def open_db(db_path: Path) -> Iterator[sqlite3.Connection]:
 
 
 @contextmanager
-def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
-    """Commit when the block succeeds, roll back when it raises. The connection stays open."""
-    with conn:
+def transaction(conn: Connection) -> Iterator[Connection]:
+    """Commit when the block succeeds, roll back when it raises. The connection stays open.
+
+    Inside another transaction, it is a savepoint of that one.
+    """
+    with conn.transaction():
         yield conn
 
 
-def applied_names(conn: sqlite3.Connection) -> set[str]:
+@contextmanager
+def snapshot(conn: Connection) -> Iterator[Connection]:
+    """A transaction whose reads all see the database as it was at the first one.
+
+    Not to be nested in another transaction.
+    """
+    with transaction(conn):
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        yield conn
+
+
+def lock(conn: Connection, name: str) -> None:
+    """Wait for, then hold until the end of the transaction, the lock of this name.
+
+    Two writers that would read then replace the same rows take it first, one after the other.
+    """
+    if not conn.in_transaction:
+        raise RuntimeError("A lock is only held inside a transaction.")
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (name,))
+
+
+def applied_names(conn: Connection) -> set[str]:
     return {row[0] for row in conn.execute("SELECT name FROM schema_migrations")}
 
 
-def prepare_tracking(conn: sqlite3.Connection) -> None:
-    """Create `schema_migrations`, carrying over a database made by the numbered migrations."""
-    exists = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
-    ).fetchone()
-    if exists:
-        return
-    legacy_version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if legacy_version > len(LEGACY_NAMES):
-        raise RuntimeError(
-            f"Database schema version {legacy_version} is newer than this app. Update ViewFlare."
-        )
-    values = ", ".join(f"('{name}')" for name in LEGACY_NAMES[:legacy_version])
-    carry_over = f"INSERT INTO schema_migrations (name) VALUES {values};" if values else ""
-    try:
-        # One transaction: either the table and the carried-over names exist, or neither does.
-        # executescript commits first, so BEGIN is part of the script.
-        conn.executescript(
-            "BEGIN IMMEDIATE;"
-            "CREATE TABLE IF NOT EXISTS schema_migrations ("
-            "    name       TEXT PRIMARY KEY,"
-            "    applied_at TEXT NOT NULL DEFAULT (datetime('now'))"
-            f");{carry_over}COMMIT;"
-        )
-    except sqlite3.Error:
-        conn.rollback()
-        # Another process may have done it first: not an error.
-        if not conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
-        ).fetchone():
-            raise
-
-
 def migrate(
-    conn: sqlite3.Connection,
+    conn: Connection,
     migrations: list[Migration] | None = None,
     *,
     dev_mode: bool = False,
 ) -> list[str]:
     """Apply every migration the database has not run yet; return the names applied now.
 
-    In dev mode, migrations recorded by another branch are only logged: one dev database can
-    then follow several branches.
+    Processes that start together wait for each other. In dev mode, migrations recorded by
+    another branch are only logged: one dev database can then follow several branches.
     """
     available = MIGRATIONS if migrations is None else migrations
-    prepare_tracking(conn)
-    known = {migration.name for migration in available}
-    unknown = sorted(applied_names(conn) - known)
+    conn.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", (MIGRATION_LOCK,))
+    try:
+        return _apply(conn, available, dev_mode)
+    finally:
+        conn.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (MIGRATION_LOCK,))
+
+
+def _apply(conn: Connection, available: list[Migration], dev_mode: bool) -> list[str]:
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS schema_migrations ("
+        '    name       text COLLATE "C" PRIMARY KEY,'
+        "    applied_at timestamptz NOT NULL DEFAULT date_trunc('second', now())"
+        ")"
+    )
+    applied = applied_names(conn)
+    unknown = sorted(applied - {migration.name for migration in available})
     if unknown and dev_mode:
         logger.warning(
             "Dev mode: the database has migrations this branch does not know: %s",
@@ -158,28 +217,16 @@ def migrate(
         )
     applied_now = []
     for migration in available:
-        if migration.name in applied_names(conn):
+        if migration.name in applied:
             continue
-        # executescript commits first, so the record of the migration is in the same script.
-        try:
-            conn.executescript(
-                f"BEGIN IMMEDIATE;\n{migration.sql}\n"
-                f"INSERT INTO schema_migrations (name) VALUES ('{migration.name}');\nCOMMIT;"
-            )
-        except sqlite3.Error:
-            conn.rollback()
-            # Another process may have applied this migration first: not an error.
-            if migration.name not in applied_names(conn):
-                raise
-        else:
-            applied_now.append(migration.name)
+        with transaction(conn):
+            conn.execute(migration.sql)
+            conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (migration.name,))
+        applied_now.append(migration.name)
     return applied_now
 
 
-def init_db(db_path: Path, *, dev_mode: bool = False) -> None:
-    """Create the database on first run and bring its schema up to date."""
-    with open_db(db_path) as conn:
-        # Write-ahead logging, remembered by the database file: pages keep reading while a
-        # refresh writes.
-        conn.execute("PRAGMA journal_mode = WAL")
+def init_db(database_url: str, *, dev_mode: bool = False) -> None:
+    """Create the schema on first run and bring it up to date."""
+    with open_db(database_url) as conn:
         migrate(conn, dev_mode=dev_mode)

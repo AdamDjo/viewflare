@@ -7,17 +7,17 @@ encrypted and is never returned or logged.
 
 from __future__ import annotations
 
-import json
 import logging
-import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
+
+from psycopg import IntegrityError
 
 from viewflare.content import history
 from viewflare.content.videos import REMOVED_KEPT_DAYS
 from viewflare.core import features, switch
 from viewflare.core.config import Settings
-from viewflare.core.db import transaction
+from viewflare.core.db import Connection, Row, transaction
 from viewflare.core.vault import Vault, VaultError
 from viewflare.platforms import instagram_api
 from viewflare.platforms.instagram_api import InstagramError
@@ -67,7 +67,7 @@ def _vault(settings: Settings) -> Vault:
 
 
 def connect(
-    conn: sqlite3.Connection,
+    conn: Connection,
     settings: Settings,
     channel_id: int | None,
     token: str,
@@ -107,7 +107,7 @@ def connect(
                 []
                 if channel_id is None
                 else conn.execute(
-                    "SELECT id, platform_id, handle FROM accounts WHERE channel_id = ? "
+                    "SELECT id, platform_id, handle FROM accounts WHERE channel_id = %s "
                     "AND platform = 'instagram' AND archived_at IS NULL ORDER BY id",
                     (channel_id,),
                 ).fetchall()
@@ -120,12 +120,13 @@ def connect(
                 raise SeveralAccounts([_choice(conn, profile) for profile in covered])
             if channel_id is None:
                 channel_id = conn.execute(
-                    "INSERT INTO channels (name) VALUES (?)", (covered[0].username[:100],)
-                ).lastrowid
+                    "INSERT INTO channels (name) VALUES (%s) RETURNING id",
+                    (covered[0].username[:100],),
+                ).fetchone()[0]
             connected = []
             for account_id, profile in _accounts_for(conn, channel_id, linked, covered):
                 conn.execute(
-                    "UPDATE accounts SET platform_id = ?, handle = ?, url = ? WHERE id = ?",
+                    "UPDATE accounts SET platform_id = %s, handle = %s, url = %s WHERE id = %s",
                     (
                         profile.user_id,
                         f"@{profile.username}",
@@ -134,23 +135,27 @@ def connect(
                     ),
                 )
                 conn.execute(
-                    "INSERT OR REPLACE INTO instagram_connections "
-                    "(account_id, access_token, connected_at) VALUES (?, ?, ?)",
+                    "INSERT INTO instagram_connections "
+                    "(account_id, access_token, connected_at) VALUES (%s, %s, %s) "
+                    "ON CONFLICT (account_id) DO UPDATE SET "
+                    "access_token = excluded.access_token, "
+                    "connected_at = excluded.connected_at, "
+                    "needs_reconnect = false, synced_at = NULL, error = NULL",
                     (account_id, vault.encrypt(token), now),
                 )
                 connected.append(account_id)
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         # Another request linked the same account between our check and our insert.
         raise ConnectError("This account was just added to another channel.") from None
     return channel_id, connected
 
 
-def _choice(conn: sqlite3.Connection, profile: instagram_api.Profile) -> dict:
+def _choice(conn: Connection, profile: instagram_api.Profile) -> dict:
     """One account to pick from, with the channel that already holds it, if any."""
     holder = conn.execute(
         "SELECT c.name FROM accounts a JOIN channels c ON c.id = a.channel_id "
-        "WHERE a.platform = 'instagram' AND (a.platform_id = ? "
-        "OR (a.platform_id IS NULL AND lower(a.handle) = ?))",
+        "WHERE a.platform = 'instagram' AND (a.platform_id = %s "
+        "OR (a.platform_id IS NULL AND lower(a.handle) = %s))",
         (profile.user_id, f"@{profile.username}".lower()),
     ).fetchone()
     return {
@@ -165,9 +170,9 @@ def _names(profiles: list[instagram_api.Profile]) -> str:
 
 
 def _accounts_for(
-    conn: sqlite3.Connection,
+    conn: Connection,
     channel_id: int,
-    linked: list[sqlite3.Row],
+    linked: list[Row],
     covered: list[instagram_api.Profile],
 ) -> list[tuple[int, instagram_api.Profile]]:
     """The channel's accounts the token covers, with what Instagram says of each."""
@@ -189,25 +194,23 @@ def _accounts_for(
     profile = covered[0]
     known = _check_free(conn, channel_id, profile)
     if known is not None:  # an account left without a channel: take it back, with its history
-        conn.execute("UPDATE accounts SET channel_id = ? WHERE id = ?", (channel_id, known))
+        conn.execute("UPDATE accounts SET channel_id = %s WHERE id = %s", (channel_id, known))
         return [(known, profile)]
     account_id = conn.execute(
         "INSERT INTO accounts (channel_id, platform, platform_id, handle, url) "
-        "VALUES (?, 'instagram', ?, ?, '')",
+        "VALUES (%s, 'instagram', %s, %s, '') RETURNING id",
         (channel_id, profile.user_id, f"@{profile.username}"),
-    ).lastrowid
+    ).fetchone()[0]
     return [(account_id, profile)]
 
 
-def _check_free(
-    conn: sqlite3.Connection, channel_id: int, profile: instagram_api.Profile
-) -> int | None:
+def _check_free(conn: Connection, channel_id: int, profile: instagram_api.Profile) -> int | None:
     """Refuse an account held by another channel or archived; else its row ID, if it has one."""
     holder = conn.execute(
         "SELECT a.id, a.channel_id, a.archived_at, c.name FROM accounts a "
         "LEFT JOIN channels c ON c.id = a.channel_id WHERE a.platform = 'instagram' "
-        "AND (a.platform_id = ? OR (a.platform_id IS NULL AND lower(a.handle) = ?)) "
-        "ORDER BY a.platform_id IS NULL, a.channel_id IS NOT ?",
+        "AND (a.platform_id = %s OR (a.platform_id IS NULL AND lower(a.handle) = %s)) "
+        "ORDER BY a.platform_id IS NULL, a.channel_id IS DISTINCT FROM %s",
         (profile.user_id, f"@{profile.username}".lower(), channel_id),
     ).fetchone()
     if holder is None:
@@ -219,13 +222,13 @@ def _check_free(
     return holder["id"]
 
 
-def disconnect(conn: sqlite3.Connection, account_id: int) -> None:
+def disconnect(conn: Connection, account_id: int) -> None:
     """Forget the token. The posts and their history stay."""
     with transaction(conn):
-        conn.execute("DELETE FROM instagram_connections WHERE account_id = ?", (account_id,))
+        conn.execute("DELETE FROM instagram_connections WHERE account_id = %s", (account_id,))
 
 
-def states(conn: sqlite3.Connection) -> dict[int, dict]:
+def states(conn: Connection) -> dict[int, dict]:
     """What Settings shows for each connected account, by account ID. Never the token."""
     paused = features.disabled_channels(conn, "video_stats")
     off = not switch.network_on(conn, "instagram")
@@ -252,12 +255,12 @@ def states(conn: sqlite3.Connection) -> dict[int, dict]:
 _ACTIVE = (
     "SELECT i.*, a.platform_id, a.channel_id FROM instagram_connections i "
     "JOIN accounts a ON a.id = i.account_id JOIN channels c ON c.id = a.channel_id "
-    "WHERE i.needs_reconnect = 0 AND a.archived_at IS NULL AND c.archived_at IS NULL "
+    "WHERE NOT i.needs_reconnect AND a.archived_at IS NULL AND c.archived_at IS NULL "
     "ORDER BY i.account_id"
 )
 
 
-def is_due(conn: sqlite3.Connection, now: datetime) -> bool:
+def is_due(conn: Connection, now: datetime) -> bool:
     if not switch.network_on(conn, "instagram"):
         return False
     accounts = conn.execute(_ACTIVE).fetchall()
@@ -269,31 +272,31 @@ def is_due(conn: sqlite3.Connection, now: datetime) -> bool:
         for a in accounts
     ):
         return True  # just connected
-    run = conn.execute("SELECT started_at FROM job_runs WHERE job = ?", (JOB,)).fetchone()
+    run = conn.execute("SELECT started_at FROM job_runs WHERE job = %s", (JOB,)).fetchone()
     if run is None:
         return True
     since = now - datetime.fromisoformat(run["started_at"])
     return since >= INTERVAL or since < timedelta(0)
 
 
-def run_once(conn: sqlite3.Connection, settings: Settings) -> None:
+def run_once(conn: Connection, settings: Settings) -> None:
     """Refresh every connected account and record how it went."""
     with transaction(conn):
         conn.execute(
-            "INSERT OR REPLACE INTO job_runs (job, started_at) VALUES (?, ?)",
+            "INSERT INTO job_runs (job, started_at) VALUES (%s, %s) "
+            "ON CONFLICT (job) DO UPDATE SET started_at = excluded.started_at, "
+            "finished_at = NULL, ok = NULL, message = NULL",
             (JOB, _iso(datetime.now(UTC))),
         )
     errors = sync_all(conn, settings)
     with transaction(conn):
         conn.execute(
-            "UPDATE job_runs SET finished_at = ?, ok = ?, message = ? WHERE job = ?",
+            "UPDATE job_runs SET finished_at = %s, ok = %s, message = %s WHERE job = %s",
             (_iso(datetime.now(UTC)), not errors, errors[0] if errors else None, JOB),
         )
 
 
-def sync_all(
-    conn: sqlite3.Connection, settings: Settings, account_id: int | None = None
-) -> list[str]:
+def sync_all(conn: Connection, settings: Settings, account_id: int | None = None) -> list[str]:
     """Refresh the connected accounts, or one. An account that fails never stops the others."""
     errors: list[str] = []
     with _lock:
@@ -324,15 +327,16 @@ def sync_all(
     return errors
 
 
-def _fail(conn: sqlite3.Connection, account_id: int, error: str, reconnect: bool = False) -> None:
+def _fail(conn: Connection, account_id: int, error: str, reconnect: bool = False) -> None:
     with transaction(conn):
         conn.execute(
-            "UPDATE instagram_connections SET error = ?, needs_reconnect = ? WHERE account_id = ?",
-            (error, int(reconnect), account_id),
+            "UPDATE instagram_connections SET error = %s, needs_reconnect = %s WHERE "
+            "account_id = %s",
+            (error, reconnect, account_id),
         )
 
 
-def _sync_account(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row) -> str | None:
+def _sync_account(conn: Connection, settings: Settings, row: Row) -> str | None:
     """Fetch one account. Returns what went wrong for part of it, after storing the rest."""
     account_id, channel_id = row["account_id"], row["channel_id"]
     token = _vault(settings).decrypt(row["access_token"])
@@ -353,25 +357,25 @@ def _sync_account(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row
         error = NO_FIGURES
     with transaction(conn):
         conn.execute(
-            "UPDATE instagram_connections SET synced_at = ?, error = ? WHERE account_id = ?",
+            "UPDATE instagram_connections SET synced_at = %s, error = %s WHERE account_id = %s",
             (_iso(now), error, account_id),
         )
     return error
 
 
-def _no_figures(conn: sqlite3.Connection, account_id: int) -> bool:
+def _no_figures(conn: Connection, account_id: int) -> bool:
     """Every post was asked for and none has a figure: something is wrong, say so."""
     row = conn.execute(
         "SELECT count(*) AS posts, count(insights_at) AS asked, "
         "count(coalesce(views, reach, shares, saves)) AS found FROM videos "
-        "WHERE account_id = ? AND removed_at IS NULL",
+        "WHERE account_id = %s AND removed_at IS NULL",
         (account_id,),
     ).fetchone()
     return row["posts"] > 0 and row["asked"] == row["posts"] and row["found"] == 0
 
 
 def _insights(
-    conn: sqlite3.Connection,
+    conn: Connection,
     token: str,
     account_id: int,
     media: list[instagram_api.Media],
@@ -381,7 +385,7 @@ def _insights(
     fetched = {
         r["platform_id"]: r["insights_at"]
         for r in conn.execute(
-            "SELECT platform_id, insights_at FROM videos WHERE account_id = ?", (account_id,)
+            "SELECT platform_id, insights_at FROM videos WHERE account_id = %s", (account_id,)
         )
     }
 
@@ -413,7 +417,7 @@ def _insights(
 
 
 def _store(
-    conn: sqlite3.Connection,
+    conn: Connection,
     account_id: int,
     media: list[instagram_api.Media],
     figures: dict[str, dict[str, float] | None],
@@ -424,7 +428,8 @@ def _store(
     with transaction(conn):
         conn.executemany(
             "INSERT INTO videos (account_id, platform_id, media_type, title, published_at, "
-            "thumbnail_url, likes, comments, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "thumbnail_url, likes, comments, synced_at) VALUES (%s, %s, %s, %s, %s, %s, %s, "
+            "%s, %s) "
             "ON CONFLICT (account_id, platform_id) DO UPDATE SET "
             "media_type = excluded.media_type, title = excluded.title, "
             "published_at = excluded.published_at, thumbnail_url = excluded.thumbnail_url, "
@@ -448,16 +453,16 @@ def _store(
         for media_id, values in figures.items():
             if values is None:  # nothing to get: keep what was there, ask again later
                 conn.execute(
-                    "UPDATE videos SET insights_at = ? WHERE account_id = ? AND platform_id = ?",
+                    "UPDATE videos SET insights_at = %s WHERE account_id = %s AND platform_id = %s",
                     (synced_at, account_id, media_id),
                 )
                 continue
             watched = values.get("ig_reels_avg_watch_time")  # milliseconds
             conn.execute(
-                "UPDATE videos SET views = ?, reach = ?, shares = ?, saves = ?, "
-                "avg_watch_seconds = ?, likes = coalesce(likes, ?), "
-                "comments = coalesce(comments, ?), insights_at = ? "
-                "WHERE account_id = ? AND platform_id = ?",
+                "UPDATE videos SET views = %s, reach = %s, shares = %s, saves = %s, "
+                "avg_watch_seconds = %s, likes = coalesce(likes, %s), "
+                "comments = coalesce(comments, %s), insights_at = %s "
+                "WHERE account_id = %s AND platform_id = %s",
                 (
                     values.get("views"),
                     values.get("reach"),
@@ -472,14 +477,14 @@ def _store(
                 ),
             )
         conn.execute(
-            "UPDATE videos SET removed_at = coalesce(removed_at, ?) WHERE account_id = ? "
-            "AND platform_id NOT IN (SELECT value FROM json_each(?))",
-            (synced_at, account_id, json.dumps([m.media_id for m in media])),
+            "UPDATE videos SET removed_at = coalesce(removed_at, %s) WHERE account_id = %s "
+            "AND platform_id <> ALL(%s::text[])",
+            (synced_at, account_id, [m.media_id for m in media]),
         )
         conn.execute(
-            "DELETE FROM videos WHERE account_id = ? "
-            "AND removed_at < strftime('%Y-%m-%dT%H:%M:%SZ', ?, ?)",
-            (account_id, synced_at, f"-{REMOVED_KEPT_DAYS} days"),
+            "DELETE FROM videos WHERE account_id = %s "
+            "AND removed_at < %s::timestamptz - make_interval(days => %s)",
+            (account_id, synced_at, REMOVED_KEPT_DAYS),
         )
         if keep_history:
             taken_at = int(now.timestamp())

@@ -37,8 +37,7 @@ same lines.
 3. That is all: there is no list to update. At start, ViewFlare applies the files it has not
    run yet (recorded by name in `schema_migrations`), in name order, each in a transaction.
 
-Never edit a migration that has shipped: add a new one. The `0001_` to `0014_` files are the old
-numbered migrations; do not add files with that style of name.
+Never edit a migration that has shipped: add a new one. The SQL is PostgreSQL's.
 
 ### Working on several branches with one dev database
 

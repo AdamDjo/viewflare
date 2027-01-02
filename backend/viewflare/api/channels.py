@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import sqlite3
-
 from fastapi import APIRouter, Depends
+from psycopg import IntegrityError
 
 from viewflare.api.deps import Context, bad_request
 from viewflare.api.models import (
@@ -29,7 +28,7 @@ def router(ctx: Context) -> APIRouter:
     @api.get("/channels")
     def channels(include_archived: bool = False) -> list[dict]:
         """Channels with their accounts, oldest first. Archived ones only when asked for."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             return records.list_channels(conn, include_archived=include_archived)
 
     @api.patch("/channels/{channel_id}")
@@ -44,19 +43,19 @@ def router(ctx: Context) -> APIRouter:
         alias = update.email_alias.strip() if update.email_alias is not None else None
         if alias and not records.is_email(alias):
             raise bad_request("email_alias", "This is not an email address.")
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             return records.update(conn, channel_id, name, alias, update.archived)
 
     @api.put("/channels/{channel_id}/switch", dependencies=[Depends(ctx.same_site_only)])
     def switch_channel(channel_id: int, update: SwitchUpdate) -> dict:
         """Turn a channel on or off. Its figures keep being recorded either way."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             return records.set_on(conn, channel_id, update.on)
 
     @api.get("/channels/{channel_id}/features")
     def get_channel_features(channel_id: int) -> dict[str, bool]:
         """Which features are on for a channel. A feature nobody switched is on."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             records.require(conn, channel_id)
             return features.enabled_for(conn, channel_id)
 
@@ -66,7 +65,7 @@ def router(ctx: Context) -> APIRouter:
         unknown = sorted(set(update.features) - set(features.REGISTRY))
         if unknown:
             raise bad_request("features", f"Unknown feature: {unknown[0]}.")
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             return records.set_features(conn, channel_id, update.features)
 
     @api.patch("/accounts/{account_id}")
@@ -76,11 +75,11 @@ def router(ctx: Context) -> APIRouter:
         The account row, found by its ID and keyed by (platform, platform_id), is never
         recreated, so every statistic recorded for it stays attached.
         """
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             return records.update_account(conn, account_id, update.channel_id, update.archived)
 
     def _fetch_youtube(ref) -> youtube.YouTubeChannel:
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             ctx.need_network(conn, "youtube", "youtube_url")
             api_key = ctx.current(conn).youtube_api_key
             if not api_key:
@@ -105,13 +104,13 @@ def router(ctx: Context) -> APIRouter:
             ref = parse_youtube(link.youtube_url)
         except LinkError as exc:
             raise bad_request("youtube_url", str(exc)) from exc
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             records.require(conn, channel_id)
         found = _fetch_youtube(ref)
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             try:
                 return records.add_youtube(conn, channel_id, found)
-            except sqlite3.IntegrityError as exc:
+            except IntegrityError as exc:
                 raise bad_request(
                     "youtube_url",
                     "This account was just added to another channel.",
@@ -149,10 +148,10 @@ def router(ctx: Context) -> APIRouter:
         if len(name) > 100:
             raise bad_request("name", "Keep the name under 100 characters.")
 
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             try:
                 return records.create(conn, name, new.email_alias, yt, tiktok, instagram)
-            except sqlite3.IntegrityError as exc:
+            except IntegrityError as exc:
                 # Another request linked the same account between our check and our insert.
                 raise bad_request(
                     "youtube_url" if yt else "tiktok_url" if tiktok else "instagram_url",

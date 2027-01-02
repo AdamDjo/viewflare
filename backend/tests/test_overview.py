@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 
+import database
 import pytest
 from fastapi.testclient import TestClient
 from test_videos import LORE, RAID, FakeYouTube, add_channel, make_client, video_item
@@ -145,11 +146,11 @@ def test_overview_reads_only_the_database(tmp_path, fake_youtube):
         add_channel(tmp_path, "Old", None, archived=True)
         client.post("/api/videos/refresh")
         calls = len(fake_youtube.calls)
-        connection = connect(tmp_path / "viewflare.db")
-        with connection:
+        connection = connect(database.URL)
+        with connection.transaction():
             connection.execute("UPDATE videos SET score = 0.3 WHERE platform_id = 'slow'")
             connection.execute(
-                "UPDATE videos SET rising = 1, views_24h = 120 WHERE platform_id = 'hot'"
+                "UPDATE videos SET rising = true, views_24h = 120 WHERE platform_id = 'hot'"
             )
         connection.close()
         body = client.get("/api/overview").json()
@@ -169,12 +170,12 @@ def test_today_puts_a_refused_key_first_and_leaves_new_videos_out(tmp_path, fake
     fake_youtube.uploads[LORE] += [
         video_item(f"n{i}", iso(NOW - HOUR), viewCount="1") for i in range(8)
     ]
-    settings = Settings(db_path=tmp_path / "viewflare.db", youtube_api_key="test-key")
+    settings = Settings(database_url=database.URL, data_dir=tmp_path, youtube_api_key="test-key")
     with TestClient(create_app(settings), base_url="http://localhost") as client:
         add_channel(tmp_path, "Lore", LORE)
         client.post("/api/videos/refresh")
-        connection = connect(tmp_path / "viewflare.db")
-        with connection:
+        connection = connect(database.URL)
+        with connection.transaction():
             connection.execute(
                 "UPDATE accounts SET videos_error = 'YouTube API error 400: API key not valid.'"
             )
@@ -279,9 +280,9 @@ def test_filter_channels_flags_the_ones_with_something_to_do(tmp_path, fake_yout
         quiet = add_channel(tmp_path, "Quiet", None)
         add_channel(tmp_path, "Old", None, archived=True)
         client.post("/api/videos/refresh")
-        connection = connect(tmp_path / "viewflare.db")
-        with connection:
-            connection.execute("UPDATE videos SET rising = 1 WHERE platform_id = 'hot'")
+        connection = connect(database.URL)
+        with connection.transaction():
+            connection.execute("UPDATE videos SET rising = true WHERE platform_id = 'hot'")
         connection.close()
         menu = client.get("/api/filter-channels").json()
 

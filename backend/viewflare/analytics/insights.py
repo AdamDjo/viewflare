@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import sqlite3
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -14,6 +12,7 @@ from viewflare.content import history
 from viewflare.content.history import DAY, SCORE_MIN_PEERS, epoch
 from viewflare.content.videos import QUOTA_TIMEZONE
 from viewflare.core import features, switch
+from viewflare.core.db import Connection, Row
 
 RECENT = 30 * DAY
 FRESH = 7 * DAY
@@ -36,9 +35,7 @@ class Metrics:
     watched: float | None = None
 
 
-def _signals(
-    conn: sqlite3.Connection, videos: list[overview.Video], now: int
-) -> dict[int, Metrics]:
+def _signals(conn: Connection, videos: list[overview.Video], now: int) -> dict[int, Metrics]:
     """Compare reach in three common report days, all after a video's release."""
     if not videos:
         return {}
@@ -47,24 +44,23 @@ def _signals(
     dates = [today - timedelta(days=offset) for offset in REPORT_DAYS]
     report_days = [day.strftime("%Y%m%d") for day in dates]
     start = int(datetime.combine(dates[0], datetime.min.time(), QUOTA_TIMEZONE).timestamp())
-    ids = json.dumps([video.id for video in videos])
+    ids = [video.id for video in videos]
     reach = {
         row["video_id"]: row
         for row in conn.execute(
             "SELECT v.id AS video_id, sum(r.impressions) AS shown, sum(r.clicks) AS clicks "
-            "FROM json_each(?) selected CROSS JOIN videos v ON v.id = selected.value "
-            "CROSS JOIN video_reach_days r ON r.account_id = v.account_id "
-            "AND r.video_platform_id = v.platform_id AND r.day IN (?, ?, ?) "
+            "FROM videos v JOIN video_reach_days r ON r.account_id = v.account_id "
+            "AND r.video_platform_id = v.platform_id AND r.day IN (%s, %s, %s) "
+            "WHERE v.id = ANY(%s::bigint[]) "
             "GROUP BY v.id HAVING count(*) = 3",
-            (ids, *report_days),
+            (*report_days, ids),
         )
     }
     watch = {
         row["video_id"]: row
         for row in conn.execute(
-            "SELECT s.video_id, s.avg_view_seconds, s.updated_at FROM json_each(?) selected "
-            "CROSS JOIN video_studio_stats s ON s.video_id = selected.value "
-            "WHERE s.avg_view_seconds IS NOT NULL",
+            "SELECT s.video_id, s.avg_view_seconds, s.updated_at FROM video_studio_stats s "
+            "WHERE s.video_id = ANY(%s::bigint[]) AND s.avg_view_seconds IS NOT NULL",
             (ids,),
         )
     }
@@ -201,7 +197,7 @@ def _best(videos: list[overview.Video], now: int) -> dict | None:
     }
 
 
-def build(conn: sqlite3.Connection, now: int) -> list[dict]:
+def build(conn: Connection, now: int) -> list[dict]:
     off = switch.off_channels(conn)
     channels = [
         channel
@@ -215,11 +211,11 @@ def build(conn: sqlite3.Connection, now: int) -> list[dict]:
     accounts: dict[int, dict[int, bool]] = defaultdict(dict)
     for row in conn.execute(
         "SELECT a.id, a.channel_id, "
-        "g.account_id IS NOT NULL AND g.needs_reconnect = 0 AS connected "
+        "g.account_id IS NOT NULL AND NOT g.needs_reconnect AS connected "
         "FROM accounts a JOIN channels c ON c.id = a.channel_id "
         "LEFT JOIN google_connections g ON g.account_id = a.id "
         "WHERE a.platform = 'youtube' AND a.platform_id IS NOT NULL "
-        "AND a.archived_at IS NULL AND c.archived_at IS NULL"
+        "AND a.archived_at IS NULL AND c.archived_at IS NULL ORDER BY a.id"
     ):
         accounts[row["channel_id"]][row["id"]] = bool(row["connected"])
 
@@ -256,7 +252,7 @@ def build(conn: sqlite3.Connection, now: int) -> list[dict]:
 
 
 def _card(
-    channel: sqlite3.Row,
+    channel: Row,
     accounts: dict[int, bool],
     videos: list[overview.Video],
     enabled: dict[str, bool],

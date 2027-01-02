@@ -10,8 +10,9 @@ existing channels behave as before.
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
+
+from viewflare.core.db import Connection
 
 
 @dataclass(frozen=True)
@@ -117,17 +118,15 @@ ANY_NETWORK = {
 }
 
 
-def enabled_for(conn: sqlite3.Connection, channel_id: int) -> dict[str, bool]:
+def enabled_for(conn: Connection, channel_id: int) -> dict[str, bool]:
     """Every feature of the registry with its state for one channel."""
     return enabled_for_many(conn, [channel_id])[channel_id]
 
 
-def enabled_for_many(
-    conn: sqlite3.Connection, channel_ids: list[int]
-) -> dict[int, dict[str, bool]]:
+def enabled_for_many(conn: Connection, channel_ids: list[int]) -> dict[int, dict[str, bool]]:
     """Feature states of several channels in one query."""
     states = {channel_id: dict.fromkeys(REGISTRY, True) for channel_id in channel_ids}
-    marks = ",".join("?" * len(channel_ids)) or "NULL"
+    marks = ",".join(["%s"] * len(channel_ids)) or "NULL"
     for row in conn.execute(
         f"SELECT channel_id, feature, enabled FROM channel_features WHERE channel_id IN ({marks})",
         channel_ids,
@@ -137,29 +136,29 @@ def enabled_for_many(
     return states
 
 
-def is_enabled(conn: sqlite3.Connection, channel_id: int, key: str) -> bool:
+def is_enabled(conn: Connection, channel_id: int, key: str) -> bool:
     return enabled_for(conn, channel_id)[REGISTRY[key].key]
 
 
-def disabled_channels(conn: sqlite3.Connection, key: str) -> set[int]:
+def disabled_channels(conn: Connection, key: str) -> set[int]:
     """IDs of the channels where a feature is switched off."""
     if key not in REGISTRY:  # an unknown key is a bug: fail loudly
         raise KeyError(key)
     return {
         row["channel_id"]
         for row in conn.execute(
-            "SELECT channel_id FROM channel_features WHERE feature = ? AND enabled = 0", (key,)
+            "SELECT channel_id FROM channel_features WHERE feature = %s AND NOT enabled", (key,)
         )
     }
 
 
-def set_enabled(conn: sqlite3.Connection, channel_id: int, changes: dict[str, bool]) -> None:
+def set_enabled(conn: Connection, channel_id: int, changes: dict[str, bool]) -> None:
     """Switch features on or off for a channel. Runs in the caller's transaction."""
     unknown = sorted(set(changes) - set(REGISTRY))
     if unknown:
         raise KeyError(unknown[0])
     conn.executemany(
-        "INSERT INTO channel_features (channel_id, feature, enabled) VALUES (?, ?, ?) "
+        "INSERT INTO channel_features (channel_id, feature, enabled) VALUES (%s, %s, %s) "
         "ON CONFLICT (channel_id, feature) DO UPDATE SET enabled = excluded.enabled",
-        [(channel_id, key, int(value)) for key, value in changes.items()],
+        [(channel_id, key, bool(value)) for key, value in changes.items()],
     )

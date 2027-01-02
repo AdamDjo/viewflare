@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 import time
 
 from fastapi import APIRouter, Depends, Request
@@ -17,7 +16,7 @@ from viewflare.api.models import (
 )
 from viewflare.channels import connections
 from viewflare.content import videos
-from viewflare.core.db import open_db, transaction
+from viewflare.core.db import Connection, open_db, transaction
 from viewflare.inbox import emails
 from viewflare.jobs import discord
 from viewflare.platforms import discord_api, youtube
@@ -31,7 +30,7 @@ def router(ctx: Context) -> APIRouter:
     last_key_test = [float("-inf")]
     last_discord_test = [float("-inf")]
 
-    def _connections(conn: sqlite3.Connection) -> dict:
+    def _connections(conn: Connection) -> dict:
         return connections.status(conn, ctx.settings)
 
     def _not_from_env(source: str | None) -> None:
@@ -41,12 +40,12 @@ def router(ctx: Context) -> APIRouter:
     @api.get("/connections", dependencies=[Depends(ctx.same_site_only)])
     def get_connections() -> dict:
         """State and non-secret fields of Google and the mailbox. Never a secret."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             return _connections(conn)
 
     def _save_google(client_id: str, client_secret: str) -> dict:
         _not_from_env(connections.google_source(ctx.settings))
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             values = {"google_client_id": client_id, "google_client_secret": client_secret}
             connections.save(conn, ctx.settings, values)
             return _connections(conn)
@@ -85,7 +84,7 @@ def router(ctx: Context) -> APIRouter:
     def delete_google() -> dict:
         """Forget the Google client saved in the app. Channels must be connected again."""
         _not_from_env(connections.google_source(ctx.settings))
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             connections.forget(conn, connections.GOOGLE_KEYS)
             return _connections(conn)
 
@@ -101,7 +100,7 @@ def router(ctx: Context) -> APIRouter:
         if now - last_key_test[0] < KEY_TEST_COOLDOWN_SECONDS:
             raise bad_request("api_key", "Wait a few seconds, then try again.", status=429)
         last_key_test[0] = now
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             ctx.need_network(conn, "youtube", "api_key")
             if videos.quota_used(conn) >= videos.DAILY_QUOTA:
                 raise bad_request(
@@ -122,14 +121,14 @@ def router(ctx: Context) -> APIRouter:
     def delete_youtube() -> dict:
         """Forget the YouTube key saved in the app."""
         _not_from_env("env" if ctx.settings.youtube_api_key else None)
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             connections.forget(conn, connections.YOUTUBE_KEYS)
             return _connections(conn)
 
     @api.post("/connections/setup/apis", dependencies=[Depends(ctx.local_changes_only)])
     def post_apis_enabled() -> dict:
         """The user says the three Google APIs are turned on (step 1 of the assistant)."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             connections.save(conn, ctx.settings, {connections.APIS_FLAG: "1"})
             return _connections(conn)
 
@@ -137,7 +136,7 @@ def router(ctx: Context) -> APIRouter:
     def post_mailbox(login: MailboxLogin) -> dict:
         """Test the mailbox (sign in, open INBOX read-only) and save it when that works."""
         _not_from_env(connections.imap_source(ctx.settings))
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             try:
                 user, host, port = connections.clean_mailbox(login.user, login.host, login.port)
             except connections.SetupError as exc:
@@ -169,7 +168,7 @@ def router(ctx: Context) -> APIRouter:
     def delete_mailbox() -> dict:
         """Forget the mailbox saved in the app."""
         _not_from_env(connections.imap_source(ctx.settings))
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             connections.forget(conn, connections.IMAP_KEYS)
             with transaction(conn):
                 emails.forget_last_run(conn)
@@ -178,7 +177,7 @@ def router(ctx: Context) -> APIRouter:
     @api.put("/connections/discord", dependencies=[Depends(ctx.local_changes_only)])
     def put_discord(setup: DiscordSetup) -> dict:
         """Save the webhook URL and the time of the daily summary. Sends nothing."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             try:
                 time_of_day = discord.clean_time(setup.time)
             except discord_api.SetupError as exc:
@@ -199,7 +198,7 @@ def router(ctx: Context) -> APIRouter:
     def delete_discord() -> dict:
         """Forget the Discord webhook saved in the app: no more daily summary."""
         _not_from_env("env" if ctx.settings.discord_webhook_url else None)
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             connections.forget(conn, ("discord_webhook_url",))
             with transaction(conn):
                 discord_api.forget_last_run(conn)
@@ -208,7 +207,7 @@ def router(ctx: Context) -> APIRouter:
     @api.post("/connections/discord/test", dependencies=[Depends(ctx.local_changes_only)])
     def test_discord(test: DiscordTest) -> dict[str, bool]:
         """Send today's summary now, marked as a test, to the typed or the saved webhook."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             if test.webhook_url.strip():
                 try:
                     url = discord_api.clean_webhook(test.webhook_url)
@@ -232,7 +231,7 @@ def router(ctx: Context) -> APIRouter:
     @api.get("/summary")
     def get_summary() -> dict:
         """Today's summary, the same one Discord gets. Reads the database only."""
-        with open_db(ctx.settings.db_path) as conn:
+        with open_db(ctx.settings.database_url) as conn:
             return discord.preview(conn)
 
     return api

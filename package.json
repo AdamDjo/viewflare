@@ -4,7 +4,8 @@
   "scripts": {
     "setup": "node scripts/python.mjs setup && npm ci --prefix frontend",
     "dev": "concurrently --kill-others --names api,web \"npm run dev:api\" \"npm run dev:web\"",
-    "dev:api": "node scripts/python.mjs api",
+    "dev:api": "npm run db && node scripts/python.mjs api",
+    "db": "node scripts/db.mjs",
     "dev:web": "npm run dev --prefix frontend"
   },
   "devDependencies": {

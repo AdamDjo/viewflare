@@ -1,3 +1,4 @@
+import database
 import pytest
 from test_studio import CHANNEL, SOURCE_URL, client, fake_google, rows, seed, settings_for, sign_in
 
@@ -37,7 +38,7 @@ def offer(fake, csv_text: str, created: str = "2026-12-03T00:00:00Z") -> None:
 
 
 def sync(tmp_path) -> list[str]:
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     try:
         return studio.sync_all(conn, settings_for(tmp_path), force=True)
     finally:
@@ -45,7 +46,7 @@ def sync(tmp_path) -> list[str]:
 
 
 def read(tmp_path, **scope) -> dict:
-    conn = connect(tmp_path / "viewflare.db")
+    conn = connect(database.URL)
     try:
         return traffic.reach_by_source(conn, **scope)
     finally:
@@ -57,15 +58,15 @@ def stored(tmp_path) -> list[tuple]:
         tuple(row)
         for row in rows(
             tmp_path,
-            "SELECT day, video_platform_id, source, impressions, round(clicks, 4) "
+            "SELECT day, video_platform_id, source, impressions, round(clicks::numeric, 4) "
             "FROM video_reach_source_days ORDER BY day, video_platform_id, source",
         )
     ]
 
 
 def set_formats(tmp_path) -> None:
-    conn = connect(tmp_path / "viewflare.db")
-    with conn:
+    conn = connect(database.URL)
+    with conn.transaction():
         conn.execute("UPDATE videos SET format = 'video' WHERE platform_id = 'v1'")
         conn.execute("UPDATE videos SET format = 'short' WHERE platform_id = 'v2'")
     conn.close()
