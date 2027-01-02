@@ -171,7 +171,8 @@ def _plan(
         row["platform_id"]: row
         for row in conn.execute(
             "SELECT platform_id, published_at, synced_at FROM videos "
-            "WHERE user_id = viewflare_user_id() AND account_id = %s AND removed_at IS NULL",
+            "WHERE user_id = viewflare_user_id() AND account_id = %s AND removed_at IS NULL "
+            "ORDER BY published_at DESC, id",
             (account["id"],),
         )
     }
