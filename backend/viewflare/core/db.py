@@ -19,6 +19,7 @@ import importlib
 import logging
 import pkgutil
 import re
+import time
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -215,6 +216,31 @@ def lock(conn: Connection, name: str) -> None:
     if not conn.in_transaction:
         raise RuntimeError("A lock is only held inside a transaction.")
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (name,))
+
+
+@contextmanager
+def try_lock(conn: Connection, name: str, wait: float = 0) -> Iterator[bool]:
+    """Hold the lock of this name for the block, and say whether it could be taken, trying
+    for `wait` seconds.
+
+    No transaction stays open: the lock belongs to the connection, so PostgreSQL releases it
+    when the process dies. The same connection may take it again.
+    """
+    query = "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))"
+    until = time.monotonic() + wait
+    while not (taken := conn.execute(query, (name,)).fetchone()[0]) and time.monotonic() < until:
+        time.sleep(0.1)
+    try:
+        yield taken
+    finally:
+        if taken and not conn.closed and not conn.broken:
+            conn.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (name,))
+
+
+def update_lock(conn: Connection, wait: float = 0):
+    """The lock of this user's update: whoever fetches their figures holds it, the worker,
+    the Refresh button and the first sync after a connection alike."""
+    return try_lock(conn, f"viewflare.update.{conn.user_id}", wait)
 
 
 def applied_names(conn: Connection) -> set[str]:

@@ -13,6 +13,7 @@ from viewflare.api.deps import Context, SignedIn, bad_request, no_youtube_key
 from viewflare.content import releases, schedule, video_list, videos
 from viewflare.content.video_list import VideoQuery
 from viewflare.core import switch
+from viewflare.core.db import update_lock
 from viewflare.inbox import comments
 from viewflare.jobs import scheduler
 
@@ -60,15 +61,17 @@ def router(ctx: Context) -> APIRouter:
     @api.post("/videos/refresh")
     def refresh_videos(user: SignedIn) -> dict:
         """Fetch every video's public stats from YouTube now, then list the newest."""
-        with ctx.db(user) as conn:
+        # A moment's wait: the worker takes the same lock to see what is due.
+        with ctx.db(user) as conn, update_lock(conn, wait=2) as taken:
             if switch.network_on(conn, "youtube"):
+                if not taken:
+                    raise bad_request(
+                        None, "Videos are already refreshing. Wait for it to finish.", status=409
+                    )
                 api_key = ctx.current(conn).youtube_api_key
                 if not api_key:
                     raise bad_request(None, no_youtube_key(user), status=400)
-                try:
-                    videos.refresh_youtube_videos(conn, api_key)
-                except videos.RefreshRunning as exc:
-                    raise bad_request(None, str(exc), status=409) from exc
+                videos.refresh_youtube_videos(conn, api_key)
                 schedule.sync_all(conn, ctx.current(conn))  # errors are kept per account
                 studio.sync_all(conn, ctx.current(conn), force=True)  # errors: see the connection
                 traffic.sync_all(conn, ctx.current(conn), force=True)  # errors are kept per account

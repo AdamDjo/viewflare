@@ -16,6 +16,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from viewflare.core import deadline
+
 HOST = "graph.facebook.com"
 API = f"https://{HOST}/v27.0"
 TIMEOUT_SECONDS = 20
@@ -82,6 +84,7 @@ def send(url: str) -> bytes:
     if parsed.scheme != "https" or parsed.hostname != HOST:
         raise InstagramError("Refusing a call that does not go to Instagram.")
     request = Request(url, headers={"Accept": "application/json"}, method="GET")
+    deadline.check()
     try:
         with _opener.open(request, timeout=TIMEOUT_SECONDS) as response:
             return response.read(MAX_BODY_BYTES)

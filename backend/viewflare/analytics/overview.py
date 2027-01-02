@@ -308,6 +308,8 @@ def _problems(
     )
     if not failed and run and run["ok"] is False and not made_up:
         urgent.append(_problem("The last automatic refresh failed", run["message"] or ""))
+    if auto_refresh.get("delay"):
+        urgent.append(_problem(auto_refresh["delay"], ""))
     mild = []
     if not auto_refresh["enabled"]:
         mild.append(_problem("Automatic refresh is off", auto_refresh["off_reason"] or ""))

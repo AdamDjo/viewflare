@@ -67,11 +67,12 @@ EXPORTED: dict[str, tuple[str, ...]] = {
     ),
     "schedule_syncs": _columns("account_id uploads_id synced_at error"),
     "job_runs": _columns("job started_at finished_at ok message"),
+    "update_turns": _columns("problem next_run_at changed_at figures_erased_by"),
     "comments_to_answer": _columns(
         "account_id comment_id video_platform_id author text published_at likes is_question"
     ),
     "google_connections": _columns(
-        "account_id scope connected_at needs_reconnect studio_synced_at studio_error"
+        "account_id scope connected_at needs_reconnect withdrawn_at studio_synced_at studio_error"
     ),
     "instagram_connections": _columns("account_id connected_at needs_reconnect synced_at error"),
     "tiktok_connections": _columns("account_id scope connected_at needs_reconnect synced_at error"),
@@ -126,6 +127,7 @@ LEFT_OUT: dict[str, frozenset[str]] = {
         "app_settings": "user_id secret",
         "google_connections": "user_id refresh_token access_token access_expires_at "
         "reporting_job_id reach_after",
+        "update_turns": "user_id",
         "instagram_connections": "user_id access_token",
         "tiktok_connections": "user_id open_id access_token refresh_token access_expires_at "
         "refresh_expires_at",
@@ -146,6 +148,7 @@ LEFT_OUT_TABLES = frozenset(
         "tiktok_oauth_states",
         "pending_revocations",  # tokens still to revoke, tied to no one
         "erasure_log",
+        "worker_state",  # when the worker was last seen and how its round went: it names no one
     }
 )
 

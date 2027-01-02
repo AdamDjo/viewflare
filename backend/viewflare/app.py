@@ -30,6 +30,7 @@ from viewflare.api import (
     money,
     system,
     tiktok,
+    updates,
     videos,
 )
 from viewflare.api.deps import Context
@@ -38,7 +39,6 @@ from viewflare.core import roles
 from viewflare.core.config import Settings, load_settings
 from viewflare.core.db import SYSTEM, init_db, open_db
 from viewflare.core.vault import VaultError, load_or_create_key
-from viewflare.jobs import scheduler
 
 # Built by `npm run build` in frontend/; absent in a source checkout until then.
 WEB_DIR = Path(__file__).parent / "web"
@@ -68,14 +68,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         with open_db(settings.database_url, SYSTEM) as conn:
             roles.require_confined(conn)
             users.owner(conn)
-        # Always started: erasures run by date even with the automatic refresh off, and
-        # Google and the mailbox can be set up in Settings later on.
-        refresher = scheduler.AutoRefresh(settings.database_url, settings.youtube_api_key, settings)
-        refresher.start()
-        try:
-            yield
-        finally:
-            refresher.stop()
+        yield  # what is scheduled runs in the worker, a process of its own
 
     app = FastAPI(
         title="ViewFlare",
@@ -122,6 +115,7 @@ def create_app(settings: Settings | None = None, web_dir: Path = WEB_DIR) -> Fas
         analytics,
         videos,
         inbox,
+        updates,
     ):
         app.include_router(area.router(ctx))
     app.include_router(system.unknown_router())  # last: it catches every other /api path

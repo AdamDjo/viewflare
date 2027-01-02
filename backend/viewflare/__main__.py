@@ -1,4 +1,9 @@
-"""Entry point: `python -m viewflare` starts the app (`--reload` for development)."""
+"""Entry point.
+
+`python -m viewflare` starts the web app and, beside it, the worker that runs the automatic
+updates (`--reload` for development). Docker runs the two apart: `python -m viewflare web`
+and `python -m viewflare worker`.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +16,8 @@ from uvicorn._subprocess import get_subprocess
 from uvicorn.supervisors.basereload import BaseReload
 
 from viewflare.app import create_app
-from viewflare.core.config import load_settings
+from viewflare.core.config import Settings, load_settings
+from viewflare.jobs import companion, worker
 
 
 def require_database_url() -> None:
@@ -35,8 +41,28 @@ def restart_worker(reloader: BaseReload) -> None:
     reloader.process.start()
 
 
+USAGE = "Usage: python -m viewflare [web | worker [--check]] [--reload]"
+
+
+def run_worker(options: list[str]) -> None:
+    if "--check" in options:  # the health check of the worker's container
+        raise SystemExit(0 if worker.healthy() else 1)
+    with_parent = "--with-parent" in options
+    if not with_parent:  # else the web app has already checked
+        load_settings()  # also reads .env
+        require_database_url()
+    worker.run(with_parent=with_parent)
+
+
 def main() -> None:
-    reload = "--reload" in sys.argv[1:]
+    args = sys.argv[1:]
+    command = args[0] if args and not args[0].startswith("-") else ""
+    if command == "worker":
+        run_worker(args[1:])
+        return
+    if command not in ("", "web"):
+        raise SystemExit(USAGE)
+    reload = "--reload" in args
     settings = load_settings()  # also reads .env
     if not reload:
         require_database_url()
@@ -45,6 +71,17 @@ def main() -> None:
     print(f"ViewFlare API running on http://{settings.host}:{settings.port}/api")
     mode = "on: people sign in" if settings.accounts else "off: no sign-in, this computer only"
     print(f"Accounts mode is {mode}.")
+    beside = None if command == "web" else companion.Companion(reload=reload)
+    if beside:
+        beside.start()
+    try:
+        serve(settings, reload)
+    finally:
+        if beside:
+            beside.stop()
+
+
+def serve(settings: Settings, reload: bool) -> None:
     # Forwarded addresses are only read by the app, when VIEWFLARE_BEHIND_PROXY says so.
     options = {"host": settings.host, "port": settings.port, "proxy_headers": False}
     if not reload:

@@ -1,6 +1,7 @@
 import { useCallback, useContext, useState, type FormEvent, type ReactNode } from 'react'
 import { Download, LoaderCircle, LogOut, Trash2 } from 'lucide-react'
 
+import { ErasureList } from '@/components/erasures'
 import { ActionNotices } from '@/components/action-notices'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog'
@@ -156,15 +157,6 @@ function NewsRow({ news, say, fail }: { news: News; say: (text: string) => void;
   )
 }
 
-const ERASED: Record<Erasure['kind'], Partial<Record<Erasure['outcome'], string>>> = {
-  account: { erased: 'An account was erased' },
-  guest: { erased: "A removed person's data was erased" },
-  sign_in: {
-    revoked: 'A network revoked a sign-in on a new try',
-    gave_up: 'A sign-in was erased here without the network answering',
-  },
-}
-
 /** For the owner: what was erased, never whose. */
 function Erasures({ erasures }: { erasures: Erasure[] }) {
   return (
@@ -172,14 +164,7 @@ function Erasures({ erasures }: { erasures: Erasure[] }) {
       <h2 id="erasures-heading" className="font-heading text-2xl leading-none font-extrabold uppercase">
         Erased
       </h2>
-      <ul className="frame flex flex-col divide-y divide-border px-4">
-        {erasures.map((erasure, index) => (
-          <li key={index} className="flex min-h-12 items-center gap-4 py-2 text-sm">
-            <span className="w-14 shrink-0 text-muted-foreground tabular-nums">{day(erasure.happened_at)}</span>
-            {ERASED[erasure.kind][erasure.outcome]}
-          </li>
-        ))}
-      </ul>
+      <ErasureList erasures={erasures} label="Erased" />
     </section>
   )
 }

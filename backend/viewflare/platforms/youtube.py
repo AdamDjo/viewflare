@@ -11,6 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from viewflare.core import deadline
 from viewflare.platforms.errors import public_reason
 from viewflare.platforms.links import YOUTUBE_HANDLE, YOUTUBE_ID, YouTubeRef
 
@@ -45,6 +46,7 @@ def get_json(url: str, api_key: str) -> dict:
     Error messages never include the URL or the key.
     """
     request = Request(url, headers={"Accept": "application/json", "X-Goog-Api-Key": api_key})
+    deadline.check()
     try:
         with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             return json.load(response)

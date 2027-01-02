@@ -28,7 +28,7 @@ from email.header import decode_header
 from email.parser import BytesHeaderParser, HeaderParser
 from email.utils import getaddresses, parsedate_to_datetime
 
-from viewflare.core import features, switch
+from viewflare.core import deadline, features, switch
 from viewflare.core.config import Settings
 from viewflare.core.db import Connection, transaction
 
@@ -75,6 +75,7 @@ def _mailbox(host: str, port: int, user: str, password: str, client_class=None):
 
     Raises EmailError, never with a secret in it. Always signs out.
     """
+    deadline.check()
     client = None
     client_class = client_class or imaplib.IMAP4_SSL
     try:

@@ -6,8 +6,12 @@
 name: viewflare
 
 services:
+  # The web app. It applies the database migrations; the worker waits for it to be healthy.
   viewflare:
     build: .
+    # Named after the project, so the worker can run the very same image.
+    image: ${COMPOSE_PROJECT_NAME}-viewflare
+    command: ["python", "-m", "viewflare", "web"]
     restart: unless-stopped
     # Only POSTGRES_PASSWORD has no default (see .env.example).
     env_file:
@@ -32,6 +36,39 @@ services:
       - no-new-privileges:true
     depends_on:
       db:
+        condition: service_healthy
+
+  # The automatic updates and the erasures due by date, from the same image. No port. It
+  # signs in to the database with the app's own login, derived from the secret key, so it is
+  # not given the database password. Several may run: one works, the others wait.
+  worker:
+    image: ${COMPOSE_PROJECT_NAME}-viewflare
+    pull_policy: never
+    command: ["python", "-m", "viewflare", "worker"]
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      VIEWFLARE_DATA_DIR: /data
+      VIEWFLARE_DATABASE_URL: postgresql://viewflare@db:5432/viewflare
+      POSTGRES_PASSWORD: ""
+      PGPASSWORD: ""
+    # The secret key, the same as the web app's.
+    volumes:
+      - data:/data:ro
+    healthcheck:
+      test: ["CMD", "python", "-m", "viewflare", "worker", "--check"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      start_interval: 2s
+    # Time to record the run it is in before stopping.
+    stop_grace_period: 40s
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      viewflare:
         condition: service_healthy
 
   db:

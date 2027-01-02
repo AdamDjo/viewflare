@@ -14,7 +14,7 @@ from test_switch import NOW, add_channel, iso
 from viewflare.app import create_app
 from viewflare.channels import instagram
 from viewflare.core.config import Settings
-from viewflare.jobs import scheduler
+from viewflare.jobs import worker
 from viewflare.platforms import instagram_api
 from viewflare.platforms.instagram_api import InstagramError
 
@@ -453,7 +453,7 @@ def test_the_hourly_job_needs_no_youtube_key(client, conn, fake, settings):
     link(client, channel)
     with conn.transaction():
         conn.execute("UPDATE instagram_connections SET synced_at = NULL, error = NULL")
-    scheduler.AutoRefresh(settings.database_url, "", settings).tick()
+    worker.Worker(settings.database_url, "", settings).tick()
     assert account_of(client, channel)["instagram"]["synced_at"] is not None
     run = conn.execute("SELECT ok FROM job_runs WHERE job = 'instagram'").fetchone()
     assert run["ok"] == 1

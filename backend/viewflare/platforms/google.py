@@ -18,6 +18,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from viewflare.core import deadline
 from viewflare.platforms.errors import public_reason
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -87,6 +88,7 @@ def send(
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
     request = Request(url, data=data, headers=headers, method=method)
+    deadline.check()
     try:
         with _opener.open(request, timeout=TIMEOUT_SECONDS) as response:
             return response.read(MAX_BODY_BYTES)

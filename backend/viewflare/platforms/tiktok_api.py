@@ -19,6 +19,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from viewflare.core import deadline
+
 AUTH_URL = "https://www.tiktok.com/v2/auth/authorize/"
 HOST = "open.tiktokapis.com"
 TOKEN_URL = f"https://{HOST}/v2/oauth/token/"
@@ -93,6 +95,7 @@ def send(
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
     request = Request(url, data=data, headers=headers, method=method)
+    deadline.check()
     try:
         with _opener.open(request, timeout=TIMEOUT_SECONDS) as response:
             return response.read(MAX_BODY_BYTES)

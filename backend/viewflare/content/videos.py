@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from viewflare.content import changes, history
 from viewflare.core import features, switch
-from viewflare.core.db import Connection, transaction
+from viewflare.core.db import Connection, transaction, update_lock
 from viewflare.platforms import youtube
 
 # The YouTube Data API gives each project 10,000 units a day, reset at midnight Pacific time.
@@ -20,10 +19,6 @@ QUOTA_TIMEZONE = ZoneInfo("America/Los_Angeles")
 # A video gone from its channel (deleted or made private) leaves the list at once, and is
 # deleted with its history if it has not come back after this long.
 REMOVED_KEPT_DAYS = 30
-
-# One refresh at a time: a second one asked for meanwhile is refused, not queued, so two
-# clicks never spend the quota twice.
-_refresh_locks: dict[int | None, threading.Lock] = {}
 
 
 class QuotaExceeded(youtube.YouTubeError):
@@ -186,10 +181,9 @@ def refresh_youtube_videos(
     result = RefreshResult()
     if not switch.network_on(conn, "youtube"):
         return result
-    refresh_lock = _refresh_locks.setdefault(conn.user_id, threading.Lock())
-    if not refresh_lock.acquire(blocking=False):
-        raise RefreshRunning("Videos are already refreshing. Wait for it to finish.")
-    try:
+    with update_lock(conn) as taken:
+        if not taken:
+            raise RefreshRunning("Videos are already refreshing. Wait for it to finish.")
         accounts = conn.execute(
             "SELECT accounts.id, accounts.channel_id, accounts.platform_id FROM accounts "
             "JOIN channels ON channels.id = accounts.channel_id "
@@ -235,6 +229,4 @@ def refresh_youtube_videos(
                     (subscribers[0], account["id"]),
                 )
             result.refreshed += 1
-    finally:
-        refresh_lock.release()
     return result

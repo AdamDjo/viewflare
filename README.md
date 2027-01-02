@@ -36,11 +36,11 @@ In `.env`, set `POSTGRES_PASSWORD` to a long password of your own, then:
 docker compose up -d
 ```
 
-It starts ViewFlare and its PostgreSQL database, which only ViewFlare can reach. The first start builds the app and takes a few minutes. Then open http://localhost:8000: the setup assistant guides you. To change a setting (port, time zone...), fill it in `.env` and run `docker compose up -d` again; wrap a value that contains `$` in single quotes. Inside Docker, `VIEWFLARE_HOST`, `VIEWFLARE_DATA_DIR` and `VIEWFLARE_DATABASE_URL` are fixed by `compose.yaml`. The database keeps the password it was created with: changing `POSTGRES_PASSWORD` later locks ViewFlare out.
+It starts ViewFlare, its [automatic updates](#automatic-updates) and a PostgreSQL database that only they can reach. The first start builds the app and takes a few minutes. Then open http://localhost:8000: the setup assistant guides you. To change a setting (port, time zone...), fill it in `.env` and run `docker compose up -d` again; wrap a value that contains `$` in single quotes. Inside Docker, `VIEWFLARE_HOST`, `VIEWFLARE_DATA_DIR` and `VIEWFLARE_DATABASE_URL` are fixed by `compose.yaml`. The database keeps the password it was created with: changing `POSTGRES_PASSWORD` later locks ViewFlare out.
 
 > **Coming from an earlier version?** ViewFlare moved from SQLite to PostgreSQL, and **SQLite data is not carried over**: it starts with an empty database, and channels are added and connected again. The old `viewflare.db` file is left where it is, untouched.
 
-- **Update**: back up first, then `git pull` and `docker compose up -d --build`. Your data is kept.
+- **Update**: back up first, then `git pull` and `docker compose up -d --build`. Your data is kept. Coming from a version without the `worker` service, the same commands add it.
 - **Stop**: `docker compose stop` (start again with `docker compose start`). ViewFlare also restarts with Docker unless you stopped it.
 - **Remove the app, keep the data**: `docker compose down`. **Never add `-v`**: it deletes your data.
 
@@ -64,7 +64,7 @@ To restore, which **replaces** the current data:
 
 ```sh
 docker compose up -d
-docker compose stop viewflare
+docker compose stop viewflare worker
 docker compose cp ../viewflare-backup/viewflare.dump db:/tmp/viewflare.dump
 docker compose exec db dropdb -U viewflare --force viewflare
 docker compose exec db createdb -U viewflare viewflare
@@ -79,6 +79,20 @@ On a new machine, create `.env` first, then run the same commands.
 ### On a server (VPS)
 
 `compose.yaml` publishes the port on `127.0.0.1` only: keep it that way. Without accounts, ViewFlare has no login, so reach it through an SSH tunnel: on your computer, run `ssh -L 8000:127.0.0.1:8000 you@your-server`, then open http://localhost:8000. To open it at an address of your own, turn accounts on (below) and put a tunnel or an HTTPS proxy on the same server in front of it.
+
+## Automatic updates
+
+The hourly updates, the daily Discord summary and the erasures due by date run in a process of their own, the **worker**, so that they never slow down the site. In Docker it is the `worker` service: the same image, no port, not given the database password, and healthy while it says it is alive. `docker compose logs worker` shows what it does.
+
+- One round runs at a time, even with two workers: the second waits, and takes over if the first dies. A run cut in the middle is recorded as interrupted.
+- Each person's updates have a time limit, so one large library does not hold up the others, and an error for one never stops the rest.
+- The owner sees in **Settings > Automatic updates** whether it runs, the last and next run, who is in trouble and what waits to be erased.
+
+`VIEWFLARE_AUTO_REFRESH=off` turns the updates off; erasures still run, so keep the worker running.
+
+The worker checks every connected YouTube channel with Google once a day. When Google says access was withdrawn, the private figures read through it are erased 7 days later, unless the channel is connected again. The date shows next to **Reconnect Google**.
+
+Without Docker, `python -m viewflare` starts the web app and the worker together, and both write to the same terminal. To run them apart, for instance as two services, use `python -m viewflare web` and `python -m viewflare worker`, with the same `.env`, data folder and secret key. The web app sets the database up; the worker waits for it.
 
 ## Accounts: sign in to ViewFlare
 
@@ -118,7 +132,7 @@ The first person to sign in with the verified address of `VIEWFLARE_OWNER_EMAIL`
 ## Project layout
 
 - `backend/`: the Python app (FastAPI and PostgreSQL) in `backend/viewflare/`, its tests in `backend/tests/`.
-  - `app.py` builds the app and `__main__.py` starts it.
+  - `app.py` builds the app, and `__main__.py` starts it, the worker or both.
   - `api/`: the routes, one file per area.
   - `core/`: settings, database, encryption, switches.
   - `platforms/`: clients for YouTube, Google, Instagram, TikTok and the Discord webhook.
@@ -126,12 +140,12 @@ The first person to sign in with the verified address of `VIEWFLARE_OWNER_EMAIL`
   - `content/`: videos and posts, their history, changes and releases.
   - `analytics/`: growth, money, traffic, retention, verdicts.
   - `inbox/`: emails and comments.
-  - `jobs/`: automatic updates and the daily Discord summary.
+  - `jobs/`: the worker, its automatic updates and the daily Discord summary.
   - `migrations/`: the database changes, one file each.
 - `frontend/`: the web interface (React, TypeScript, Vite, Tailwind, shadcn/ui).
 - `pyproject.toml`: Python dependencies and tool settings, at the root so every command runs from here.
 
-Imports go one way, and `backend/tests/test_layout.py` checks it: `core/` imports no other folder (it only loads `migrations/`), `platforms/` imports only `core/`, only `api/`, `jobs/` and `app.py` may import `jobs/`, only `api/` and `app.py` may import `api/`, and there is no circular import.
+Imports go one way, and `backend/tests/test_layout.py` checks it: `core/` imports no other folder (it only loads `migrations/`), `platforms/` imports only `core/`, only `api/`, `jobs/`, `app.py` and `__main__.py` may import `jobs/`, only `api/` and `app.py` may import `api/`, and there is no circular import.
 
 ## Quick start
 
@@ -154,7 +168,7 @@ Open http://localhost:5173. Press Ctrl+C to stop. Keys and accounts are added in
 
 ## Run it locally (development)
 
-`npm run dev` starts two programs, both reloading when you change the code: the API (Python, http://127.0.0.1:8000/api, interactive docs at `/api/docs`) and the web interface (Vite, port 5173, which forwards `/api` to the API). `npm run dev:api` and `npm run dev:web` start one of them.
+`npm run dev` starts two programs, both reloading when you change the code: the API (Python, http://127.0.0.1:8000/api, interactive docs at `/api/docs`), which runs the [worker](#automatic-updates) beside it, and the web interface (Vite, port 5173, which forwards `/api` to the API). `npm run dev:api` and `npm run dev:web` start one of them.
 
 `npm run dev` first starts a PostgreSQL database in Docker (`compose.dev.yaml`, on `127.0.0.1:54329`, apart from the database of `docker compose up`), then the app on your computer. The database keeps running when you stop the app: `docker compose -f compose.dev.yaml stop` stops it. `VIEWFLARE_DATABASE_URL` points to another database instead. A `.env` file is optional: copy `.env.example` only for a server or to override what Settings holds.
 

@@ -15,7 +15,7 @@ from viewflare.core.config import Settings
 from viewflare.core.db import init_db
 from viewflare.core.vault import KEY_FILE_NAME, Vault, VaultError, load_or_create_key
 from viewflare.inbox import emails
-from viewflare.jobs import scheduler
+from viewflare.jobs import scheduler, worker
 
 # Built at runtime so secret scanners do not mistake test values for real ones.
 PASSWORD = "p" * 14
@@ -222,7 +222,7 @@ def test_the_scheduler_picks_up_a_mailbox_set_up_later(tmp_path, check, monkeypa
     seen = []
     monkeypatch.setattr(emails, "run_once", lambda conn, settings: seen.append(settings))
     with make_client(tmp_path) as client:
-        refresher = scheduler.AutoRefresh(database.APP_URL, "", client.app.state.settings)
+        refresher = worker.Worker(database.APP_URL, "", client.app.state.settings)
         refresher.tick()
         assert seen == []
         client.post(
@@ -554,7 +554,7 @@ def test_the_scheduler_refreshes_with_a_key_saved_later(tmp_path, key_check, mon
     seen = []
     monkeypatch.setattr(scheduler, "run_once", lambda conn, key, settings: seen.append(key))
     with make_client(tmp_path) as client:
-        refresher = scheduler.AutoRefresh(database.APP_URL, "", client.app.state.settings)
+        refresher = worker.Worker(database.APP_URL, "", client.app.state.settings)
         refresher.tick()
         assert seen == []
         client.put("/api/connections/youtube", json={"api_key": YT_KEY})

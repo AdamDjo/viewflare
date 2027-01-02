@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from viewflare import __version__
+from viewflare.core import deadline
 from viewflare.core.db import Connection
 
 JOB = "discord"
@@ -104,6 +105,7 @@ def send(webhook_url: str, text: str, opener: Opener | None = None) -> None:
                 "User-Agent": f"ViewFlare/{__version__} (+https://github.com/AdamDjo/viewflare)",
             },
         )
+        deadline.check()
         with (opener or urlopen)(request, timeout=TIMEOUT_SECONDS):
             pass
     except HTTPError as exc:

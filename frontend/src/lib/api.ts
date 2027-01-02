@@ -11,6 +11,8 @@ export type GoogleState = {
   connected: boolean
   /** Google no longer accepts the connection: connect again. */
   needs_reconnect?: boolean
+  /** Access was withdrawn at Google: the private figures are erased on this date. */
+  erase_on?: string | null
   /** Why the last Studio fetch failed, if it did. */
   error?: string | null
   synced_at?: string | null
@@ -172,6 +174,8 @@ export type AutoRefresh = {
   enabled: boolean
   /** Why it is off, when it is. */
   off_reason: string | null
+  /** Set when updates should run but have stopped. */
+  delay: string | null
   /** `finished_at` and `ok` are null while it runs. */
   last_run: { started_at: string; finished_at: string | null; ok: boolean | null; message: string | null } | null
   next_run_at: string | null
@@ -793,13 +797,33 @@ export type News = { on: boolean; chosen_at: string | null }
 
 /** Something ViewFlare erased, without saying whose. */
 export type Erasure = {
-  kind: 'account' | 'guest' | 'sign_in'
+  kind: 'account' | 'guest' | 'sign_in' | 'figures'
   outcome: 'erased' | 'revoked' | 'gave_up'
   happened_at: string
 }
 
 /** `news` is null in local mode; only the owner is told of erasures. */
 export type MyAccount = { news: News | null; erasures: Erasure[] }
+
+export type UpdateRun = {
+  started_at: string
+  seconds: number | null
+  result: 'ok' | 'failed' | 'interrupted' | 'running'
+  updated: number
+  failed: number
+}
+
+/** The automatic updates, for the owner of the server: no figure and no channel. */
+export type Updates = {
+  auto_refresh: boolean
+  alive: boolean
+  seen_at: string | null
+  run: UpdateRun | null
+  next_run_at: string | null
+  problems: { who: string; problem: string; since: string }[]
+  pending_erasures: { kind: 'guest' | 'sign_in' | 'figures'; count: number; by: string }[]
+  erasures: Erasure[]
+}
 
 const SIGNED_OUT = 'viewflare:signed-out'
 
@@ -882,6 +906,7 @@ export const api = {
   createInvitation: () => sendJson<{ link: string }>('POST', '/invitations', {}),
   revokeInvitation: (id: number) => sendJson<{ revoked: true }>('DELETE', `/invitations/${id}`, {}),
   health: (signal?: AbortSignal) => getJson<Health>('/health', signal),
+  updates: (signal?: AbortSignal) => getJson<Updates>('/updates', signal),
   /** Active channels and accounts; with `includeArchived`, archived ones too. */
   channels: (signal?: AbortSignal, includeArchived = false) =>
     getJson<Channel[]>(includeArchived ? '/channels?include_archived=true' : '/channels', signal),

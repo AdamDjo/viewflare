@@ -9,6 +9,7 @@ import { PLATFORM_LABELS } from '@/lib/format'
 import { useNetworkOn } from '@/lib/networks'
 import { openSetupAssistant } from '@/lib/setup-events'
 import { cn } from '@/lib/utils'
+import { erasureWarning } from '@/lib/studio'
 
 /** Why a channel without Google has no Studio figures. */
 const STUDIO_MISSING =
@@ -88,9 +89,14 @@ export function AccountLine({ account, channel }: { account: Account; channel: C
       {youtube &&
         account.google?.connected &&
         (account.google.needs_reconnect ? (
-          <button type="button" onClick={() => void connectGoogle()} className={RECONNECT_LINK}>
-            Reconnect Google
-          </button>
+          <>
+            <button type="button" onClick={() => void connectGoogle()} className={RECONNECT_LINK}>
+              Reconnect Google
+            </button>
+            {account.google.erase_on && (
+              <span className="text-destructive">{erasureWarning(account.google).trim()}</span>
+            )}
+          </>
         ) : (
           <span className="text-muted-foreground">
             {/* On a phone it takes its own line, where a leading dot reads as a stray mark. */}

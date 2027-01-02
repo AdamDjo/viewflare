@@ -29,6 +29,7 @@ OWNED_ROOTS = (
     "channels",
     "accounts",
     "job_runs",
+    "update_turns",
     "app_settings",
     "google_oauth_states",
     "tiktok_oauth_states",

@@ -1,4 +1,6 @@
+import contextlib
 import json
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 import database
@@ -10,6 +12,7 @@ from viewflare.analytics import studio
 from viewflare.app import create_app
 from viewflare.core.config import Settings, load_settings
 from viewflare.core.vault import Vault, VaultError
+from viewflare.jobs import worker
 from viewflare.platforms import google
 
 KEY = Fernet.generate_key().decode()
@@ -683,3 +686,128 @@ def test_pending_new_channel_sign_ins_are_capped(client):
 def rows_count(client) -> int:
     conn = database.connect()
     return conn.execute("SELECT COUNT(*) FROM google_oauth_states").fetchone()[0]
+
+
+# --- access withdrawn at Google --------------------------------------------------------------
+
+
+def connected_and_withdrawn(client, fake_google, tmp_path) -> int:
+    """A connected channel whose access was then withdrawn on Google's side."""
+    channel, _ = seed(tmp_path)
+    sign_in(client, channel)
+    expire_access_token(tmp_path)
+    fake_google.refresh_fails = True
+    with contextlib.closing(database.connect()) as conn:
+        studio.sync_all(conn, settings_for(tmp_path), force=True)
+    return channel
+
+
+def erase_after(tmp_path, days: float) -> None:
+    job = worker.Worker(database.APP_URL, "", settings_for(tmp_path))
+    job.erase(datetime.now(UTC) + timedelta(days=days))
+
+
+def private_rows(tmp_path) -> tuple[int, int]:
+    return (
+        len(rows(tmp_path, "SELECT * FROM google_connections")),
+        len(rows(tmp_path, "SELECT * FROM video_studio_stats")),
+    )
+
+
+def fill_figures() -> None:
+    with contextlib.closing(database.connect()) as conn:
+        conn.execute(
+            "INSERT INTO video_studio_stats (video_id, ctr, updated_at) "
+            "SELECT id, 0.1, now() FROM videos ON CONFLICT DO NOTHING"
+        )
+
+
+@pytest.mark.parametrize(("days", "kept"), [(6, True), (8, False)])
+def test_figures_of_a_withdrawn_access_are_erased_after_7_days(
+    client, fake_google, tmp_path, days, kept
+):
+    connected_and_withdrawn(client, fake_google, tmp_path)
+    fill_figures()
+    state = client.get("/api/channels").json()[0]["accounts"][0]["google"]
+    erase_on = datetime.fromisoformat(state["erase_on"])
+    assert timedelta(days=6, hours=23) < erase_on - datetime.now(UTC) <= timedelta(days=7)
+
+    erase_after(tmp_path, days)
+
+    assert private_rows(tmp_path) == ((1, 2) if kept else (0, 0))
+    logged = rows(tmp_path, "SELECT kind, outcome FROM erasure_log")
+    assert [tuple(row) for row in logged] == ([] if kept else [("figures", "erased")])
+
+
+def test_connecting_again_on_day_6_keeps_the_figures(client, fake_google, tmp_path):
+    channel = connected_and_withdrawn(client, fake_google, tmp_path)
+    fill_figures()
+    erase_after(tmp_path, 6)
+    fake_google.refresh_fails = False
+    sign_in(client, channel)
+
+    erase_after(tmp_path, 8)
+
+    assert private_rows(tmp_path)[0] == 1
+    assert private_rows(tmp_path)[1] > 0
+    state = client.get("/api/channels").json()[0]["accounts"][0]["google"]
+    assert (state["needs_reconnect"], state["erase_on"]) == (False, None)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        google.GoogleError("Can't reach Google (URLError)."),
+        google.GoogleError("Google error 503", 503),
+        google.GoogleError("Google error 401: bad client", 401, "invalid_client"),
+    ],
+)
+def test_a_passing_error_never_starts_the_7_days(client, fake_google, tmp_path, error, monkeypatch):
+    channel, _ = seed(tmp_path)
+    sign_in(client, channel)
+    expire_access_token(tmp_path)
+
+    def failing(*_args):
+        raise error
+
+    monkeypatch.setattr(google, "refresh", failing)
+    with contextlib.closing(database.connect()) as conn:
+        studio.sync_all(conn, settings_for(tmp_path), force=True)
+        studio.confirm_withdrawals(conn, settings_for(tmp_path))
+    erase_after(tmp_path, 30)
+
+    assert rows(tmp_path, "SELECT withdrawn_at FROM google_connections")[0][0] is None
+
+
+def test_a_rejected_access_token_is_checked_for_a_withdrawal(client, fake_google, tmp_path):
+    channel, _ = seed(tmp_path)
+    sign_in(client, channel)
+    # What a call for figures leaves when Google rejects the token it was still given.
+    with contextlib.closing(database.connect()) as conn:
+        conn.execute("UPDATE google_connections SET needs_reconnect = true")
+    erase_after(tmp_path, 0)
+    assert rows(tmp_path, "SELECT withdrawn_at FROM google_connections")[0][0] is None
+
+    fake_google.refresh_fails = True
+    erase_after(tmp_path, 0)
+
+    assert rows(tmp_path, "SELECT withdrawn_at FROM google_connections")[0][0] is not None
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    ["UPDATE channels SET archived_at = now()", "UPDATE users SET is_active = false"],
+)
+def test_a_withdrawal_is_found_without_any_sync(client, fake_google, tmp_path, hidden):
+    channel, _ = seed(tmp_path)
+    sign_in(client, channel)
+    # An archived channel is never synced, nor is a removed guest updated.
+    with contextlib.closing(database.connect()) as conn:
+        conn.execute(hidden)
+    fake_google.refresh_fails = True
+
+    erase_after(tmp_path, 0)
+
+    assert rows(tmp_path, "SELECT withdrawn_at FROM google_connections")[0][0] is not None
+    erase_after(tmp_path, 8)
+    assert private_rows(tmp_path)[0] == 0
