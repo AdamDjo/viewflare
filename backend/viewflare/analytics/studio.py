@@ -84,6 +84,7 @@ def _new_state(
     account_id: int | None,
     intent: str,
     into: int | None = None,
+    user_id: int | None = None,
 ) -> str:
     """Remember a one-time state (and PKCE verifier) and return Google's sign-in URL.
 
@@ -105,8 +106,8 @@ def _new_state(
         )
         conn.execute(
             "INSERT INTO google_oauth_states (state, account_id, intent, code_verifier, "
-            "created_at) VALUES (%s, %s, %s, %s, %s)",
-            (state, account_id, intent, verifier, now),
+            "created_at, user_id) VALUES (%s, %s, %s, %s, %s, %s)",
+            (state, account_id, intent, verifier, now, user_id),
         )
     # A channel that turned real revenue on asks for it again, so reconnecting keeps it.
     revenue = intent == "revenue" or bool(
@@ -117,7 +118,9 @@ def _new_state(
     )
 
 
-def begin_connect(conn: Connection, settings: Settings, channel_id: int) -> str:
+def begin_connect(
+    conn: Connection, settings: Settings, channel_id: int, user_id: int | None = None
+) -> str:
     """Sign-in URL to connect the channel's YouTube account, or to add the one picked on
     Google's screen to a channel that has none."""
     _require_configured(settings)
@@ -128,11 +131,13 @@ def begin_connect(conn: Connection, settings: Settings, channel_id: int) -> str:
         ).fetchone()
         if open_channel is None:
             raise StudioError("Restore this channel first.")
-        return _new_state(conn, settings, None, "new", into=channel_id)
-    return _new_state(conn, settings, account["id"], "account")
+        return _new_state(conn, settings, None, "new", into=channel_id, user_id=user_id)
+    return _new_state(conn, settings, account["id"], "account", user_id=user_id)
 
 
-def begin_revenue(conn: Connection, settings: Settings, channel_id: int) -> str:
+def begin_revenue(
+    conn: Connection, settings: Settings, channel_id: int, user_id: int | None = None
+) -> str:
     """Sign-in URL that adds read-only revenue access to a connected channel."""
     _require_configured(settings)
     account = youtube_account(conn, channel_id)
@@ -143,33 +148,36 @@ def begin_revenue(conn: Connection, settings: Settings, channel_id: int) -> str:
         ).fetchone()
     ):
         raise StudioError("Connect Google to this channel first.")
-    return _new_state(conn, settings, account["id"], "revenue")
+    return _new_state(conn, settings, account["id"], "revenue", user_id=user_id)
 
 
-def begin_connect_new(conn: Connection, settings: Settings) -> str:
+def begin_connect_new(conn: Connection, settings: Settings, user_id: int | None = None) -> str:
     """Sign-in URL to add the YouTube channel the user picks on Google's screen."""
     _require_configured(settings)
-    return _new_state(conn, settings, None, "new")
+    return _new_state(conn, settings, None, "new", user_id=user_id)
 
 
-def revenue_state(conn: Connection, state: str) -> Row | None:
+def revenue_state(conn: Connection, state: str, user_id: int | None = None) -> Row | None:
     """The account and channel of a pending revenue sign-in; None for any other sign-in."""
     return conn.execute(
         "SELECT accounts.id, accounts.channel_id FROM google_oauth_states s "
         "JOIN accounts ON accounts.id = s.account_id "
-        "WHERE s.state = %s AND s.intent = 'revenue'",
-        (state,),
+        "WHERE s.state = %s AND s.intent = 'revenue' AND s.user_id IS NOT DISTINCT FROM %s",
+        (state, user_id),
     ).fetchone()
 
 
-def drop_state(conn: Connection, state: str) -> None:
+def drop_state(conn: Connection, state: str, user_id: int | None = None) -> None:
     """Forget a sign-in that will not be finished."""
     with transaction(conn):
-        conn.execute("DELETE FROM google_oauth_states WHERE state = %s", (state,))
+        conn.execute(
+            "DELETE FROM google_oauth_states WHERE state = %s AND user_id IS NOT DISTINCT FROM %s",
+            (state, user_id),
+        )
 
 
 def finish_connect(
-    conn: Connection, settings: Settings, state: str, code: str
+    conn: Connection, settings: Settings, state: str, code: str, user_id: int | None = None
 ) -> tuple[str, int | None]:
     """Handle Google's reply: check the state, exchange the code, store the tokens.
 
@@ -183,9 +191,9 @@ def finish_connect(
     now = int(_now().timestamp())
     with transaction(conn):  # single use, and atomic: two callbacks can't both take the same state
         row = conn.execute(
-            "DELETE FROM google_oauth_states WHERE state = %s "
+            "DELETE FROM google_oauth_states WHERE state = %s AND user_id IS NOT DISTINCT FROM %s "
             "RETURNING account_id, intent, code_verifier, created_at",
-            (state,),
+            (state, user_id),
         ).fetchone()
     if row is None or now - row["created_at"] > STATE_MAX_AGE_SECONDS:
         raise StudioError("This sign-in link expired. Start again.", "expired")

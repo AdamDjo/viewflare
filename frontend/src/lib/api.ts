@@ -768,8 +768,31 @@ export type MoneyChannel = {
   } | null
 }
 
+/** Who is signed in. In local mode there are no accounts and nobody signs in. */
+export type Session = {
+  accounts: boolean
+  user: { email: string; name: string | null; is_owner: boolean } | null
+}
+
+export type Invitation = { id: number; created_at: string; expires_at: string }
+
+export type InvitationList = { enabled: boolean; invitations: Invitation[] }
+
+const SIGNED_OUT = 'viewflare:signed-out'
+
+/** Any request may find the session ended; the sign-in screen listens. */
+function checkSignedIn(response: Response) {
+  if (response.status === 401) window.dispatchEvent(new Event(SIGNED_OUT))
+}
+
+export function onSignedOut(listener: () => void): () => void {
+  window.addEventListener(SIGNED_OUT, listener)
+  return () => window.removeEventListener(SIGNED_OUT, listener)
+}
+
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api${path}`, { signal, headers: { Accept: 'application/json' } })
+  checkSignedIn(response)
   if (!response.ok) throw new Error(`GET /api${path} failed with ${response.status}`)
   return (await response.json()) as T
 }
@@ -791,7 +814,8 @@ async function sendJson<T>(
   } catch {
     throw new ApiError("Can't reach the ViewFlare API. Check that it is running, then try again.")
   }
-  const data: unknown = await response.json().catch(() => null)
+  checkSignedIn(response)
+  const data: unknown = response.status === 204 ? null : await response.json().catch(() => null)
   if (!response.ok) {
     const detail = (data as { detail?: unknown } | null)?.detail
     if (detail && typeof detail === 'object' && 'message' in detail) {
@@ -804,6 +828,14 @@ async function sendJson<T>(
 }
 
 export const api = {
+  session: (signal?: AbortSignal) => getJson<Session>('/auth/session', signal),
+  /** Start signing in: the Google address to send the browser to. */
+  startSignIn: (invitation: string | null) => sendJson<{ url: string }>('POST', '/auth/google/start', { invitation }),
+  signOut: () => sendJson<null>('POST', '/auth/sign-out', {}),
+  invitations: (signal?: AbortSignal) => getJson<InvitationList>('/invitations', signal),
+  /** The link is only given here, once. */
+  createInvitation: () => sendJson<{ link: string }>('POST', '/invitations', {}),
+  revokeInvitation: (id: number) => sendJson<{ revoked: true }>('DELETE', `/invitations/${id}`, {}),
   health: (signal?: AbortSignal) => getJson<Health>('/health', signal),
   /** Active channels and accounts; with `includeArchived`, archived ones too. */
   channels: (signal?: AbortSignal, includeArchived = false) =>

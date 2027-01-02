@@ -7,6 +7,22 @@ import pytest
 from viewflare.core import db
 
 
+class Reused(db.Connection):
+    """A connection the next test or request takes again once it is closed.
+
+    Opening one through Docker takes milliseconds and leaves a port waiting for half a minute:
+    without this, two runs in a row use up every port of the computer.
+    """
+
+    idle: list["Reused"] = []
+
+    def close(self) -> None:
+        if self.closed or self.broken or self.in_transaction:
+            super().close()
+            return
+        self.idle.append(self)
+
+
 def create_database(name: str, template: str = "template1") -> None:
     assert name.startswith(database.PREFIX)
     with psycopg.connect(database.ADMIN_URL, autocommit=True) as admin:
@@ -50,21 +66,41 @@ def schema():
             cleaner.execute("SET lock_timeout = '10s'")
             yield lambda: cleaner.execute(empty)
     finally:
+        for conn in Reused.idle:
+            psycopg.Connection.close(conn)
+        Reused.idle.clear()
         drop_database(database.NAME)
 
 
+@pytest.fixture
+def closing_connections():
+    """For a test about closing: its connections are really closed, none is reused."""
+    return True
+
+
 @pytest.fixture(autouse=True)
-def own_database(schema, monkeypatch):
+def own_database(schema, monkeypatch, request):
     """Every test starts with an empty database, and can reach no other one."""
     schema()
     monkeypatch.setenv("VIEWFLARE_DATABASE_URL", database.URL)
     connect = db.Connection.connect
+    connect_reused = Reused.connect
 
     def only_test_databases(conninfo, **options):
         assert conninfo.rsplit("/", 1)[-1].startswith(database.PREFIX), "not a test database"
-        return connect(conninfo, **options)
+        if conninfo != database.URL or "closing_connections" in request.fixturenames:
+            return connect(conninfo, **options)
+        return Reused.idle.pop() if Reused.idle else connect_reused(conninfo, **options)
 
     monkeypatch.setattr(db.Connection, "connect", only_test_databases)
+
+    connect_async = psycopg.AsyncConnection.connect
+
+    async def only_test_databases_async(conninfo, **options):  # accounts, through SQLAlchemy
+        assert conninfo.rsplit("/", 1)[-1].startswith(database.PREFIX), "not a test database"
+        return await connect_async(conninfo, **options)
+
+    monkeypatch.setattr(psycopg.AsyncConnection, "connect", only_test_databases_async)
 
 
 @pytest.fixture

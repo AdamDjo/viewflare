@@ -79,7 +79,9 @@ def _require_configured(settings: Settings) -> Vault:
 # --- Connect and disconnect --------------------------------------------------------------
 
 
-def begin_connect(conn: Connection, settings: Settings, channel_id: int | None) -> str:
+def begin_connect(
+    conn: Connection, settings: Settings, channel_id: int | None, user_id: int | None = None
+) -> str:
     """TikTok's sign-in URL, for a channel or (without `channel_id`) for a new one."""
     _require_on(conn)
     _require_configured(settings)
@@ -97,9 +99,9 @@ def begin_connect(conn: Connection, settings: Settings, channel_id: int | None) 
             (MAX_PENDING_STATES - 1,),
         )
         conn.execute(
-            "INSERT INTO tiktok_oauth_states (state, channel_id, code_verifier, created_at) "
-            "VALUES (%s, %s, %s, %s)",
-            (state, channel_id, verifier, now),
+            "INSERT INTO tiktok_oauth_states (state, channel_id, code_verifier, created_at, "
+            "user_id) VALUES (%s, %s, %s, %s, %s)",
+            (state, channel_id, verifier, now, user_id),
         )
     return tiktok_api.authorization_url(
         settings.tiktok_client_key, settings.tiktok_redirect_uri, state, verifier
@@ -114,14 +116,17 @@ def _need_open_channel(conn: Connection, channel_id: int) -> None:
         raise ConnectError("Restore this channel first.")
 
 
-def cancel_connect(conn: Connection, state: str) -> None:
+def cancel_connect(conn: Connection, state: str, user_id: int | None = None) -> None:
     """Forget a sign-in the user gave up on."""
     with transaction(conn):
-        conn.execute("DELETE FROM tiktok_oauth_states WHERE state = %s", (state,))
+        conn.execute(
+            "DELETE FROM tiktok_oauth_states WHERE state = %s AND user_id IS NOT DISTINCT FROM %s",
+            (state, user_id),
+        )
 
 
 def finish_connect(
-    conn: Connection, settings: Settings, state: str, code: str
+    conn: Connection, settings: Settings, state: str, code: str, user_id: int | None = None
 ) -> tuple[str, int, int]:
     """Handle TikTok's reply: check the state, exchange the code, store the tokens.
 
@@ -133,9 +138,9 @@ def finish_connect(
     vault = _require_configured(settings)
     with transaction(conn):  # single use, and atomic: two callbacks can't both take the same state
         row = conn.execute(
-            "DELETE FROM tiktok_oauth_states WHERE state = %s "
+            "DELETE FROM tiktok_oauth_states WHERE state = %s AND user_id IS NOT DISTINCT FROM %s "
             "RETURNING channel_id, code_verifier, created_at",
-            (state,),
+            (state, user_id),
         ).fetchone()
     if row is None or _now() - row["created_at"] > STATE_MAX_AGE_SECONDS:
         raise ConnectError("This sign-in link expired. Start again.", "expired")

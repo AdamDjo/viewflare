@@ -453,12 +453,9 @@ def test_cross_site_fetches_are_refused(client):
     assert answer.status_code == 403
 
 
-def test_secrets_cannot_be_entered_on_a_server_open_to_the_network(tmp_path):
-    with make_client(tmp_path, host="0.0.0.0") as client:
-        answer = client.put(
-            "/api/connections/google", json={"client_id": "a", "client_secret": "b"}
-        )
-    assert answer.status_code == 403
+def test_a_server_open_to_the_network_does_not_start_without_accounts(tmp_path):
+    with pytest.raises(SystemExit, match="VIEWFLARE_ACCOUNTS"):
+        make_client(tmp_path, host="0.0.0.0")
 
 
 def test_a_lost_key_shows_an_error_not_a_silent_reset(tmp_path):

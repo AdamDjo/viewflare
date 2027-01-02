@@ -37,14 +37,14 @@ def test_transaction_rolls_back_on_error(db_path):
     assert names(db_path) == []
 
 
-def test_open_db_closes_after_use(db_path):
+def test_open_db_closes_after_use(closing_connections, db_path):
     with open_db(db_path) as opened:
         pass
     with pytest.raises(psycopg.OperationalError):
         opened.execute("SELECT 1")
 
 
-def test_open_db_closes_on_error(db_path):
+def test_open_db_closes_on_error(closing_connections, db_path):
     seen = []
 
     def use_then_fail():

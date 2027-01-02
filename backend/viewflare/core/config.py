@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -36,6 +37,21 @@ class Settings:
     # Set by compose.yaml: the app listens on every interface of its container, but the port is
     # published on this computer only, so the local-only protections must stay on.
     local_only: bool = False
+    # Accounts mode: people sign in to ViewFlare. Off: no sign-in, one owner, this computer.
+    accounts: bool = False
+    # The address people open, such as https://viewflare.example.com. Not on localhost: the
+    # app is online, behind a tunnel or a proxy.
+    public_url: str = ""
+    # Only behind a proxy is the client address it forwards believed.
+    behind_proxy: bool = False
+    # Whoever signs in with this verified Google address first is the owner.
+    owner_email: str = field(default="", repr=False)
+    # Development only: data is not separated between users yet.
+    dev_invitations: bool = False
+    # The Google client of the ViewFlare sign-in, from the environment only.
+    sign_in_client_id: str = ""
+    sign_in_client_secret: str = field(default="", repr=False)
+
     # Google sign-in for Studio metrics. All secret except the client ID and redirect URI.
     google_client_id: str = ""
     google_client_secret: str = field(default="", repr=False)
@@ -69,15 +85,69 @@ class Settings:
         """True when the app can only be reached from this computer.
 
         VIEWFLARE_LOCAL_ONLY can only declare it for a non-loopback host, never switch the
-        protection off for a loopback one.
+        protection off for a loopback one. A public address elsewhere means it is online.
         """
+        if self.public_url and urlsplit(self.public_url).hostname not in LOOPBACK_HOSTS:
+            return False
         return self.local_only or self.host in LOOPBACK_HOSTS
+
+    @property
+    def address(self) -> str:
+        """Where people open the app: the public address, else this computer."""
+        return self.public_url or f"http://localhost:{self.port}"
+
+    @property
+    def sign_in_redirect_uri(self) -> str:
+        return f"{self.address}/api/auth/google/callback"
+
+    def accounts_problem(self) -> str | None:
+        """Why the app must not start with these settings; None when it may."""
+        if self.public_url:
+            url = urlsplit(self.public_url)
+            if url.scheme not in ("http", "https") or not url.hostname:
+                return "VIEWFLARE_PUBLIC_URL must be an address such as https://example.com."
+            if url.path or url.query or url.fragment or url.username:
+                return "VIEWFLARE_PUBLIC_URL must hold no path: scheme, host and port only."
+            if url.scheme != "https" and url.hostname not in LOOPBACK_HOSTS:
+                return "VIEWFLARE_PUBLIC_URL must use https."
+        if not self.is_local_only:
+            if not self.accounts:
+                return (
+                    "other devices can reach it, so people must sign in: set "
+                    "VIEWFLARE_ACCOUNTS=on (see .env.example)."
+                )
+            if not self.public_url.startswith("https://"):
+                return "set VIEWFLARE_PUBLIC_URL to the https address people open."
+            if self.dev_invitations:
+                return "VIEWFLARE_DEV_ALLOW_INVITATIONS is for development on this computer only."
+            if not self.behind_proxy:
+                # Without it every visitor is the proxy, and shares one sign-in limit.
+                return "set VIEWFLARE_BEHIND_PROXY=on: the https address is that of a proxy."
+        if self.behind_proxy and not self.accounts:
+            return "a proxy would open it to others: set VIEWFLARE_ACCOUNTS=on."
+        if self.accounts:
+            needed = {
+                "VIEWFLARE_OWNER_EMAIL": self.owner_email,
+                "GOOGLE_CLIENT_ID": self.sign_in_client_id,
+                "GOOGLE_CLIENT_SECRET": self.sign_in_client_secret,
+            }
+            missing = [name for name, value in needed.items() if not value]
+            if missing:
+                return f"accounts mode needs {', '.join(missing)} (see .env.example)."
+        return None
 
 
 def _get(env: dict[str, str], name: str, default: str) -> str:
     """Return the value of a setting, or its default when missing or empty."""
     value = env.get(name, "").strip()
     return value or default
+
+
+def _switch(env: dict[str, str], name: str, default: str = "off") -> bool:
+    value = _get(env, name, default).lower()
+    if value not in ("on", "off"):
+        raise ValueError(f"{name} must be on or off, got {value!r}")
+    return value == "on"
 
 
 def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> Settings:
@@ -99,14 +169,6 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
     if not 1 <= port <= 65535:
         raise ValueError(f"VIEWFLARE_PORT must be between 1 and 65535, got {port}")
 
-    auto_refresh = _get(env, "VIEWFLARE_AUTO_REFRESH", "on").lower()
-    if auto_refresh not in ("on", "off"):
-        raise ValueError(f"VIEWFLARE_AUTO_REFRESH must be on or off, got {auto_refresh!r}")
-
-    local_only = _get(env, "VIEWFLARE_LOCAL_ONLY", "off").lower()
-    if local_only not in ("on", "off"):
-        raise ValueError(f"VIEWFLARE_LOCAL_ONLY must be on or off, got {local_only!r}")
-
     secret_key = _get(env, "VIEWFLARE_SECRET_KEY", "")
     if secret_key:
         from viewflare.core.vault import Vault, VaultError
@@ -124,19 +186,36 @@ def load_settings(env: dict[str, str] | None = None, *, dotenv: bool = True) -> 
     if not 1 <= imap_port <= 65535:
         raise ValueError(f"IMAP_PORT must be between 1 and 65535, got {imap_port}")
 
+    client = ("VIEWFLARE_SIGN_IN_CLIENT_ID", "VIEWFLARE_SIGN_IN_CLIENT_SECRET")
+    if not all(_get(env, name, "") for name in client):
+        client = ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
+    # A scheme and a host: neither is case sensitive.
+    public_url = _get(env, "VIEWFLARE_PUBLIC_URL", "").rstrip("/").lower()
+
     return Settings(
         host=_get(env, "VIEWFLARE_HOST", DEFAULT_HOST),
         port=port,
         database_url=_get(env, "VIEWFLARE_DATABASE_URL", DEV_DATABASE_URL),
         data_dir=Path(_get(env, "VIEWFLARE_DATA_DIR", DEFAULT_DATA_DIR)),
         youtube_api_key=_get(env, "YOUTUBE_API_KEY", ""),
-        auto_refresh=auto_refresh == "on",
+        auto_refresh=_switch(env, "VIEWFLARE_AUTO_REFRESH", "on"),
         dev_mode=_get(env, "VIEWFLARE_DEV_MODE", "").lower() in ("1", "true", "on", "yes"),
-        local_only=local_only == "on",
+        local_only=_switch(env, "VIEWFLARE_LOCAL_ONLY"),
+        accounts=_switch(env, "VIEWFLARE_ACCOUNTS"),
+        public_url=public_url,
+        behind_proxy=_switch(env, "VIEWFLARE_BEHIND_PROXY"),
+        owner_email=_get(env, "VIEWFLARE_OWNER_EMAIL", "").casefold(),
+        dev_invitations=_get(env, "VIEWFLARE_DEV_ALLOW_INVITATIONS", "").lower()
+        in ("1", "true", "on", "yes"),
+        sign_in_client_id=_get(env, client[0], ""),
+        sign_in_client_secret=_get(env, client[1], ""),
         google_client_id=_get(env, "GOOGLE_CLIENT_ID", ""),
         google_client_secret=_get(env, "GOOGLE_CLIENT_SECRET", ""),
         google_redirect_uri=_get(
-            env, "GOOGLE_REDIRECT_URI", f"http://localhost:{port}/api/google/callback"
+            env,
+            "GOOGLE_REDIRECT_URI",
+            # Online, Google sends people back to the public address.
+            f"{public_url or f'http://localhost:{port}'}/api/google/callback",
         ),
         tiktok_client_key=_get(env, "TIKTOK_CLIENT_KEY", ""),
         tiktok_client_secret=_get(env, "TIKTOK_CLIENT_SECRET", ""),

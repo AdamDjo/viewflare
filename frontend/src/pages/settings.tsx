@@ -9,6 +9,7 @@ import { ChannelLink } from '@/components/channel-link'
 import { ChannelMenu, EmailDialog, RenameForm } from '@/components/channel-menu'
 import { ConnectionsSection } from '@/components/connections'
 import { NetworkSwitches } from '@/components/network-switches'
+import { People } from '@/components/people'
 import { TabBar } from '@/components/tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -127,6 +128,7 @@ export function SettingsPage() {
       {/* With the whole API down, one message and its retry are enough. */}
       {state.status !== 'error' && <NetworkSwitches say={say} />}
       {state.status !== 'error' && <ConnectionsSection notify={say} />}
+      {state.status !== 'error' && <People say={say} />}
     </div>
   )
 }

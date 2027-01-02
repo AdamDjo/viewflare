@@ -438,13 +438,10 @@ def test_without_app_keys_nothing_calls_tiktok(fake, settings, missing):
     assert fake.calls == []
 
 
-def test_sign_in_is_refused_from_another_page_or_computer(settings, fake):
+def test_sign_in_is_refused_from_another_page(settings, fake):
     with TestClient(create_app(settings), base_url="http://localhost") as client:
         response = client.post("/api/tiktok/connect", headers={"origin": "https://evil.example"})
         assert response.status_code == 403
-    exposed = dataclasses.replace(settings, host="0.0.0.0")
-    with TestClient(create_app(exposed), base_url="http://localhost") as client:
-        assert client.post("/api/tiktok/connect").status_code == 403
 
 
 def test_the_secret_stays_out_of_errors_and_logs(client, conn, fake, settings, caplog):

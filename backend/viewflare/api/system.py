@@ -22,7 +22,6 @@ def unknown_router() -> APIRouter:
     api = APIRouter(prefix="/api")
 
     # Unknown API paths answer in JSON instead of falling through to the web interface.
-    # Unknown API paths answer in JSON instead of falling through to the web interface.
     @api.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def unknown_api_path(path: str) -> None:
         raise HTTPException(status_code=404, detail=f"No API endpoint at /api/{path}")

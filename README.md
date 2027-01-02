@@ -76,10 +76,42 @@ On a new machine, create `.env` first, then run the same commands.
 
 ### On a server (VPS)
 
-**ViewFlare has no login. Never open its port to the internet.** `compose.yaml` publishes it on `127.0.0.1` only: keep it that way, and reach it in one of two ways.
+`compose.yaml` publishes the port on `127.0.0.1` only: keep it that way. Without accounts, ViewFlare has no login, so reach it through an SSH tunnel: on your computer, run `ssh -L 8000:127.0.0.1:8000 you@your-server`, then open http://localhost:8000. To open it at an address of your own, turn accounts on (below) and put a tunnel or an HTTPS proxy on the same server in front of it.
 
-- **SSH tunnel** (simplest, nothing to change): on your computer, run `ssh -L 8000:127.0.0.1:8000 you@your-server`, then open http://localhost:8000.
-- **Reverse proxy with a password** (HTTPS, on the same server): put `VIEWFLARE_LOCAL_ONLY=off` in `.env`, have the proxy require a password on every path, forward to `127.0.0.1:8000` and keep the original `Host` header. Secrets (API keys, mailbox, Google client) can then only be set in `.env`. For Google sign-in, set `GOOGLE_REDIRECT_URI=https://your-domain/api/google/callback`.
+## Accounts: sign in to ViewFlare
+
+ViewFlare has two modes.
+
+- **Local mode** (the default): no sign-in, one owner, this computer only.
+- **Accounts mode** (`VIEWFLARE_ACCOUNTS=on`): people sign in with Google. It is required as soon as the app can be reached from elsewhere: ViewFlare refuses to start otherwise.
+
+Signing in only reads who you are (`openid email profile`). Connecting a YouTube channel stays a separate step with its own permissions.
+
+> **Each user's data is not kept apart yet**: everyone who is signed in would see and change everything. Until it is, only the owner can sign in. `VIEWFLARE_DEV_ALLOW_INVITATIONS=1` opens invitations for development on this computer only; never use it with real data or real people.
+
+In [Google Cloud Console](https://console.cloud.google.com/apis/credentials):
+
+1. Set up **Google Auth Platform > Branding** and publish the app, as in [Google sign-in](#google-sign-in-studio-metrics) below.
+2. In **Clients**, open your *Web application* client (or create one) and add the **authorized redirect URI** `https://your-domain/api/auth/google/callback`. To try accounts on your computer, add `http://localhost:8000/api/auth/google/callback` (with `npm run dev`: `http://localhost:5173/api/auth/google/callback`).
+
+Then in `.env`:
+
+```sh
+VIEWFLARE_ACCOUNTS=on
+VIEWFLARE_OWNER_EMAIL=you@example.com
+GOOGLE_CLIENT_ID=...
+GOOGLE_CLIENT_SECRET=...
+# Online only. With `npm run dev`, use http://localhost:5173 instead.
+VIEWFLARE_PUBLIC_URL=https://your-domain
+# Required online: the tunnel or proxy appends the visitor's address to X-Forwarded-For.
+VIEWFLARE_BEHIND_PROXY=on
+```
+
+The first person to sign in with the verified address of `VIEWFLARE_OWNER_EMAIL` is the owner, tied to that Google account from then on: changing the setting later does not move the ownership. The client can be a separate one (`VIEWFLARE_SIGN_IN_CLIENT_ID` and `VIEWFLARE_SIGN_IN_CLIENT_SECRET`); sign-in reads these values from the environment only, never from Settings.
+
+- **Proxy**: keep the original `Host` header. A Cloudflare tunnel does it and appends the visitor's address; with another proxy, check both.
+- **Sessions** last 14 days and are kept in the database, so signing out ends them for good. Sign-in attempts are limited to 20 per client every 15 minutes.
+- **Server secrets** (API keys, mailbox, Google client) can only be set in `.env` on an online app. For Studio metrics, also register `https://your-domain/api/google/callback`.
 
 ## Project layout
 
@@ -155,7 +187,7 @@ The client secret and the Google tokens are stored encrypted in the database. Th
 **For servers**, `.env` still works and wins over what is saved in Settings: set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (and `GOOGLE_REDIRECT_URI` if the address differs from `http://localhost:8000/api/google/callback`). Settings then shows "set in .env" and is read-only for them.
 
 Google delivers these figures with a delay of one to two days. The click-through rate only exists from the day of the connection: Google builds its daily reach reports from then on. 
-ViewFlare has no login yet: keep `VIEWFLARE_HOST` on `127.0.0.1` unless a password-protected proxy sits in front of it.
+Keep `VIEWFLARE_HOST` on `127.0.0.1` unless [accounts](#accounts-sign-in-to-viewflare) are on.
 
 The same sign-in reads each channel's **scheduled videos** for the release calendar (private videos with a publishing time, nothing else is stored). It costs one or two quota units per channel and refresh. Instagram and TikTok have no official way to read scheduled posts, so only their published ones are shown.
 

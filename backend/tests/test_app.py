@@ -408,9 +408,20 @@ def test_google_callback_from_another_site_still_works(tmp_path):
 
 
 def test_an_app_behind_a_proxy_accepts_its_public_host(tmp_path):
-    app = create_app(Settings(database_url=database.URL, data_dir=tmp_path, host="0.0.0.0"))
-    with TestClient(app, base_url="https://viewflare.example.com") as client:
-        assert client.get("/api/channels").status_code == 200
+    settings = Settings(
+        database_url=database.URL,
+        data_dir=tmp_path,
+        host="0.0.0.0",
+        public_url="https://viewflare.example.com",
+        behind_proxy=True,
+        accounts=True,
+        owner_email="owner@example.com",
+        sign_in_client_id="id",
+        sign_in_client_secret="secret",
+    )
+    with TestClient(create_app(settings), base_url="https://viewflare.example.com") as client:
+        assert client.get("/api/channels").status_code == 401  # not refused for its host
+        assert client.get("/api/auth/session").status_code == 200
 
 
 def test_a_root_path_does_not_skip_the_host_check(tmp_path):
